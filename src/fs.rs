@@ -1,0 +1,375 @@
+//! Filesystem helpers: directory listing, sorting, and file operations.
+//! Everything here is blocking and is meant to run on worker threads.
+
+use std::cmp::Ordering;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: String,
+    /// Lowercased name, cached for filtering.
+    pub name_lower: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+    pub hidden: bool,
+}
+
+/// The virtual root. On Windows this is "This PC" (the list of drives),
+/// represented by an empty path. Elsewhere it is "/".
+pub fn root() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::new()
+    } else {
+        PathBuf::from("/")
+    }
+}
+
+pub fn is_root(p: &Path) -> bool {
+    p.as_os_str().is_empty() || (!cfg!(windows) && p == Path::new("/"))
+}
+
+/// Display name for a directory (used in column headers and breadcrumbs).
+pub fn display_name(p: &Path) -> String {
+    if p.as_os_str().is_empty() {
+        return "This PC".to_owned();
+    }
+    match p.file_name() {
+        Some(n) => n.to_string_lossy().into_owned(),
+        None => {
+            let s = p.to_string_lossy();
+            let t = s.trim_end_matches(['\\', '/']);
+            if t.is_empty() {
+                s.into_owned()
+            } else {
+                t.to_owned()
+            }
+        }
+    }
+}
+
+/// Parent in the virtual tree: drive roots ("C:\") have the virtual root as parent.
+pub fn parent(p: &Path) -> Option<PathBuf> {
+    if is_root(p) {
+        return None;
+    }
+    match p.parent() {
+        Some(par) => Some(par.to_path_buf()),
+        None => Some(root()),
+    }
+}
+
+/// Chain of directories from the virtual root down to `p` (inclusive).
+pub fn ancestors_from_root(p: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![p.to_path_buf()];
+    let mut cur = p.to_path_buf();
+    while let Some(par) = parent(&cur) {
+        chain.push(par.clone());
+        cur = par;
+    }
+    chain.reverse();
+    chain
+}
+
+pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
+    if path.as_os_str().is_empty() {
+        return Ok(list_drives());
+    }
+    let mut out = Vec::new();
+    for de in fs::read_dir(path)? {
+        let Ok(de) = de else { continue };
+        let name = de.file_name().to_string_lossy().into_owned();
+        let ft = de.file_type().ok();
+        let mut meta = de.metadata().ok();
+        let is_symlink = ft.map(|t| t.is_symlink()).unwrap_or(false);
+        if is_symlink {
+            // Follow links so symlinked/junction directories behave like directories.
+            if let Ok(m) = fs::metadata(de.path()) {
+                meta = Some(m);
+            }
+        }
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let size = if is_dir {
+            0
+        } else {
+            meta.as_ref().map(|m| m.len()).unwrap_or(0)
+        };
+        let modified = meta.as_ref().and_then(|m| m.modified().ok());
+        let hidden = is_hidden(&name, meta.as_ref());
+        out.push(Entry {
+            name_lower: name.to_lowercase(),
+            name,
+            path: de.path(),
+            is_dir,
+            size,
+            modified,
+            hidden,
+        });
+    }
+    sort_entries(&mut out);
+    Ok(out)
+}
+
+#[cfg(windows)]
+fn is_hidden(_name: &str, meta: Option<&fs::Metadata>) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    meta.map(|m| m.file_attributes() & (HIDDEN | SYSTEM) != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn is_hidden(name: &str, _meta: Option<&fs::Metadata>) -> bool {
+    name.starts_with('.')
+}
+
+fn list_drives() -> Vec<Entry> {
+    let mut out = Vec::new();
+    if cfg!(windows) {
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            let p = PathBuf::from(&root);
+            if fs::metadata(&p).is_ok() {
+                let name = format!("{}:", letter as char);
+                out.push(Entry {
+                    name_lower: name.to_lowercase(),
+                    name,
+                    path: p,
+                    is_dir: true,
+                    size: 0,
+                    modified: None,
+                    hidden: false,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn sort_entries(v: &mut [Entry]) {
+    v.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| natural_cmp(&a.name_lower, &b.name_lower))
+    });
+}
+
+/// Natural ("file2" < "file10") case-insensitive comparison on lowercased strings.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    loop {
+        match (a.first(), b.first()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let na = a.iter().take_while(|c| c.is_ascii_digit()).count();
+                let nb = b.iter().take_while(|c| c.is_ascii_digit()).count();
+                let (da, db) = (&a[..na], &b[..nb]);
+                let ta = trim_zeros(da);
+                let tb = trim_zeros(db);
+                let ord = ta
+                    .len()
+                    .cmp(&tb.len())
+                    .then_with(|| ta.cmp(tb))
+                    .then_with(|| na.cmp(&nb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+                a = &a[na..];
+                b = &b[nb..];
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(y);
+                }
+                a = &a[1..];
+                b = &b[1..];
+            }
+        }
+    }
+}
+
+fn trim_zeros(d: &[u8]) -> &[u8] {
+    let n = d.iter().take_while(|c| **c == b'0').count();
+    if n == d.len() {
+        &d[d.len().saturating_sub(1)..]
+    } else {
+        &d[n..]
+    }
+}
+
+pub fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut v = bytes as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < UNITS.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if v < 10.0 {
+        format!("{v:.1} {}", UNITS[i])
+    } else {
+        format!("{v:.0} {}", UNITS[i])
+    }
+}
+
+pub fn format_time(t: Option<SystemTime>) -> String {
+    let Some(t) = t else { return String::new() };
+    let Ok(ts) = jiff::Timestamp::try_from(t) else {
+        return String::new();
+    };
+    ts.to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+pub fn kind_label(e: &Entry) -> String {
+    if e.is_dir {
+        return "Folder".to_owned();
+    }
+    match Path::new(&e.name).extension() {
+        Some(ext) => format!("{} file", ext.to_string_lossy().to_uppercase()),
+        None => "File".to_owned(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// File operations
+
+/// Picks a destination name in `dir` that does not exist yet, Windows style:
+/// "name - Copy.ext", "name - Copy (2).ext", ...
+pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let p = Path::new(name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for i in 1.. {
+        let n = if i == 1 {
+            format!("{stem} - Copy{ext}")
+        } else {
+            format!("{stem} - Copy ({i}){ext}")
+        };
+        let c = dir.join(n);
+        if !c.exists() {
+            return c;
+        }
+    }
+    unreachable!()
+}
+
+pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    if meta.is_dir() {
+        if dst.starts_with(src) {
+            return Err(io::Error::other("cannot copy a folder into itself"));
+        }
+        fs::create_dir(dst)?;
+        for de in fs::read_dir(src)? {
+            let de = de?;
+            copy_recursive(&de.path(), &dst.join(de.file_name()))?;
+        }
+        Ok(())
+    } else {
+        fs::copy(src, dst).map(|_| ())
+    }
+}
+
+pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
+    if dst.starts_with(src) {
+        return Err(io::Error::other("cannot move a folder into itself"));
+    }
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            // Probably a different volume: copy then delete.
+            copy_recursive(src, dst)?;
+            if fs::symlink_metadata(src)?.is_dir() {
+                fs::remove_dir_all(src)
+            } else {
+                fs::remove_file(src)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_order() {
+        let mut v = vec!["file10", "file2", "file1", "a", "file02"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["a", "file1", "file2", "file02", "file10"]);
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1536), "1.5 KB");
+        assert_eq!(format_size(50 * 1024 * 1024), "50 MB");
+    }
+
+    #[test]
+    fn unique_names() {
+        let dir = std::env::temp_dir().join(format!("cb-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), b"x").unwrap();
+        assert_eq!(unique_dest(&dir, "b.txt"), dir.join("b.txt"));
+        assert_eq!(unique_dest(&dir, "a.txt"), dir.join("a - Copy.txt"));
+        fs::write(dir.join("a - Copy.txt"), b"x").unwrap();
+        assert_eq!(unique_dest(&dir, "a.txt"), dir.join("a - Copy (2).txt"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copy_and_move() {
+        let dir = std::env::temp_dir().join(format!("cb-test2-{}", std::process::id()));
+        let src = dir.join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub/f.txt"), b"hello").unwrap();
+        copy_recursive(&src, &dir.join("copy")).unwrap();
+        assert_eq!(fs::read(dir.join("copy/sub/f.txt")).unwrap(), b"hello");
+        assert!(copy_recursive(&src, &src.join("inner")).is_err());
+        move_path(&dir.join("copy"), &dir.join("moved")).unwrap();
+        assert!(!dir.join("copy").exists());
+        assert!(dir.join("moved/sub/f.txt").exists());
+        let listing = list_dir(&dir).unwrap();
+        let names: Vec<_> = listing.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["moved", "src"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ancestors() {
+        if !cfg!(windows) {
+            let a = ancestors_from_root(Path::new("/usr/lib"));
+            assert_eq!(
+                a,
+                [
+                    PathBuf::from("/"),
+                    PathBuf::from("/usr"),
+                    PathBuf::from("/usr/lib")
+                ]
+            );
+        }
+    }
+}
