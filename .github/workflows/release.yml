@@ -1,0 +1,41 @@
+name: release
+
+# Publishes circleback.exe on the repo's Releases page.
+# Run it from the Actions tab ("release" -> "Run workflow"), or push a tag like v0.2.0.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.1.0"
+        required: true
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="v${{ inputs.version }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          cp target/release/circleback.exe circleback.exe
+          7z a "circleback-${TAG}-windows-x64.zip" circleback.exe > /dev/null
+          gh release create "$TAG" circleback.exe "circleback-${TAG}-windows-x64.zip" \
+            --target "${{ github.sha }}" \
+            --title "CircleBack ${TAG}" \
+            --generate-notes

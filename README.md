@@ -37,6 +37,11 @@ no runtime to install, instant startup.
 Right-click an item or the empty area of a column for a context menu.
 You can also start it on a folder: `circleback.exe D:\Projects`.
 
+## Download
+
+Grab `circleback.exe` from the [Releases](../../releases) page. To publish a new
+release, run the **release** workflow from the Actions tab (or push a `v*` tag).
+
 ## Building
 
 ```sh
