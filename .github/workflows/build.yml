@@ -16,6 +16,8 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
+        # Don't fail the build if the account's artifact storage is full.
+        continue-on-error: true
         with:
           name: circleback-windows-x64
           path: target/release/circleback.exe
