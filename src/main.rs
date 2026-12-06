@@ -2,9 +2,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod clipboard;
 mod fs;
 mod loader;
 mod ops;
+mod preview;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -12,6 +14,9 @@ fn main() -> eframe::Result {
             .with_title("CircleBack")
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([600.0, 360.0]),
+        // We handle Ctrl+C/X/V ourselves: the built-in handling swallows Ctrl+V
+        // when the clipboard holds files (from Explorer) instead of text.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native(

@@ -6,15 +6,18 @@
 //! The details view simply shows the active column, so switching views never
 //! loses your place.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, Ui, vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::clipboard;
 use crate::fs::{self, Entry};
 use crate::loader::Loader;
 use crate::ops::{Op, Ops};
+use crate::preview::Preview;
 
 const ROW_H: f32 = 22.0;
 const COL_W: f32 = 240.0;
@@ -71,6 +74,11 @@ struct Column {
     dir: PathBuf,
     selected: Option<PathBuf>,
     sel_hint: Option<usize>,
+    /// Multi-selection. Empty means "just `selected`"; otherwise it holds
+    /// every selected item, including `selected` (the cursor).
+    marked: HashSet<PathBuf>,
+    /// Start of a Shift range.
+    anchor: Option<PathBuf>,
     filter: String,
     cache: Option<ViewCache>,
     /// Bring the selection into view on the next frame.
@@ -87,6 +95,8 @@ impl Column {
             dir,
             selected: None,
             sel_hint: None,
+            marked: HashSet::new(),
+            anchor: None,
             filter: String::new(),
             cache: None,
             scroll_to_sel: true,
@@ -143,6 +153,15 @@ enum Action {
         path: PathBuf,
         is_dir: bool,
     },
+    ToggleMark {
+        col: usize,
+        path: PathBuf,
+    },
+    RangeTo {
+        col: usize,
+        path: PathBuf,
+    },
+    SelectAll,
     FocusColumn(usize),
     Navigate(PathBuf),
     Back,
@@ -184,12 +203,14 @@ pub struct App {
     places: Vec<(String, PathBuf)>,
     actions: Vec<Action>,
     copy_text: Option<String>,
+    preview: Preview,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = cc.egui_ctx.clone();
         setup_style(&ctx);
+        egui_extras::install_image_loaders(&ctx);
 
         let persisted: Persisted = cc
             .storage
@@ -243,6 +264,7 @@ impl App {
             places,
             actions: Vec::new(),
             copy_text: None,
+            preview: Preview::default(),
         };
         app.set_chain(&start);
         app
@@ -257,6 +279,99 @@ impl App {
 
     fn selected_path(&self) -> Option<PathBuf> {
         self.columns[self.active].selected.clone()
+    }
+
+    /// Everything selected in the active column, in display order.
+    fn selection(&mut self) -> Vec<PathBuf> {
+        let a = self.active;
+        if self.columns[a].marked.is_empty() {
+            return self.selected_path().into_iter().collect();
+        }
+        let Some(view) = self.column_view(a) else {
+            return Vec::new();
+        };
+        let marked = &self.columns[a].marked;
+        (0..view.len())
+            .map(|k| &view.get(k).path)
+            .filter(|p| marked.contains(*p))
+            .cloned()
+            .collect()
+    }
+
+    /// Ctrl+click: add or remove one item from the selection.
+    fn toggle_mark(&mut self, col: usize, path: PathBuf) {
+        self.active = col;
+        let c = &mut self.columns[col];
+        if c.marked.is_empty() {
+            if let Some(s) = c.selected.clone() {
+                c.marked.insert(s);
+            }
+        }
+        if !c.marked.remove(&path) {
+            c.marked.insert(path.clone());
+        }
+        c.selected = Some(path.clone());
+        c.anchor = Some(path);
+        self.columns.truncate(col + 1);
+        self.collapse_single_mark(col);
+    }
+
+    /// Shift+click / Shift+arrows: select the range from the anchor to `path`.
+    fn range_to(&mut self, col: usize, path: PathBuf) {
+        self.active = col;
+        let Some(view) = self.column_view(col) else {
+            return;
+        };
+        let find = |p: &Path| (0..view.len()).find(|&k| view.get(k).path == p);
+        let Some(to) = find(&path) else { return };
+        let c = &self.columns[col];
+        let from = c
+            .anchor
+            .as_deref()
+            .and_then(|a| find(a))
+            .or(view.sel_pos)
+            .unwrap_or(to);
+        let (lo, hi) = (from.min(to), from.max(to));
+        let marked: HashSet<PathBuf> = (lo..=hi).map(|k| view.get(k).path.clone()).collect();
+        let anchor = view.get(from).path.clone();
+        let c = &mut self.columns[col];
+        c.marked = marked;
+        c.anchor = Some(anchor);
+        c.selected = Some(path);
+        c.scroll_to_sel = true;
+        self.columns.truncate(col + 1);
+        self.collapse_single_mark(col);
+    }
+
+    fn select_all(&mut self) {
+        let a = self.active;
+        let Some(view) = self.column_view(a) else {
+            return;
+        };
+        if view.len() == 0 {
+            return;
+        }
+        let c = &mut self.columns[a];
+        c.marked = (0..view.len()).map(|k| view.get(k).path.clone()).collect();
+        if c.selected.is_none() {
+            c.selected = Some(view.get(0).path.clone());
+        }
+        self.columns.truncate(a + 1);
+        self.collapse_single_mark(a);
+    }
+
+    /// A multi-selection of one item is just a normal selection (which shows
+    /// the folder's contents in the next column).
+    fn collapse_single_mark(&mut self, col: usize) {
+        let c = &mut self.columns[col];
+        if c.marked.len() <= 1 {
+            c.marked.clear();
+            if let Some(p) = c.selected.clone() {
+                if p.is_dir() && self.columns.len() == col + 1 {
+                    self.columns.push(Column::new(p));
+                }
+            }
+        }
     }
 
     /// Rebuild the column chain so that `dir` is the active column.
@@ -286,6 +401,11 @@ impl App {
     fn select(&mut self, col: usize, path: PathBuf, is_dir: bool) {
         self.active = col;
         let c = &mut self.columns[col];
+        c.anchor = Some(path.clone());
+        if !c.marked.is_empty() {
+            c.marked.clear();
+            c.selected = None;
+        }
         if c.selected.as_ref() != Some(&path) {
             c.selected = Some(path.clone());
             self.columns.truncate(col + 1);
@@ -442,6 +562,9 @@ impl App {
     fn apply(&mut self, action: Action) {
         match action {
             Action::Select { col, path, is_dir } => self.select(col, path, is_dir),
+            Action::ToggleMark { col, path } => self.toggle_mark(col, path),
+            Action::RangeTo { col, path } => self.range_to(col, path),
+            Action::SelectAll => self.select_all(),
             Action::Activate { col, path, is_dir } => self.activate(col, path, is_dir),
             Action::FocusColumn(col) => {
                 if col < self.columns.len() {
@@ -484,32 +607,48 @@ impl App {
             }
             Action::Copy | Action::Cut => {
                 let cut = matches!(action, Action::Cut);
-                if let Some(p) = self.selected_path() {
-                    // Also put the path on the system clipboard as text, so it can
-                    // be pasted elsewhere (and so Ctrl+V always reaches us).
-                    self.clipboard = Some((vec![p.clone()], cut));
-                    self.status = Some((
-                        format!(
-                            "{} {}",
-                            if cut { "Cut" } else { "Copied" },
-                            fs::display_name(&p)
-                        ),
-                        false,
-                    ));
-                    self.copy_text = Some(p.display().to_string());
+                let paths = self.selection();
+                if paths.is_empty() || fs::is_root(&self.current_dir()) {
+                    return;
                 }
+                let what = if paths.len() == 1 {
+                    fs::display_name(&paths[0])
+                } else {
+                    format!("{} items", paths.len())
+                };
+                if clipboard::SYSTEM {
+                    if let Err(e) = clipboard::write(&paths, cut) {
+                        self.status = Some((format!("Clipboard error: {e}"), true));
+                        return;
+                    }
+                } else {
+                    // No system file clipboard here: put the paths on the text
+                    // clipboard so they can at least be pasted elsewhere.
+                    let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                    self.copy_text = Some(text.join("\n"));
+                }
+                self.clipboard = Some((paths, cut));
+                self.status = Some((
+                    format!("{} {what}", if cut { "Cut" } else { "Copied" }),
+                    false,
+                ));
             }
             Action::Paste(dir) => {
                 if fs::is_root(&dir) && cfg!(windows) {
                     return;
                 }
-                if let Some((paths, cut)) = self.clipboard.clone() {
+                // Prefer the system clipboard, so files copied in Explorer paste here.
+                let clip = clipboard::read()
+                    .map(|c| (c.paths, c.cut))
+                    .or_else(|| self.clipboard.clone());
+                if let Some((paths, cut)) = clip {
                     if cut {
                         self.ops.submit(Op::Move {
                             sources: paths,
                             dest_dir: dir.clone(),
                         });
                         self.clipboard = None;
+                        clipboard::clear();
                     } else {
                         self.ops.submit(Op::Copy {
                             sources: paths,
@@ -531,16 +670,15 @@ impl App {
                 }
             }
             Action::Delete { permanent } => {
-                if let Some(p) = self.selected_path() {
-                    if fs::is_root(&self.current_dir()) {
-                        return;
-                    }
-                    if permanent {
-                        self.dialog = Some(Dialog::ConfirmDelete { paths: vec![p] });
-                    } else {
-                        self.select_neighbour_of(&p);
-                        self.ops.submit(Op::Trash { paths: vec![p] });
-                    }
+                let paths = self.selection();
+                if paths.is_empty() || fs::is_root(&self.current_dir()) {
+                    return;
+                }
+                if permanent {
+                    self.dialog = Some(Dialog::ConfirmDelete { paths });
+                } else {
+                    self.select_after_delete(&paths);
+                    self.ops.submit(Op::Trash { paths });
                 }
             }
             Action::NewFolder(dir) => {
@@ -560,20 +698,19 @@ impl App {
         }
     }
 
-    /// After deleting an item, keep the cursor near where it was.
-    fn select_neighbour_of(&mut self, p: &Path) {
+    /// After deleting items, put the cursor on the nearest item that survives.
+    fn select_after_delete(&mut self, deleted: &[PathBuf]) {
         let a = self.active;
         let Some(view) = self.column_view(a) else {
             return;
         };
-        let Some(pos) = (0..view.len()).find(|&k| view.get(k).path == p) else {
+        let gone: HashSet<&PathBuf> = deleted.iter().collect();
+        let Some(pos) = (0..view.len()).find(|&k| gone.contains(&view.get(k).path)) else {
             return;
         };
-        let next = if pos + 1 < view.len() {
-            Some(pos + 1)
-        } else {
-            pos.checked_sub(1)
-        };
+        let next = (pos..view.len())
+            .find(|&k| !gone.contains(&view.get(k).path))
+            .or_else(|| (0..pos).rev().find(|&k| !gone.contains(&view.get(k).path)));
         match next {
             Some(n) => {
                 let e = view.get(n);
@@ -586,8 +723,58 @@ impl App {
         }
     }
 
+    fn can_paste(&self) -> bool {
+        self.clipboard.is_some() || clipboard::read().is_some()
+    }
+
     // ------------------------------------------------------------------
     // Keyboard
+
+    /// eframe's built-in clipboard shortcuts are turned off (they swallow
+    /// Ctrl+V when the clipboard holds files rather than text). Re-create them
+    /// here for text fields only, so Ctrl+C/X/V still work in the path bar and
+    /// rename box.
+    fn text_clipboard_shortcuts(&self, ctx: &egui::Context) {
+        if !ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        ctx.input_mut(|i| {
+            let events = std::mem::take(&mut i.events);
+            for ev in events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = &ev
+                {
+                    if modifiers.command && !modifiers.alt && !modifiers.shift {
+                        match key {
+                            Key::C => {
+                                i.events.push(egui::Event::Copy);
+                                continue;
+                            }
+                            Key::X => {
+                                i.events.push(egui::Event::Cut);
+                                continue;
+                            }
+                            Key::V => {
+                                let text = arboard::Clipboard::new()
+                                    .ok()
+                                    .and_then(|mut c| c.get_text().ok());
+                                if let Some(t) = text {
+                                    i.events.push(egui::Event::Paste(t.replace("\r\n", "\n")));
+                                }
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                i.events.push(ev);
+            }
+        });
+    }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let text_focused = ctx.memory(|m| m.focused().is_some());
@@ -634,6 +821,7 @@ impl App {
         let page = self.page_rows();
         let mut acts = Vec::new();
         let mut moves: Vec<isize> = Vec::new();
+        let mut range_moves: Vec<isize> = Vec::new();
         let mut typed = String::new();
         let (mut copy, mut cut, mut paste) = (false, false, false);
         let mut backspace = false;
@@ -651,6 +839,21 @@ impl App {
             copy |= i.consume_key(Modifiers::COMMAND, Key::C);
             cut |= i.consume_key(Modifiers::COMMAND, Key::X);
             paste |= i.consume_key(Modifiers::COMMAND, Key::V);
+            for (key, step) in [
+                (Key::ArrowDown, 1),
+                (Key::ArrowUp, -1),
+                (Key::PageDown, page as isize),
+                (Key::PageUp, -(page as isize)),
+                (Key::Home, isize::MIN),
+                (Key::End, isize::MAX),
+            ] {
+                if i.consume_key(Modifiers::SHIFT, key) {
+                    range_moves.push(step);
+                }
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::A) {
+                acts.push(Action::SelectAll);
+            }
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 moves.push(1);
             }
@@ -693,19 +896,19 @@ impl App {
             }
         });
 
-        for m in moves {
-            self.move_selection(|cur, len| match (m, cur) {
-                (isize::MIN, _) => 0,
-                (isize::MAX, _) => len - 1,
-                (d, None) => {
-                    if d < 0 {
-                        len - 1
-                    } else {
-                        0
-                    }
+        for m in range_moves {
+            let a = self.active;
+            if let Some(view) = self.column_view(a) {
+                if view.len() > 0 {
+                    let len = view.len();
+                    let to = step_pos(m, view.sel_pos, len);
+                    let p = view.get(to).path.clone();
+                    self.range_to(a, p);
                 }
-                (d, Some(c)) => (c as isize + d).clamp(0, len as isize - 1) as usize,
-            });
+            }
+        }
+        for m in moves {
+            self.move_selection(|cur, len| step_pos(m, cur, len));
         }
         for a in acts {
             match a {
@@ -737,6 +940,7 @@ impl App {
         let a = self.active;
         let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
         if !typed.is_empty() {
+            self.columns[a].marked.clear();
             self.columns[a].filter.push_str(&typed);
             self.columns[a].selected = None;
             self.columns[a].select_first = true;
@@ -925,7 +1129,11 @@ impl App {
                 } else {
                     ui.label(format!("{} items", view.len()));
                 }
-                if let Some(pos) = view.sel_pos {
+                let marked = self.columns[a].marked.len();
+                if marked > 1 {
+                    ui.separator();
+                    ui.label(format!("{marked} selected"));
+                } else if let Some(pos) = view.sel_pos {
                     let e = view.get(pos);
                     ui.separator();
                     if e.is_dir {
@@ -987,23 +1195,43 @@ impl App {
                             ui.scroll_to_rect(rect, None);
                         }
                     }
-                    // Preview pane for a selected file in the last column.
+                    // Preview pane: the selected file, or a summary of a multi-selection.
                     let last = n - 1;
+                    let marked = self.columns[last].marked.len();
                     if let Some(view) = self.column_view(last) {
-                        if let Some(pos) = view.sel_pos {
-                            let e = view.get(pos).clone();
-                            if !e.is_dir {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(PREVIEW_W, height), Sense::hover());
-                                let mut child = ui.new_child(
-                                    egui::UiBuilder::new()
-                                        .max_rect(rect.shrink(12.0))
-                                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                                );
-                                preview(&mut child, &e);
-                                if scroll_to_active {
-                                    ui.scroll_to_rect(rect, None);
+                        let show = if marked > 1 {
+                            Some(None)
+                        } else {
+                            view.sel_pos
+                                .map(|pos| view.get(pos).clone())
+                                .filter(|e| !e.is_dir)
+                                .map(Some)
+                        };
+                        if let Some(entry) = show {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(PREVIEW_W, height), Sense::hover());
+                            let mut child = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(rect.shrink(12.0))
+                                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                            );
+                            match entry {
+                                Some(e) => self.preview.show(&mut child, &e),
+                                None => {
+                                    let set = &self.columns[last].marked;
+                                    let (mut files, mut bytes) = (0usize, 0u64);
+                                    for k in 0..view.len() {
+                                        let e = view.get(k);
+                                        if set.contains(&e.path) && !e.is_dir {
+                                            files += 1;
+                                            bytes += e.size;
+                                        }
+                                    }
+                                    multi_summary(&mut child, marked, files, bytes);
                                 }
+                            }
+                            if scroll_to_active {
+                                ui.scroll_to_rect(rect, None);
                             }
                         }
                     }
@@ -1084,7 +1312,8 @@ impl App {
         let out = sa.show_rows(&mut body_ui, ROW_H, view.len(), |ui, range| {
             for pos in range {
                 let e = view.get(pos);
-                let selected = view.sel_pos == Some(pos);
+                let selected =
+                    view.sel_pos == Some(pos) || self.columns[i].marked.contains(&e.path);
                 self.draw_row(ui, i, e, selected, is_active, true);
             }
         });
@@ -1196,7 +1425,22 @@ impl App {
                 path: e.path.clone(),
                 is_dir: e.is_dir,
             });
-        } else if resp.clicked() || resp.secondary_clicked() {
+        } else if resp.clicked() {
+            let m = ui.input(|i| i.modifiers);
+            let path = e.path.clone();
+            self.actions.push(if m.command {
+                Action::ToggleMark { col, path }
+            } else if m.shift {
+                Action::RangeTo { col, path }
+            } else {
+                Action::Select {
+                    col,
+                    path,
+                    is_dir: e.is_dir,
+                }
+            });
+        } else if resp.secondary_clicked() && !selected {
+            // Right-clicking inside a multi-selection keeps it.
             self.actions.push(Action::Select {
                 col,
                 path: e.path.clone(),
@@ -1236,7 +1480,7 @@ impl App {
         }
         if ui
             .add_enabled(
-                self.clipboard.is_some() && !at_root,
+                self.can_paste() && !at_root,
                 egui::Button::new("Paste        Ctrl+V"),
             )
             .clicked()
@@ -1273,10 +1517,7 @@ impl App {
     fn background_menu(&mut self, ui: &mut Ui, dir: &Path) {
         let at_root = fs::is_root(dir) && cfg!(windows);
         if ui
-            .add_enabled(
-                self.clipboard.is_some() && !at_root,
-                egui::Button::new("Paste"),
-            )
+            .add_enabled(self.can_paste() && !at_root, egui::Button::new("Paste"))
             .clicked()
         {
             self.actions.push(Action::Paste(dir.to_path_buf()));
@@ -1385,7 +1626,8 @@ impl App {
         let out = sa.show_rows(&mut body_ui, ROW_H, view.len(), |ui, range| {
             for pos in range {
                 let e = view.get(pos);
-                let selected = view.sel_pos == Some(pos);
+                let selected =
+                    view.sel_pos == Some(pos) || self.columns[a].marked.contains(&e.path);
                 let top = ui.cursor().top();
                 ui.scope(|ui| {
                     ui.set_max_width(w_name);
@@ -1461,8 +1703,11 @@ impl App {
                 }
                 Dialog::ConfirmDelete { paths } => {
                     ui.heading("Delete permanently?");
-                    for p in paths.iter() {
+                    for p in paths.iter().take(6) {
                         ui.label(p.display().to_string());
+                    }
+                    if paths.len() > 6 {
+                        ui.label(format!("…and {} more", paths.len() - 6));
                     }
                     ui.label(
                         RichText::new("This cannot be undone.").color(ui.visuals().warn_fg_color),
@@ -1489,9 +1734,8 @@ impl App {
         }
         if let Some(op) = submit {
             if let Op::DeletePermanently { paths } = &op {
-                if let Some(p) = paths.first().cloned() {
-                    self.select_neighbour_of(&p);
-                }
+                let paths = paths.clone();
+                self.select_after_delete(&paths);
             }
             self.ops.submit(op);
         }
@@ -1582,6 +1826,10 @@ fn file_kind(name: &str) -> IconKind {
 }
 
 /// Vector icons painted directly: crisp at any DPI and no icon font to ship.
+pub fn paint_file_icon(p: &egui::Painter, r: Rect, name: &str) {
+    paint_icon(p, r, file_kind(name), false);
+}
+
 fn paint_icon(p: &egui::Painter, r: Rect, kind: IconKind, dim: bool) {
     let a = if dim { 0.5 } else { 1.0 };
     let s = r.width() / 14.0;
@@ -1689,29 +1937,42 @@ fn tool_button(ui: &mut Ui, glyph: Glyph, enabled: bool) -> egui::Response {
     resp
 }
 
-fn preview(ui: &mut Ui, e: &Entry) {
+fn multi_summary(ui: &mut Ui, count: usize, files: usize, bytes: u64) {
     ui.vertical_centered(|ui| {
-        ui.add_space(24.0);
-        let (r, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
-        paint_icon(ui.painter(), r, file_kind(&e.name), false);
-        ui.add_space(8.0);
-        ui.label(RichText::new(&e.name).strong().size(15.0));
+        ui.add_space(40.0);
+        ui.label(
+            RichText::new(format!("{count} items selected"))
+                .strong()
+                .size(16.0),
+        );
+        ui.add_space(6.0);
+        if files > 0 {
+            ui.label(
+                RichText::new(format!(
+                    "{files} file{}, {}",
+                    if files == 1 { "" } else { "s" },
+                    fs::format_size(bytes)
+                ))
+                .weak(),
+            );
+        }
     });
-    ui.add_space(12.0);
-    egui::Grid::new("preview_grid")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label(RichText::new("Kind").weak());
-            ui.label(fs::kind_label(e));
-            ui.end_row();
-            ui.label(RichText::new("Size").weak());
-            ui.label(format!("{} ({} bytes)", fs::format_size(e.size), e.size));
-            ui.end_row();
-            ui.label(RichText::new("Modified").weak());
-            ui.label(fs::format_time(e.modified));
-            ui.end_row();
-        });
+}
+
+/// Steps a cursor position for keyboard navigation (Home/End use MIN/MAX).
+fn step_pos(step: isize, cur: Option<usize>, len: usize) -> usize {
+    match (step, cur) {
+        (isize::MIN, _) => 0,
+        (isize::MAX, _) => len - 1,
+        (d, None) => {
+            if d < 0 {
+                len - 1
+            } else {
+                0
+            }
+        }
+        (d, Some(c)) => (c as isize + d).clamp(0, len as isize - 1) as usize,
+    }
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -1739,6 +2000,7 @@ impl eframe::App for App {
             let dir = self.current_dir();
             self.loader.request(&dir);
         }
+        self.text_clipboard_shortcuts(&ctx);
         self.handle_keys(&ctx);
         self.fixups();
 

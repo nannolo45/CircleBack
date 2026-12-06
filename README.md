@@ -27,12 +27,15 @@ no runtime to install, instant startup.
 | Ctrl+1 / Ctrl+2 | Columns view / Details view |
 | Ctrl+L or F4 | Edit the path |
 | Alt+← / Alt+→ / Alt+↑ | Back / Forward / Up |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste |
+| Ctrl+click / Shift+click / Shift+arrows / Ctrl+A | Select several items |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (works with Windows Explorer) |
 | F2 | Rename |
 | Delete / Shift+Delete | Recycle Bin / Delete permanently |
 | Ctrl+Shift+N | New folder |
 | Ctrl+H | Show hidden files |
 | F5 | Refresh |
+
+The preview pane on the right shows images and the start of text files.
 
 Right-click an item or the empty area of a column for a context menu.
 You can also start it on a folder: `circleback.exe D:\Projects`.
@@ -68,8 +71,8 @@ attached to the run as an artifact.
 
 ## Roadmap
 
-- Preview pane for images and text
 - Tabs
 - Native Windows right-click menu and file icons
-- Multi-select
-- Drag and drop, and clipboard interop with Explorer
+- Drag and drop
+- Saved views opened at startup
+- Extra columns (date, type, size) in the Miller view
