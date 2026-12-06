@@ -34,6 +34,15 @@ no runtime to install, instant startup.
 | Ctrl+Shift+N | New folder |
 | Ctrl+H | Show hidden files |
 | F5 | Refresh |
+| Ctrl+T / Ctrl+W | New tab / Close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+
+**Fields:** Miller columns can show Date modified, Date created, Type and Size next to
+names (the Fields menu); the Details layout has its own set. Click a field label to sort.
+
+**Views:** save the layout, fields, sort order, hidden-files setting and open tabs as a
+named view in the sidebar. Right-click a view to make it open at startup. Without a
+startup view, CircleBack reopens the tabs you had last time.
 
 The preview pane on the right shows images and the start of text files.
 
@@ -71,8 +80,5 @@ attached to the run as an artifact.
 
 ## Roadmap
 
-- Tabs
 - Native Windows right-click menu and file icons
 - Drag and drop
-- Saved views opened at startup
-- Extra columns (date, type, size) in the Miller view

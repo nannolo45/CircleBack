@@ -35,8 +35,97 @@ pub enum SortKey {
     #[default]
     Name,
     Modified,
+    Created,
     Kind,
     Size,
+}
+
+/// Optional data columns shown next to the name, in both views.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Field {
+    Modified,
+    Created,
+    Kind,
+    Size,
+}
+
+impl Field {
+    const ALL: [Field; 4] = [Field::Modified, Field::Created, Field::Kind, Field::Size];
+
+    fn label(self) -> &'static str {
+        match self {
+            Field::Modified => "Date modified",
+            Field::Created => "Date created",
+            Field::Kind => "Type",
+            Field::Size => "Size",
+        }
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            Field::Modified | Field::Created => 122.0,
+            Field::Kind => 92.0,
+            Field::Size => 72.0,
+        }
+    }
+
+    fn sort_key(self) -> SortKey {
+        match self {
+            Field::Modified => SortKey::Modified,
+            Field::Created => SortKey::Created,
+            Field::Kind => SortKey::Kind,
+            Field::Size => SortKey::Size,
+        }
+    }
+
+    fn right_aligned(self) -> bool {
+        self == Field::Size
+    }
+
+    fn text(self, e: &Entry) -> String {
+        match self {
+            Field::Modified => fs::format_time(e.modified),
+            Field::Created => fs::format_time(e.created),
+            Field::Kind => fs::kind_label(e),
+            Field::Size if e.is_dir => String::new(),
+            Field::Size => fs::format_size(e.size),
+        }
+    }
+}
+
+/// Splits the space left of `right` into slots for `fields` (left, right edges).
+fn field_slots(right: f32, fields: &[Field]) -> Vec<(Field, f32, f32)> {
+    let mut x = right;
+    let mut out: Vec<(Field, f32, f32)> = fields
+        .iter()
+        .rev()
+        .map(|f| {
+            let r = x;
+            x -= f.width();
+            (*f, x, r)
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
+/// A named set of display settings, optionally tied to a folder.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SavedView {
+    name: String,
+    /// Legacy single folder (views saved before tabs existed).
+    #[serde(default)]
+    folder: Option<PathBuf>,
+    /// Folders of the open tabs; empty means "layout only".
+    #[serde(default)]
+    tabs: Vec<PathBuf>,
+    #[serde(default)]
+    active_tab: usize,
+    view: ViewMode,
+    miller_fields: Vec<Field>,
+    details_fields: Vec<Field>,
+    sort: Sort,
+    show_hidden: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,12 +143,37 @@ impl Default for Sort {
     }
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
 struct Persisted {
     last_dir: Option<PathBuf>,
     view: ViewMode,
     show_hidden: bool,
     sort: Sort,
+    miller_fields: Vec<Field>,
+    details_fields: Vec<Field>,
+    views: Vec<SavedView>,
+    /// Name of the view opened at startup.
+    default_view: Option<String>,
+    last_tabs: Vec<PathBuf>,
+    last_active_tab: usize,
+}
+
+impl Default for Persisted {
+    fn default() -> Self {
+        Self {
+            last_dir: None,
+            view: ViewMode::Columns,
+            show_hidden: false,
+            sort: Sort::default(),
+            miller_fields: vec![Field::Modified, Field::Size],
+            details_fields: vec![Field::Modified, Field::Kind, Field::Size],
+            views: Vec::new(),
+            default_view: None,
+            last_tabs: Vec::new(),
+            last_active_tab: 0,
+        }
+    }
 }
 
 struct ViewCache {
@@ -138,6 +252,17 @@ enum Dialog {
     ConfirmDelete {
         paths: Vec<PathBuf>,
     },
+    SaveView {
+        name: String,
+        with_folder: bool,
+        startup: bool,
+        focus: bool,
+    },
+    RenameView {
+        index: usize,
+        name: String,
+        focus: bool,
+    },
 }
 
 /// UI interactions are collected while drawing and applied afterwards, which
@@ -162,6 +287,16 @@ enum Action {
         path: PathBuf,
     },
     SelectAll,
+    ToggleField(Field),
+    ApplyView(usize),
+    SaveViewDialog,
+    RenameViewDialog(usize),
+    UpdateView(usize),
+    DeleteView(usize),
+    SetDefaultView(Option<String>),
+    NewTab(PathBuf),
+    CloseTab(usize),
+    SwitchTab(usize),
     FocusColumn(usize),
     Navigate(PathBuf),
     Back,
@@ -183,7 +318,19 @@ enum Action {
     EditPath,
 }
 
+/// Navigation state of a tab that is not in front. The tab in front keeps its
+/// state directly in `App` (columns, active, back, forward).
+#[derive(Default)]
+struct TabState {
+    columns: Vec<Column>,
+    active: usize,
+    back: Vec<PathBuf>,
+    forward: Vec<PathBuf>,
+}
+
 pub struct App {
+    tabs: Vec<TabState>,
+    tab: usize,
     loader: Loader,
     ops: Ops,
     columns: Vec<Column>,
@@ -204,6 +351,10 @@ pub struct App {
     actions: Vec<Action>,
     copy_text: Option<String>,
     preview: Preview,
+    miller_fields: Vec<Field>,
+    details_fields: Vec<Field>,
+    views: Vec<SavedView>,
+    default_view: Option<String>,
 }
 
 impl App {
@@ -218,11 +369,17 @@ impl App {
             .unwrap_or_default();
 
         let home = home_dir();
-        let start = std::env::args_os()
+        let startup_view = persisted
+            .default_view
+            .as_ref()
+            .and_then(|n| persisted.views.iter().position(|v| &v.name == n));
+        let cli_dir = std::env::args_os()
             .nth(1)
             .map(PathBuf::from)
-            .filter(|p| p.is_dir())
-            .or(persisted.last_dir.filter(|p| p.is_dir()))
+            .filter(|p| p.is_dir());
+        let has_cli_dir = cli_dir.is_some();
+        let start = cli_dir
+            .or(persisted.last_dir.clone().filter(|p| p.is_dir()))
             .or_else(|| home.clone())
             .unwrap_or_else(fs::root);
 
@@ -247,6 +404,8 @@ impl App {
         let mut app = Self {
             loader: Loader::new(ctx.clone()),
             ops: Ops::new(ctx),
+            tabs: vec![TabState::default()],
+            tab: 0,
             columns: Vec::new(),
             active: 0,
             view: persisted.view,
@@ -265,8 +424,27 @@ impl App {
             actions: Vec::new(),
             copy_text: None,
             preview: Preview::default(),
+            miller_fields: persisted.miller_fields,
+            details_fields: persisted.details_fields,
+            views: persisted.views,
+            default_view: persisted.default_view,
         };
         app.set_chain(&start);
+        let last_tabs: Vec<PathBuf> = persisted
+            .last_tabs
+            .iter()
+            .filter(|d| d.is_dir())
+            .cloned()
+            .collect();
+        if !has_cli_dir && last_tabs.len() > 1 {
+            app.open_tabs(&last_tabs, persisted.last_active_tab);
+        }
+        if let Some(k) = startup_view {
+            // The startup view sets the layout; its folder is used unless a
+            // folder was given on the command line.
+            app.apply_view(k, !has_cli_dir);
+            app.back.clear();
+        }
         app
     }
 
@@ -565,6 +743,54 @@ impl App {
             Action::ToggleMark { col, path } => self.toggle_mark(col, path),
             Action::RangeTo { col, path } => self.range_to(col, path),
             Action::SelectAll => self.select_all(),
+            Action::ToggleField(f) => {
+                let list = self.fields_for_view();
+                if let Some(k) = list.iter().position(|x| *x == f) {
+                    list.remove(k);
+                } else {
+                    // Keep the canonical order so columns don't jump around.
+                    list.push(f);
+                    list.sort_by_key(|x| Field::ALL.iter().position(|y| y == x));
+                }
+                self.scroll_columns_to_active = true;
+            }
+            Action::ApplyView(k) => self.apply_view(k, true),
+            Action::SaveViewDialog => {
+                self.dialog = Some(Dialog::SaveView {
+                    name: format!("View {}", self.views.len() + 1),
+                    with_folder: true,
+                    startup: self.views.is_empty(),
+                    focus: true,
+                });
+            }
+            Action::RenameViewDialog(k) => {
+                if let Some(v) = self.views.get(k) {
+                    self.dialog = Some(Dialog::RenameView {
+                        index: k,
+                        name: v.name.clone(),
+                        focus: true,
+                    });
+                }
+            }
+            Action::UpdateView(k) => {
+                if let Some(v) = self.views.get(k).cloned() {
+                    let with_folders = v.folder.is_some() || !v.tabs.is_empty();
+                    self.views[k] = self.capture_view(v.name.clone(), with_folders);
+                    self.status = Some((format!("Updated view {}", v.name), false));
+                }
+            }
+            Action::DeleteView(k) => {
+                if k < self.views.len() {
+                    let v = self.views.remove(k);
+                    if self.default_view.as_ref() == Some(&v.name) {
+                        self.default_view = None;
+                    }
+                }
+            }
+            Action::SetDefaultView(name) => self.default_view = name,
+            Action::NewTab(dir) => self.new_tab(&dir),
+            Action::CloseTab(k) => self.close_tab(k),
+            Action::SwitchTab(k) => self.switch_tab(k),
             Action::Activate { col, path, is_dir } => self.activate(col, path, is_dir),
             Action::FocusColumn(col) => {
                 if col < self.columns.len() {
@@ -723,6 +949,188 @@ impl App {
         }
     }
 
+    fn capture_view(&self, name: String, with_folder: bool) -> SavedView {
+        SavedView {
+            name,
+            folder: None,
+            tabs: if with_folder {
+                self.tab_dirs()
+            } else {
+                Vec::new()
+            },
+            active_tab: self.tab,
+            view: self.view,
+            miller_fields: self.miller_fields.clone(),
+            details_fields: self.details_fields.clone(),
+            sort: self.sort,
+            show_hidden: self.show_hidden,
+        }
+    }
+
+    fn apply_view(&mut self, k: usize, use_folder: bool) {
+        let Some(v) = self.views.get(k).cloned() else {
+            return;
+        };
+        self.view = v.view;
+        self.miller_fields = v.miller_fields;
+        self.details_fields = v.details_fields;
+        self.sort = v.sort;
+        self.show_hidden = v.show_hidden;
+        if use_folder {
+            let mut dirs: Vec<PathBuf> = v.tabs.clone();
+            if dirs.is_empty() {
+                dirs.extend(v.folder.clone());
+            }
+            dirs.retain(|d| d.is_dir() || d.as_os_str().is_empty());
+            if dirs.len() == 1 && self.tabs.len() == 1 {
+                self.navigate(&dirs[0], true);
+            } else if !dirs.is_empty() {
+                self.open_tabs(&dirs, v.active_tab);
+            }
+        }
+        self.scroll_columns_to_active = true;
+        self.status = Some((format!("View: {}", v.name), false));
+    }
+
+    // ------------------------------------------------------------------
+    // Tabs
+
+    fn stash(&mut self) -> TabState {
+        TabState {
+            columns: std::mem::take(&mut self.columns),
+            active: self.active,
+            back: std::mem::take(&mut self.back),
+            forward: std::mem::take(&mut self.forward),
+        }
+    }
+
+    fn load(&mut self, t: TabState) {
+        self.columns = t.columns;
+        self.active = t.active.min(self.columns.len().saturating_sub(1));
+        self.back = t.back;
+        self.forward = t.forward;
+        self.path_edit = None;
+        self.pending_select = None;
+        self.scroll_columns_to_active = true;
+        if let Some(c) = self.columns.get_mut(self.active) {
+            c.scroll_to_sel = true;
+        }
+    }
+
+    fn switch_tab(&mut self, k: usize) {
+        if k == self.tab || k >= self.tabs.len() {
+            return;
+        }
+        let cur = self.stash();
+        self.tabs[self.tab] = cur;
+        let t = std::mem::take(&mut self.tabs[k]);
+        self.load(t);
+        self.tab = k;
+    }
+
+    fn new_tab(&mut self, dir: &Path) {
+        let cur = self.stash();
+        self.tabs[self.tab] = cur;
+        self.tab += 1;
+        self.tabs.insert(self.tab, TabState::default());
+        self.set_chain(dir);
+    }
+
+    fn close_tab(&mut self, k: usize) {
+        if self.tabs.len() <= 1 || k >= self.tabs.len() {
+            return;
+        }
+        if k == self.tab {
+            self.tabs.remove(k);
+            let next = k.min(self.tabs.len() - 1);
+            let t = std::mem::take(&mut self.tabs[next]);
+            self.load(t);
+            self.tab = next;
+        } else {
+            self.tabs.remove(k);
+            if k < self.tab {
+                self.tab -= 1;
+            }
+        }
+    }
+
+    /// Replace all tabs with one tab per folder.
+    fn open_tabs(&mut self, dirs: &[PathBuf], active: usize) {
+        if dirs.is_empty() {
+            return;
+        }
+        self.tabs.clear();
+        for d in dirs {
+            self.set_chain(d);
+            self.back.clear();
+            self.forward.clear();
+            let st = self.stash();
+            self.tabs.push(st);
+        }
+        let active = active.min(self.tabs.len() - 1);
+        let t = std::mem::take(&mut self.tabs[active]);
+        self.load(t);
+        self.tab = active;
+    }
+
+    fn tab_dir(&self, k: usize) -> PathBuf {
+        if k == self.tab {
+            self.current_dir()
+        } else {
+            let t = &self.tabs[k];
+            t.columns
+                .get(t.active)
+                .map(|c| c.dir.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    fn tab_dirs(&self) -> Vec<PathBuf> {
+        (0..self.tabs.len()).map(|k| self.tab_dir(k)).collect()
+    }
+
+    fn tab_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for k in 0..self.tabs.len() {
+                let name = fs::display_name(&self.tab_dir(k));
+                let current = k == self.tab;
+                let resp = ui
+                    .add(egui::Button::selectable(current, name).min_size(vec2(90.0, 22.0)))
+                    .on_hover_text(self.tab_dir(k).display().to_string());
+                if resp.clicked() {
+                    self.actions.push(Action::SwitchTab(k));
+                }
+                if resp.middle_clicked() {
+                    self.actions.push(Action::CloseTab(k));
+                }
+                if self.tabs.len() > 1
+                    && ui
+                        .add(egui::Button::new(RichText::new("x").weak()).frame(false))
+                        .on_hover_text("Close tab (Ctrl+W)")
+                        .clicked()
+                {
+                    self.actions.push(Action::CloseTab(k));
+                }
+                ui.add_space(6.0);
+            }
+            if ui
+                .add(egui::Button::new(" + ").frame(false))
+                .on_hover_text("New tab (Ctrl+T)")
+                .clicked()
+            {
+                self.actions.push(Action::NewTab(self.current_dir()));
+            }
+        });
+    }
+
+    fn fields_for_view(&mut self) -> &mut Vec<Field> {
+        match self.view {
+            ViewMode::Columns => &mut self.miller_fields,
+            ViewMode::Details => &mut self.details_fields,
+        }
+    }
+
     fn can_paste(&self) -> bool {
         self.clipboard.is_some() || clipboard::read().is_some()
     }
@@ -783,6 +1191,7 @@ impl App {
         }
         // Shortcuts that work everywhere.
         let mut acts = Vec::new();
+        let (dir0, tab, ntabs) = (self.current_dir(), self.tab, self.tabs.len());
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::COMMAND, Key::L) || i.consume_key(Modifiers::NONE, Key::F4)
             {
@@ -808,6 +1217,18 @@ impl App {
             }
             if i.consume_key(Modifiers::ALT, Key::ArrowUp) {
                 acts.push(Action::Up);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::T) {
+                acts.push(Action::NewTab(dir0.clone()));
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::W) {
+                acts.push(Action::CloseTab(tab));
+            }
+            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab) {
+                acts.push(Action::SwitchTab((tab + ntabs - 1) % ntabs));
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::Tab) {
+                acts.push(Action::SwitchTab((tab + 1) % ntabs));
             }
         });
         for a in acts {
@@ -992,7 +1413,7 @@ impl App {
             }
             ui.separator();
 
-            let right_w = 190.0;
+            let right_w = 330.0;
             let path_w = (ui.available_width() - right_w).max(120.0);
             if let Some(text) = self.path_edit.as_mut() {
                 let resp = ui.add_sized(
@@ -1051,6 +1472,47 @@ impl App {
             }
 
             ui.separator();
+            let fields = match self.view {
+                ViewMode::Columns => self.miller_fields.clone(),
+                ViewMode::Details => self.details_fields.clone(),
+            };
+            ui.menu_button("Fields", |ui| {
+                ui.label(RichText::new("Shown in this layout").small().weak());
+                for f in Field::ALL {
+                    let mut on = fields.contains(&f);
+                    if ui.checkbox(&mut on, f.label()).changed() {
+                        self.actions.push(Action::ToggleField(f));
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Choose the columns of data shown next to names");
+            ui.menu_button("Sort", |ui| {
+                for (k, label) in [
+                    (SortKey::Name, "Name"),
+                    (SortKey::Modified, "Date modified"),
+                    (SortKey::Created, "Date created"),
+                    (SortKey::Kind, "Type"),
+                    (SortKey::Size, "Size"),
+                ] {
+                    let arrow = if self.sort.key == k {
+                        if self.sort.ascending {
+                            "  (ascending)"
+                        } else {
+                            "  (descending)"
+                        }
+                    } else {
+                        ""
+                    };
+                    if ui
+                        .selectable_label(self.sort.key == k, format!("{label}{arrow}"))
+                        .clicked()
+                    {
+                        self.actions.push(Action::SortBy(k));
+                    }
+                }
+            });
+            ui.separator();
             let mut v = self.view;
             if ui
                 .selectable_value(&mut v, ViewMode::Columns, "Columns")
@@ -1081,6 +1543,61 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(4.0);
+                ui.label(RichText::new("Views").small().weak());
+                for (k, v) in self.views.clone().into_iter().enumerate() {
+                    let is_default = self.default_view.as_ref() == Some(&v.name);
+                    let label = if is_default {
+                        RichText::new(format!("{}  · startup", v.name))
+                    } else {
+                        RichText::new(&v.name)
+                    };
+                    let hover = if !v.tabs.is_empty() {
+                        let names: Vec<String> =
+                            v.tabs.iter().map(|d| d.display().to_string()).collect();
+                        format!("Opens {} tab(s):\n{}", v.tabs.len(), names.join("\n"))
+                    } else if let Some(f) = &v.folder {
+                        format!("Opens {}", f.display())
+                    } else {
+                        "Layout only (keeps the current folders)".to_owned()
+                    };
+                    let resp = ui.selectable_label(false, label).on_hover_text(hover);
+                    if resp.clicked() {
+                        self.actions.push(Action::ApplyView(k));
+                    }
+                    resp.context_menu(|ui| {
+                        if is_default {
+                            if ui.button("Don't open at startup").clicked() {
+                                self.actions.push(Action::SetDefaultView(None));
+                                ui.close();
+                            }
+                        } else if ui.button("Open at startup").clicked() {
+                            self.actions
+                                .push(Action::SetDefaultView(Some(v.name.clone())));
+                            ui.close();
+                        }
+                        if ui.button("Update with current settings").clicked() {
+                            self.actions.push(Action::UpdateView(k));
+                            ui.close();
+                        }
+                        if ui.button("Rename").clicked() {
+                            self.actions.push(Action::RenameViewDialog(k));
+                            ui.close();
+                        }
+                        if ui.button("Delete").clicked() {
+                            self.actions.push(Action::DeleteView(k));
+                            ui.close();
+                        }
+                    });
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("+ Save current view").weak()).frame(false),
+                    )
+                    .clicked()
+                {
+                    self.actions.push(Action::SaveViewDialog);
+                }
+                ui.add_space(8.0);
                 ui.label(RichText::new("Places").small().weak());
                 let cur = self.current_dir();
                 for (name, p) in self.places.clone() {
@@ -1170,6 +1687,7 @@ impl App {
     fn columns_view(&mut self, ui: &mut Ui) {
         let scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
         let n = self.columns.len();
+        let col_w = COL_W + self.miller_fields.iter().map(|f| f.width()).sum::<f32>();
         let height = ui.available_height();
         egui::ScrollArea::horizontal()
             .id_salt("miller")
@@ -1178,7 +1696,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
-                        let (rect, _) = ui.allocate_exact_size(vec2(COL_W, height), Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(vec2(col_w, height), Sense::hover());
                         let mut child = ui.new_child(
                             egui::UiBuilder::new()
                                 .max_rect(rect)
@@ -1250,17 +1768,30 @@ impl App {
         if !self.columns[i].filter.is_empty() {
             title = format!("{title}  ·  filter: {}", self.columns[i].filter);
         }
-        painter.with_clip_rect(header.shrink2(vec2(8.0, 0.0))).text(
-            header.left_center() + vec2(8.0, 0.0),
-            Align2::LEFT_CENTER,
-            title,
-            FontId::proportional(13.0),
-            if is_active {
-                ui.visuals().strong_text_color()
-            } else {
-                ui.visuals().weak_text_color()
-            },
-        );
+        let slots = field_slots(header.right() - 22.0, &self.miller_fields);
+        let title_right = slots
+            .first()
+            .map(|s| s.1 - 6.0)
+            .unwrap_or(header.right() - 8.0);
+        if !slots.is_empty() {
+            self.field_headers(ui, header, &slots, ("mh", i));
+        }
+        painter
+            .with_clip_rect(Rect::from_min_max(
+                header.min + vec2(8.0, 0.0),
+                egui::pos2(title_right, header.bottom()),
+            ))
+            .text(
+                header.left_center() + vec2(8.0, 0.0),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(13.0),
+                if is_active {
+                    ui.visuals().strong_text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                },
+            );
 
         let body = Rect::from_min_max(header.left_bottom(), rect.max);
         let mut body_ui = ui.new_child(
@@ -1303,6 +1834,7 @@ impl App {
         }
 
         let offset = self.scroll_offset_for(i, view.sel_pos);
+        let fields = self.miller_fields.clone();
         let mut sa = egui::ScrollArea::vertical()
             .id_salt(("col_scroll", i))
             .auto_shrink([false, false]);
@@ -1314,7 +1846,7 @@ impl App {
                 let e = view.get(pos);
                 let selected =
                     view.sel_pos == Some(pos) || self.columns[i].marked.contains(&e.path);
-                self.draw_row(ui, i, e, selected, is_active, true);
+                self.draw_row(ui, i, e, selected, is_active, true, &fields);
             }
         });
         self.columns[i].last_offset = out.state.clamped_offset().y;
@@ -1348,6 +1880,7 @@ impl App {
         selected: bool,
         active_col: bool,
         chevron: bool,
+        fields: &[Field],
     ) {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
@@ -1394,11 +1927,30 @@ impl App {
             kind,
             e.hidden || cut,
         );
-        let text_right = if chevron {
+        let fields_right = if chevron {
             rect.right() - 22.0
         } else {
-            rect.right() - 4.0
+            rect.right() - 6.0
         };
+        let slots = field_slots(fields_right, fields);
+        let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
+        let weak = if selected && active_col {
+            color.gamma_multiply(0.8)
+        } else {
+            vis.weak_text_color()
+        };
+        for (f, l, r) in &slots {
+            let slot =
+                Rect::from_min_max(egui::pos2(*l, rect.top()), egui::pos2(*r, rect.bottom()));
+            let (anchor, pos) = if f.right_aligned() {
+                (Align2::RIGHT_CENTER, egui::pos2(*r - 6.0, rect.center().y))
+            } else {
+                (Align2::LEFT_CENTER, egui::pos2(*l + 4.0, rect.center().y))
+            };
+            painter
+                .with_clip_rect(slot.intersect(painter.clip_rect()))
+                .text(pos, anchor, f.text(e), FontId::proportional(12.0), weak);
+        }
         let clip = Rect::from_min_max(rect.min, egui::pos2(text_right, rect.max.y));
         painter
             .with_clip_rect(clip.intersect(painter.clip_rect()))
@@ -1419,6 +1971,9 @@ impl App {
             );
         }
 
+        if resp.middle_clicked() && e.is_dir {
+            self.actions.push(Action::NewTab(e.path.clone()));
+        }
         if resp.double_clicked() {
             self.actions.push(Action::Activate {
                 col,
@@ -1461,6 +2016,10 @@ impl App {
                 path: path.to_path_buf(),
                 is_dir,
             });
+            ui.close();
+        }
+        if is_dir && ui.button("Open in new tab").clicked() {
+            self.actions.push(Action::NewTab(path.to_path_buf()));
             ui.close();
         }
         if is_dir && ui.button("Open in system Explorer").clicked() {
@@ -1540,60 +2099,99 @@ impl App {
         }
     }
 
+    /// Clickable, sortable labels for field columns.
+    fn field_headers(
+        &mut self,
+        ui: &mut Ui,
+        header: Rect,
+        slots: &[(Field, f32, f32)],
+        salt: impl std::hash::Hash + std::fmt::Debug,
+    ) {
+        let salt = ui.scope_id().with(salt);
+        for (f, l, r) in slots {
+            let rect = Rect::from_min_max(
+                egui::pos2(*l, header.top()),
+                egui::pos2(*r, header.bottom()),
+            );
+            self.sort_header(
+                ui,
+                rect,
+                f.label(),
+                f.sort_key(),
+                f.right_aligned(),
+                salt.with(f.label()),
+            );
+        }
+    }
+
+    fn sort_header(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        label: &str,
+        key: SortKey,
+        right: bool,
+        id: Id,
+    ) {
+        let resp = ui.interact(r, id, Sense::click());
+        let col = if resp.hovered() {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let sorted = self.sort.key == key;
+        let (anchor, pos) = if right {
+            (
+                Align2::RIGHT_CENTER,
+                r.right_center() - vec2(if sorted { 18.0 } else { 6.0 }, 0.0),
+            )
+        } else {
+            (Align2::LEFT_CENTER, r.left_center() + vec2(4.0, 0.0))
+        };
+        let tr = ui.painter().with_clip_rect(r).text(
+            pos,
+            anchor,
+            label,
+            FontId::proportional(12.0),
+            col,
+        );
+        if sorted {
+            let c = tr.right_center() + vec2(8.0, 0.0);
+            let pts = if self.sort.ascending {
+                vec![c + vec2(-3.5, 2.0), c + vec2(3.5, 2.0), c + vec2(0.0, -2.5)]
+            } else {
+                vec![
+                    c + vec2(-3.5, -2.0),
+                    c + vec2(3.5, -2.0),
+                    c + vec2(0.0, 2.5),
+                ]
+            };
+            ui.painter()
+                .add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+        }
+        if resp.clicked() {
+            self.actions.push(Action::SortBy(key));
+        }
+    }
+
     fn details_view(&mut self, ui: &mut Ui) {
         let a = self.active;
         let full = ui.available_rect_before_wrap();
-        let w_mod = 140.0;
-        let w_kind = 110.0;
-        let w_size = 90.0;
-        let w_name = (full.width() - w_mod - w_kind - w_size - 16.0).max(120.0);
+        let fields = self.details_fields.clone();
 
         // Header
         let header = Rect::from_min_size(full.min, vec2(full.width(), 24.0));
         ui.painter()
             .rect_filled(header, 0.0, ui.visuals().faint_bg_color);
-        let mut x = header.left() + 32.0;
-        for (label, key, w, right) in [
-            ("Name", SortKey::Name, w_name - 32.0, false),
-            ("Date modified", SortKey::Modified, w_mod, false),
-            ("Type", SortKey::Kind, w_kind, false),
-            ("Size", SortKey::Size, w_size, true),
-        ] {
-            let r = Rect::from_min_size(egui::pos2(x, header.top()), vec2(w, header.height()));
-            let resp = ui.interact(r, ui.scope_id().with(("hdr", label)), Sense::click());
-            let col = if resp.hovered() {
-                ui.visuals().strong_text_color()
-            } else {
-                ui.visuals().weak_text_color()
-            };
-            let (anchor, pos) = if right {
-                (Align2::RIGHT_CENTER, r.right_center() - vec2(20.0, 0.0))
-            } else {
-                (Align2::LEFT_CENTER, r.left_center())
-            };
-            let tr = ui
-                .painter()
-                .text(pos, anchor, label, FontId::proportional(12.5), col);
-            if self.sort.key == key {
-                // Painted sort triangle.
-                let c = tr.right_center() + vec2(8.0, 0.0);
-                let pts = if self.sort.ascending {
-                    vec![c + vec2(-3.5, 2.0), c + vec2(3.5, 2.0), c + vec2(0.0, -2.5)]
-                } else {
-                    vec![
-                        c + vec2(-3.5, -2.0),
-                        c + vec2(3.5, -2.0),
-                        c + vec2(0.0, 2.5),
-                    ]
-                };
-                ui.painter()
-                    .add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
-            }
-            if resp.clicked() {
-                self.actions.push(Action::SortBy(key));
-            }
-            x += w;
-        }
+        let slots = field_slots(header.right() - 6.0, &fields);
+        let name_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(header.right());
+        let name_rect = Rect::from_min_max(
+            header.min + vec2(28.0, 0.0),
+            egui::pos2(name_right, header.bottom()),
+        );
+        let id = ui.scope_id().with("hdr_name");
+        self.sort_header(ui, name_rect, "Name", SortKey::Name, false, id);
+        self.field_headers(ui, header, &slots, "dh");
         ui.advance_cursor_after_rect(header);
 
         let body = Rect::from_min_max(header.left_bottom(), full.max);
@@ -1622,44 +2220,12 @@ impl App {
         if let Some(o) = offset {
             sa = sa.vertical_scroll_offset(o);
         }
-        let weak = body_ui.visuals().weak_text_color();
         let out = sa.show_rows(&mut body_ui, ROW_H, view.len(), |ui, range| {
             for pos in range {
                 let e = view.get(pos);
                 let selected =
                     view.sel_pos == Some(pos) || self.columns[a].marked.contains(&e.path);
-                let top = ui.cursor().top();
-                ui.scope(|ui| {
-                    ui.set_max_width(w_name);
-                    self.draw_row(ui, a, e, selected, true, false);
-                });
-                let y = top + ROW_H / 2.0;
-                let left = full.left() + w_name;
-                let font = FontId::proportional(12.5);
-                let p = ui.painter();
-                p.text(
-                    egui::pos2(left, y),
-                    Align2::LEFT_CENTER,
-                    fs::format_time(e.modified),
-                    font.clone(),
-                    weak,
-                );
-                p.text(
-                    egui::pos2(left + w_mod, y),
-                    Align2::LEFT_CENTER,
-                    fs::kind_label(e),
-                    font.clone(),
-                    weak,
-                );
-                if !e.is_dir {
-                    p.text(
-                        egui::pos2(left + w_mod + w_kind + w_size - 8.0, y),
-                        Align2::RIGHT_CENTER,
-                        fs::format_size(e.size),
-                        font,
-                        weak,
-                    );
-                }
+                self.draw_row(ui, a, e, selected, true, false, &fields);
             }
         });
         self.columns[a].last_offset = out.state.clamped_offset().y;
@@ -1672,6 +2238,8 @@ impl App {
         };
         let mut close = false;
         let mut submit: Option<Op> = None;
+        let mut view_saved: Option<(String, bool, bool)> = None;
+        let mut view_renamed: Option<(usize, String)> = None;
         egui::Modal::new(Id::unique("dialog")).show(ctx, |ui| {
             ui.set_width(380.0);
             match dialog {
@@ -1699,6 +2267,39 @@ impl App {
                         submit = Some(Op::NewFolder {
                             path: dir.join(name.trim()),
                         });
+                    }
+                }
+                Dialog::SaveView {
+                    name,
+                    with_folder,
+                    startup,
+                    focus,
+                } => {
+                    ui.heading("Save view");
+                    ui.label(
+                        RichText::new(
+                            "Saves the layout, visible columns, sort order and hidden-files setting.",
+                        )
+                        .weak(),
+                    );
+                    ui.add_space(4.0);
+                    ui.checkbox(with_folder, "Also reopen the current tabs and folders");
+                    ui.checkbox(startup, "Open this view when CircleBack starts");
+                    ui.add_space(4.0);
+                    let (ok, cancel) = name_prompt(ui, name, focus);
+                    close = cancel;
+                    if ok {
+                        close = true;
+                        view_saved = Some((name.trim().to_owned(), *with_folder, *startup));
+                    }
+                }
+                Dialog::RenameView { index, name, focus } => {
+                    ui.heading("Rename view");
+                    let (ok, cancel) = name_prompt(ui, name, focus);
+                    close = cancel;
+                    if ok {
+                        close = true;
+                        view_renamed = Some((*index, name.trim().to_owned()));
                     }
                 }
                 Dialog::ConfirmDelete { paths } => {
@@ -1732,6 +2333,25 @@ impl App {
         if close {
             self.dialog = None;
         }
+        if let Some((name, with_folder, startup)) = view_saved {
+            let v = self.capture_view(name.clone(), with_folder);
+            match self.views.iter().position(|x| x.name == name) {
+                Some(k) => self.views[k] = v,
+                None => self.views.push(v),
+            }
+            if startup {
+                self.default_view = Some(name.clone());
+            }
+            self.status = Some((format!("Saved view {name}"), false));
+        }
+        if let Some((k, name)) = view_renamed {
+            if let Some(v) = self.views.get_mut(k) {
+                if self.default_view.as_ref() == Some(&v.name) {
+                    self.default_view = Some(name.clone());
+                }
+                v.name = name;
+            }
+        }
         if let Some(op) = submit {
             if let Op::DeletePermanently { paths } = &op {
                 let paths = paths.clone();
@@ -1745,7 +2365,14 @@ impl App {
 /// Text field with OK/Cancel. Returns (ok, cancel).
 fn name_prompt(ui: &mut Ui, name: &mut String, focus: &mut bool) -> (bool, bool) {
     let resp = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
-    if std::mem::take(focus) {
+    if *focus {
+        // Keep asking until we actually get focus (a click that opened the
+        // dialog can hold focus for a frame).
+        if resp.has_focus() {
+            *focus = false;
+        } else {
+            ui.ctx().request_repaint();
+        }
         resp.request_focus();
         // Preselect the name without its extension, like Explorer.
         let stem_len = Path::new(name.as_str())
@@ -1783,6 +2410,7 @@ fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
         let o = match sort.key {
             SortKey::Name => fs::natural_cmp(&x.name_lower, &y.name_lower),
             SortKey::Modified => x.modified.cmp(&y.modified),
+            SortKey::Created => x.created.cmp(&y.created),
             SortKey::Size => x.size.cmp(&y.size),
             SortKey::Kind => fs::kind_label(x).cmp(&fs::kind_label(y)),
         }
@@ -2007,6 +2635,8 @@ impl eframe::App for App {
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(4.0);
             self.toolbar(ui);
+            ui.add_space(4.0);
+            self.tab_bar(ui);
             ui.add_space(2.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -2030,12 +2660,22 @@ impl eframe::App for App {
         }
     }
 
+    fn auto_save_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(5)
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let p = Persisted {
             last_dir: Some(self.current_dir()).filter(|d| !d.as_os_str().is_empty()),
             view: self.view,
             show_hidden: self.show_hidden,
             sort: self.sort,
+            miller_fields: self.miller_fields.clone(),
+            details_fields: self.details_fields.clone(),
+            views: self.views.clone(),
+            default_view: self.default_view.clone(),
+            last_tabs: self.tab_dirs(),
+            last_active_tab: self.tab,
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
     }

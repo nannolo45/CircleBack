@@ -16,6 +16,7 @@ pub struct Entry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub created: Option<SystemTime>,
     pub hidden: bool,
 }
 
@@ -99,6 +100,7 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
             meta.as_ref().map(|m| m.len()).unwrap_or(0)
         };
         let modified = meta.as_ref().and_then(|m| m.modified().ok());
+        let created = meta.as_ref().and_then(|m| m.created().ok());
         let hidden = is_hidden(&name, meta.as_ref());
         out.push(Entry {
             name_lower: name.to_lowercase(),
@@ -107,6 +109,7 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
             is_dir,
             size,
             modified,
+            created,
             hidden,
         });
     }
@@ -143,6 +146,7 @@ fn list_drives() -> Vec<Entry> {
                     is_dir: true,
                     size: 0,
                     modified: None,
+                    created: None,
                     hidden: false,
                 });
             }
