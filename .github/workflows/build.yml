@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # The Linux tests look up real icons and MIME types, as on a desktop.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q adwaita-icon-theme shared-mime-info
       - run: cargo test --locked
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
