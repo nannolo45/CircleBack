@@ -36,6 +36,8 @@ const ROW_INSET: f32 = 8.0;
 /// Empty rows below the last item, so there is always blank space to click.
 const BLANK_ROWS: usize = 3;
 const COL_W: f32 = 176.0;
+const MIN_COL_W: f32 = 140.0;
+const MAX_COL_W: f32 = 900.0;
 const TAB_STRIP_H: f32 = 38.0;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -58,7 +60,7 @@ pub enum SortKey {
 }
 
 /// Optional data columns shown next to the name, in both views.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Field {
     Modified,
     Created,
@@ -117,14 +119,14 @@ impl Field {
 }
 
 /// Splits the space left of `right` into slots for `fields` (left, right edges).
-fn field_slots(right: f32, fields: &[Field], miller: bool) -> Vec<(Field, f32, f32)> {
+fn field_slots(right: f32, fields: &[Field], miller: bool, over: &HashMap<Field, f32>) -> Vec<(Field, f32, f32)> {
     let mut x = right;
     let mut out: Vec<(Field, f32, f32)> = fields
         .iter()
         .rev()
         .map(|f| {
             let r = x;
-            x -= f.width(miller);
+            x -= if miller { f.width(true) } else { over.get(f).copied().unwrap_or(f.width(false)) };
             (*f, x, r)
         })
         .collect();
@@ -309,6 +311,10 @@ struct Persisted {
     /// Small thumbnails in place of icons in the lists.
     list_thumbs: bool,
     row_h: f32,
+    /// Width of Miller columns set by dragging (0: automatic).
+    miller_w: f32,
+    /// Widths of the Details columns set by dragging.
+    field_w: Vec<(Field, f32)>,
     last_active_tab: usize,
     theme: ThemeChoice,
     accent: usize,
@@ -361,6 +367,8 @@ impl Default for Persisted {
             thumb_size: 128.0,
             list_thumbs: true,
             row_h: ROW_H,
+            miller_w: 0.0,
+            field_w: Vec::new(),
             collapsed: Vec::new(),
             folder_colors: Vec::new(),
             folder_sorts: Vec::new(),
@@ -519,6 +527,10 @@ enum Action {
     CloseSettings,
     /// Multiply the thumbnail size.
     ThumbSize(f32),
+    /// Make the active Miller column wider (+) or narrower (-), in points.
+    ColumnWidth(f32),
+    /// All Miller columns back to the automatic width.
+    ResetColumnWidths,
     ToggleListThumbs,
     ToggleHidden,
     GlobalSearch,
@@ -666,6 +678,13 @@ pub struct App {
     list_thumbs: bool,
     /// Row height in Columns and Details (taller rows show bigger pictures).
     row_h: f32,
+    /// Miller column width for all columns (0: automatic) and per column.
+    miller_w: f32,
+    col_w: Vec<Option<f32>>,
+    /// Details column widths changed by dragging.
+    field_w: HashMap<Field, f32>,
+    /// Column divider being dragged: (column, width when the drag started).
+    col_drag: Option<(usize, f32)>,
     /// Tiles per row in the Thumbnails layout, and rows on screen (last frame).
     grid_cols: usize,
     grid_rows: usize,
@@ -1132,6 +1151,10 @@ impl App {
             thumb_size: if persisted.thumb_size > 0.0 { persisted.thumb_size.clamp(MIN_THUMB, MAX_THUMB) } else { 128.0 },
             list_thumbs: persisted.list_thumbs,
             row_h: persisted.row_h.clamp(ROW_H, MAX_ROW_H),
+            miller_w: persisted.miller_w,
+            col_w: Vec::new(),
+            field_w: persisted.field_w.iter().copied().collect(),
+            col_drag: None,
             grid_cols: 1,
             grid_rows: 1,
             sort_picker: None,
@@ -1207,6 +1230,22 @@ impl App {
 
     // ------------------------------------------------------------------
     // Navigation model
+
+    fn set_col_w(&mut self, i: usize, w: Option<f32>) {
+        if self.col_w.len() <= i {
+            self.col_w.resize(i + 1, None);
+        }
+        self.col_w[i] = w;
+    }
+
+    /// Width of Miller column `i` as drawn last (for the keyboard resize).
+    fn col_width(&self, i: usize) -> f32 {
+        self.col_w.get(i).copied().flatten().unwrap_or(if self.miller_w > 0.0 {
+            self.miller_w
+        } else {
+            COL_W + self.miller_fields.iter().map(|f| f.width(true)).sum::<f32>()
+        })
+    }
 
     fn current_dir(&self) -> PathBuf {
         self.columns[self.active].dir.clone()
@@ -1897,6 +1936,23 @@ impl App {
                 self.loader.refresh_all();
                 self.counts.clear();
                 self.status = Some(("Refreshed".to_owned(), false));
+            }
+            Action::ColumnWidth(d) => {
+                if self.view != ViewMode::Columns {
+                    self.status = Some(("Column width: in Details, drag the edges of the column titles".to_owned(), false));
+                    return;
+                }
+                let a = self.active;
+                let w = (self.col_width(a) + d).clamp(MIN_COL_W, MAX_COL_W).round();
+                self.set_col_w(a, Some(w));
+                self.scroll_columns_to_active = true;
+                self.status = Some((format!("Column width {w:.0} px · Ctrl+Shift+Left/Right · double-click the divider for automatic"), false));
+            }
+            Action::ResetColumnWidths => {
+                self.miller_w = 0.0;
+                self.col_w.clear();
+                self.field_w.clear();
+                self.status = Some(("Column widths back to automatic".to_owned(), false));
             }
             Action::ThumbSize(f) => {
                 if self.view == ViewMode::Grid {
@@ -3251,6 +3307,8 @@ impl App {
                     C::SortDate => Action::SortIn(dir0.clone(), SortKey::Modified),
                     C::SortType => Action::SortIn(dir0.clone(), SortKey::Kind),
                     C::SortSize => Action::SortIn(dir0.clone(), SortKey::Size),
+                    C::WiderColumn => Action::ColumnWidth(40.0),
+                    C::NarrowerColumn => Action::ColumnWidth(-40.0),
                     _ => continue,
                 });
             }
@@ -4638,6 +4696,9 @@ impl App {
         add("View", "Columns layout".into(), k(C::ColumnsView), vec![Action::SetView(ViewMode::Columns)]);
         add("View", "Details layout".into(), k(C::DetailsView), vec![Action::SetView(ViewMode::Details)]);
         add("View", "Thumbnails layout".into(), k(C::GridView), vec![Action::SetView(ViewMode::Grid)]);
+        add("View", "Wider column".into(), k(C::WiderColumn), vec![Action::ColumnWidth(40.0)]);
+        add("View", "Narrower column".into(), k(C::NarrowerColumn), vec![Action::ColumnWidth(-40.0)]);
+        add("View", "Reset column widths".into(), String::new(), vec![Action::ResetColumnWidths]);
         add("View", "Bigger pictures (thumbnails, rows)".into(), "Ctrl+Plus".into(), vec![Action::ThumbSize(1.25)]);
         add("View", "Smaller pictures (thumbnails, rows)".into(), "Ctrl+Minus".into(), vec![Action::ThumbSize(0.8)]);
         add("View", if self.list_thumbs { "Hide small thumbnails in lists".into() } else { "Show small thumbnails in lists".into() }, String::new(), vec![Action::ToggleListThumbs]);
@@ -6938,10 +6999,12 @@ impl App {
         let scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
         let n = self.columns.len();
         let height = ui.available_height();
-        let col_w = if self.split {
+        let auto_w = if self.split {
             // Half-width panes: whole columns that exactly fill the pane.
             let vw = ui.available_width();
             vw / (vw / 220.0).floor().max(1.0)
+        } else if self.miller_w > 0.0 {
+            self.miller_w
         } else {
             COL_W + self.miller_fields.iter().map(|f| f.width(true)).sum::<f32>()
         };
@@ -6952,6 +7015,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
+                        let col_w = self.col_w.get(i).copied().flatten().unwrap_or(auto_w);
                         let (rect, _) = ui.allocate_exact_size(vec2(col_w, height), Sense::hover());
                         let mut child = ui.new_child(
                             egui::UiBuilder::new()
@@ -6960,10 +7024,46 @@ impl App {
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                         );
                         self.draw_column(&mut child, i, rect);
+                        // Drag the divider to resize: this column, or all
+                        // of them with Shift. Double-click: back to automatic.
+                        let grip = Rect::from_x_y_ranges(rect.right() - 5.0..=rect.right() + 1.0, rect.y_range());
+                        let g = ui.interact(grip, ui.scope_id().with(("col_grip", i)), Sense::click_and_drag());
+                        let hot = g.hovered() || g.dragged();
+                        if hot {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        }
+                        if g.drag_started() {
+                            self.col_drag = Some((i, col_w));
+                        }
+                        if g.dragged() {
+                            if let Some((k, start)) = self.col_drag.filter(|d| d.0 == i) {
+                                let dx = ui.input(|inp| inp.pointer.press_origin().zip(inp.pointer.latest_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(0.0);
+                                let w = (start + dx).clamp(MIN_COL_W, MAX_COL_W).round();
+                                if ui.input(|inp| inp.modifiers.shift) && !self.split {
+                                    self.miller_w = w;
+                                    self.col_w.clear();
+                                } else {
+                                    self.set_col_w(k, Some(w));
+                                }
+                            }
+                        }
+                        if g.drag_stopped() {
+                            self.col_drag = None;
+                        }
+                        if g.double_clicked() {
+                            if ui.input(|inp| inp.modifiers.shift) {
+                                self.miller_w = 0.0;
+                                self.col_w.clear();
+                            } else {
+                                self.set_col_w(i, None);
+                            }
+                        }
+                        let g = g.on_hover_text("Drag to resize · Shift+drag: all columns · Double-click: automatic width");
+                        let _ = g;
                         ui.painter().vline(
                             rect.right(),
                             rect.y_range(),
-                            Stroke::new(1.0, self.pal.divider),
+                            Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { self.pal.accent } else { self.pal.divider }),
                         );
                         if scroll_to_active {
                             if self.split {
@@ -7275,7 +7375,7 @@ impl App {
         } else {
             rect.right() - 6.0
         };
-        let slots = field_slots(fields_right, fields, chevron);
+        let slots = field_slots(fields_right, fields, chevron, &self.field_w);
         let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
         let weak = if strong_sel {
             pal.sel_text.gamma_multiply(0.75)
@@ -7749,7 +7849,7 @@ impl App {
             header.bottom() - 0.5,
             Stroke::new(1.0, self.pal.divider),
         );
-        let slots = field_slots(header.right() - 6.0, &fields, false);
+        let slots = field_slots(header.right() - 6.0, &fields, false, &self.field_w);
         let name_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(header.right());
         let name_rect = Rect::from_min_max(
             header.min + vec2(36.0, 0.0),
@@ -7758,6 +7858,33 @@ impl App {
         let id = ui.scope_id().with("hdr_name");
         self.sort_header(ui, name_rect, "Name", SortKey::Name, false, id);
         self.field_headers(ui, header, &slots, "dh");
+        // Drag the left edge of a column title to resize that column; the
+        // Name column takes what is left. Double-click: automatic width.
+        for &(f, left, right) in &slots {
+            let grip = Rect::from_x_y_ranges(left - 3.0..=left + 3.0, header.y_range());
+            let gid = ui.scope_id().with(("field_grip", f));
+            let g = ui.interact(grip, gid, Sense::click_and_drag());
+            let hot = g.hovered() || g.dragged();
+            if hot {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().vline(left, header.y_range(), Stroke::new(2.0, self.pal.accent));
+            }
+            if g.drag_started() {
+                ui.data_mut(|d| d.insert_temp(gid, right - left));
+            }
+            if g.dragged() {
+                let start: f32 = ui.data(|d| d.get_temp(gid)).unwrap_or(right - left);
+                let dx = ui.input(|inp| inp.pointer.press_origin().zip(inp.pointer.latest_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(0.0);
+                // Keep at least 160 points for names.
+                let others: f32 = slots.iter().filter(|s| s.0 != f).map(|s| s.2 - s.1).sum();
+                let max = (header.width() - 36.0 - 160.0 - others).max(50.0);
+                self.field_w.insert(f, (start - dx).clamp(50.0, max.min(420.0)).round());
+            }
+            if g.double_clicked() {
+                self.field_w.remove(&f);
+            }
+            g.on_hover_text("Drag to resize · Double-click: automatic width");
+        }
         ui.advance_cursor_after_rect(header);
 
         let body = Rect::from_min_max(header.left_bottom(), full.max);
@@ -9315,6 +9442,8 @@ impl eframe::App for App {
             sort_global: self.sort_global,
             thumb_size: self.thumb_size,
             list_thumbs: self.list_thumbs,
+            miller_w: self.miller_w,
+            field_w: self.field_w.iter().map(|(f, w)| (*f, *w)).collect(),
             row_h: self.row_h,
             toolbar: self.toolbar.clone(),
             toolbar_v: 3,
