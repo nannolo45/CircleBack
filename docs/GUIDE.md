@@ -171,7 +171,10 @@ To fit a column snugly around its names and data, press **Ctrl+Shift+W**
 (**Ctrl+Shift+A** fits all columns) or double-click its divider (**Shift+double-click**
 for all columns). **Reset column widths** in the command palette goes back to the
 automatic width. Inside a column, the name gets only as wide as the longest name on screen;
-date, size and the arrow follow it, and any extra width stays empty at the end. In Details,
+date, size and the arrow follow it, and any extra width stays empty at the end.
+Columns you haven't resized grow on their own to fit long names (up to a limit); a
+name that still doesn't fit ends with "…", and in a very narrow column the date
+and size step aside for the name. In Details,
 drag the left edge of a column title (Date modified, Type, Size); the Name column
 takes the rest. CircleBack remembers all of these after a restart: a column you
 resized keeps its width whenever that folder is open again. The window's size,

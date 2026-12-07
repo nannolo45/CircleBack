@@ -36,6 +36,8 @@ const ROW_INSET: f32 = 8.0;
 /// Empty rows below the last item, so there is always blank space to click.
 const BLANK_ROWS: usize = 3;
 const COL_W: f32 = 176.0;
+/// Automatic Miller columns grow to fit long names up to this width.
+const MAX_AUTO_COL_W: f32 = 560.0;
 const MIN_COL_W: f32 = 140.0;
 const MAX_COL_W: f32 = 900.0;
 const TAB_STRIP_H: f32 = 38.0;
@@ -7101,7 +7103,16 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
-                        let col_w = self.own_col_w(i).unwrap_or(auto_w);
+                        // Automatic width: wide enough for the longest name
+                        // and the fields, within reason.
+                        let col_w = match self.own_col_w(i) {
+                            Some(w) => w,
+                            None if !self.split && self.miller_w <= 0.0 => {
+                                let ctx = ui.ctx().clone();
+                                self.fit_col_w(&ctx, i).map_or(auto_w, |f| f.clamp(auto_w, MAX_AUTO_COL_W))
+                            }
+                            None => auto_w,
+                        };
                         let (rect, _) = ui.allocate_exact_size(vec2(col_w, height), Sense::hover());
                         let mut child = ui.new_child(
                             egui::UiBuilder::new()
@@ -7499,6 +7510,16 @@ impl App {
             painter.circle_filled(sr.center(), 5.5, pal.bg);
             paint_glyph(painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
         }
+        // In a narrow column the name keeps some room: fields that don't fit
+        // are left out, starting from the first.
+        let mut fields = fields;
+        if chevron {
+            while !fields.is_empty()
+                && fields_right - fields.iter().map(|f| f.width(true)).sum::<f32>() < rect.left() + name_x + 60.0
+            {
+                fields = &fields[1..];
+            }
+        }
         let slots = field_slots(fields_right, fields, chevron, &self.field_w);
         let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
         let weak = if strong_sel {
@@ -7524,16 +7545,16 @@ impl App {
                     weak,
                 );
         }
-        let clip = Rect::from_min_max(rect.min, egui::pos2(text_right, rect.max.y));
-        painter
-            .with_clip_rect(clip.intersect(painter.clip_rect()))
-            .text(
-                rect.left_center() + vec2(name_x, 0.0),
-                Align2::LEFT_CENTER,
-                &e.name,
-                FontId::proportional(theme::TEXT_M),
-                color,
-            );
+        // A name that doesn't fit ends with "…" instead of being cut.
+        let room = (text_right - rect.left() - name_x).max(0.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            e.name.clone(),
+            egui::TextFormat::simple(FontId::proportional(theme::TEXT_M), color),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        let pos = rect.left_center() + vec2(name_x, -galley.size().y / 2.0);
+        painter.galley(pos, galley, color);
         if chevron && e.is_dir {
             paint_glyph(
                 painter,
