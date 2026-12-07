@@ -51,6 +51,17 @@ impl Filter {
         self.terms.is_empty()
     }
 
+    /// The plain words (lower case), without the `ext:`-style tokens.
+    pub fn words(&self) -> Vec<String> {
+        self.terms
+            .iter()
+            .filter_map(|t| match t {
+                Term::Word(w) => Some(w.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn matches(&self, e: &Entry) -> bool {
         self.terms.iter().all(|t| match t {
             Term::Word(w) => e.name_lower.contains(w.as_str()),

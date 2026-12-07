@@ -29,22 +29,23 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | ↑ ↓ / PgUp PgDn / Home End | Move selection |
 | → or Enter | Open folder (next column) or open file |
 | ← or Backspace | Close the folder, back to the parent column |
-| ← in the first column, or Alt+1 | Sidebar: ↑ ↓ pick a place or view, Enter opens, Esc returns |
+| ← in the first column, or Alt+← | Sidebar: ↑ ↓ pick a place or view, Enter opens, Esc returns |
+| Alt+↑ / Alt+↓ / Alt+→ | Top bar (tabs, buttons, path, search) / bottom bar / back to the files |
 | Ctrl+K or Shift+F10 | Command palette: every action, sort, filter, place and setting |
 | Ctrl+Shift+1 / 2 / 3 / 4 | Sort by name / date / type / size (again: reverse) |
 | Type letters | Filter the current folder (Esc clears) |
-| Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** |
+| Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** (in a new tab, best matches first) |
 | Ctrl+1 / Ctrl+2 | Columns view / Details view |
 | Space | Full-screen preview (images, PDFs, text); ↑ ↓ flip through files |
-| Ctrl+Shift+F | Search everywhere (your folders first, then every drive) |
+| Ctrl+Shift+F | Search everywhere: big search bar with live results and filter chips |
 | Alt+P | Show / hide the preview pane |
 | F1 or Ctrl+, | Settings: change any shortcut, open the guide |
 | Ctrl+Shift+E | Split view (two panes) |
 | Tab | Switch pane (split view) |
 | F5 / F6 | Copy / move the selection to the other pane (split view) |
 | F7 / F8 | New folder / Delete |
-| Ctrl+L or F4 | Edit the path |
-| Alt+← / Alt+→ / Alt+↑ | Back / Forward / Up |
+| Ctrl+L or F4 | Edit the path (suggestions; Tab completes) |
+| Ctrl+← / Ctrl+→ / Ctrl+↑ | Back / Forward / Up (also the mouse side buttons) |
 | Ctrl+click / Shift+click / Shift+arrows / Ctrl+A | Select several items |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (works with Windows Explorer) |
 | F2 | Rename (several selected: batch rename with find/replace, numbering, templates) |

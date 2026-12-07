@@ -56,9 +56,10 @@ Contents
 | Move the selection | Up / Down, Page Up / Page Down, Home / End |
 | Open a folder or file | Right or Enter (double-click with the mouse) |
 | Close the folder and go back a level | Left or Backspace |
-| Go to the sidebar | Left in the first column, or Alt+1 |
-| Back / Forward | Alt+Left / Alt+Right |
-| Up one level | Alt+Up |
+| Go to the sidebar | Left in the first column, or Alt+Left (Alt+1) |
+| Go to the top bar / bottom bar | Alt+Up / Alt+Down (see below) |
+| Back / Forward | Ctrl+Left / Ctrl+Right, or the mouse's side buttons |
+| Up one level | Ctrl+Up |
 | Type a path | Ctrl+L or F4 (the whole path is selected, so just type) |
 | Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A |
 
@@ -66,7 +67,7 @@ Folders open as soon as you select them, so you can browse a tree just with Up,
 Down, Left and Right. Left closes the folder you are in and puts you back on it in
 the parent column.
 
-**The sidebar from the keyboard.** Press **Left** in the first column (or **Alt+1**
+**The sidebar from the keyboard.** Press **Left** in the first column (or **Alt+Left**
 anywhere) and a ring appears on the sidebar entry for the current folder. Then:
 
 | Key | In the sidebar |
@@ -75,9 +76,36 @@ anywhere) and a ring appears on the sidebar entry for the current folder. Then:
 | A letter | Jump to the next entry starting with it |
 | Enter, Right or Space | Open it (a folder, or apply a saved view) |
 | Delete | Remove a pinned favorite |
-| Esc, Tab or Alt+1 | Back to the files |
+| Esc, Tab, Alt+Left or Alt+Right | Back to the files |
+| Alt+Up | To the top bar |
 
 ![The sidebar with the keyboard ring on Pictures](img/11-sidebar.png)
+
+**The edges of the window (Alt+arrows).** Think of the window as the files in the
+middle and the bars around them. Hold **Alt** and press an arrow to jump to the
+edge on that side:
+
+| Keys | Goes to |
+|---|---|
+| Alt+Left | the sidebar |
+| Alt+Up | the top bar: tabs, Back/Forward/Up, the path, the file buttons, the layout switch, split view, preview, **⋯** and search |
+| Alt+Down | the bottom bar: the F-key bar in split view, the operations panel's Pause and Cancel, selection mode |
+| Alt+Right | back to the files |
+
+On a bar, **Left / Right** (or Tab) move between its items, **Enter** or **Space**
+presses the one with the ring, and **Esc** (or Down from the top bar, Up from the
+bottom bar) returns to the files. On the path or the search box, Enter starts
+typing there. All four keys can be changed in Settings.
+
+![The top bar with the keyboard ring on Cut](img/17-edges.png)
+
+**Typing a path.** Ctrl+L (or Alt+Up and Enter on the path) turns the path into a text
+box with suggestions underneath: the folders inside what you typed, then recent and
+favorite folders. **Up / Down** choose one, **Tab** completes it (ready for the next
+level), **Enter** goes there. `~` stands for your home folder, and a plain word such
+as `invoices` finds recent folders by name.
+
+![Address bar suggestions](img/16-address-bar.png)
 
 ## 2b. The command palette (Ctrl+K)
 
@@ -145,13 +173,37 @@ letters; Esc clears it. Ctrl+F puts the cursor in the search box, which does the
 same.
 
 **Search subfolders:** press **Enter** in the search box (or in a column where
-nothing matches what you typed). Results stream in as CircleBack walks the folders,
-nearest folders first. Up/Down move through them and the preview follows, **Enter**
-goes to the item in its folder, **Ctrl+Enter** opens it, **Esc** closes the search.
-Typing more refines the search.
+nothing matches what you typed). The results open in a **new tab** (the tab shows the
+search words), so the folder you were in stays as it was. Results stream in while
+CircleBack walks the folders, and the best ones are kept at the top:
 
-**Search everywhere:** press **Ctrl+Shift+F**, type, and press **Enter**. CircleBack
-searches your own folders first and then every drive.
+1. names that are exactly what you typed (with or without the extension),
+2. names that start with it,
+3. names with a word that starts with it,
+4. names that merely contain it,
+
+and within each, **folders before files** and shallow before deep. So typing
+`tomma` puts a folder called *tomma* first, even when it was found after hundreds of
+*tommaso…* files.
+
+![Search results in their own tab, grouped by type](img/15-search-tab.png)
+
+Above the results, **Sort** switches between Best match, Name, Type, Date and Size
+(click again to reverse; the Ctrl+Shift+1…4 sort keys work too, Ctrl+Shift+0 for
+best match) and **Group** splits them into sections by type (Folders, Images,
+Documents…) or by date (Today, Yesterday, Earlier this week…); **Ctrl+G** cycles
+the groups. Up/Down move through the results and the preview follows, **Enter**
+goes to the item in its folder (the tab becomes that folder), **Ctrl+Enter** opens
+it, **Esc** closes the search tab. Typing more refines the search. Turn off
+"Open searches in a new tab" in the **⋯** menu to search in place instead.
+
+**Search everywhere:** press **Ctrl+Shift+F**. A large search bar opens over the
+window and shows the best results while you type, searching your own folders first
+and then every drive. The chips under it add quick filters (Folders, Documents,
+Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
+**Up / Down** choose, **Enter** shows the item in its folder in a new tab,
+**Ctrl+Enter** opens it, **Shift+Enter** opens all the results in a tab (with sorting
+and groups), **Esc** closes.
 
 ![Searching everywhere](img/09-global.png)
 
@@ -324,12 +376,12 @@ to get the standard Windows title bar with Snap Layouts).
 | Action | Default keys |
 |---|---|
 | Command palette | Ctrl+K, Shift+F10 |
-| Sidebar (and back) | Alt+1 |
 | Search / filter this folder | Ctrl+F |
 | Search everywhere | Ctrl+Shift+F |
 | Full-screen preview | Space |
 | Type a path | Ctrl+L, F4 |
-| Back / Forward / Parent | Alt+Left / Alt+Right / Alt+Up |
+| Back / Forward / Parent | Ctrl+Left / Ctrl+Right / Ctrl+Up |
+| Sidebar / top bar / bottom bar / files | Alt+Left / Alt+Up / Alt+Down / Alt+Right |
 | Refresh | Ctrl+R, F5 |
 | New tab / Close tab | Ctrl+T / Ctrl+W |
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |

@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 pub enum Command {
     Palette,
     FocusSidebar,
+    FocusTop,
+    FocusBottom,
+    FocusFiles,
     Search,
     GlobalSearch,
     QuickLook,
@@ -49,9 +52,12 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 38] = [
+    pub const ALL: [Command; 41] = [
         Command::Palette,
         Command::FocusSidebar,
+        Command::FocusTop,
+        Command::FocusBottom,
+        Command::FocusFiles,
         Command::Search,
         Command::GlobalSearch,
         Command::QuickLook,
@@ -93,7 +99,10 @@ impl Command {
     pub fn label(self) -> &'static str {
         match self {
             Command::Palette => "Command palette (every action, sort and filter)",
-            Command::FocusSidebar => "Go to the sidebar (and back)",
+            Command::FocusSidebar => "Go to the sidebar (left edge)",
+            Command::FocusTop => "Go to the top bar: tabs, buttons, path, search",
+            Command::FocusBottom => "Go to the bottom bar: operations, F-keys",
+            Command::FocusFiles => "Back to the files",
             Command::Search => "Search / filter this folder",
             Command::GlobalSearch => "Search everywhere",
             Command::QuickLook => "Full-screen preview",
@@ -138,6 +147,9 @@ impl Command {
         !matches!(
             self,
             Command::QuickLook
+                | Command::Back
+                | Command::Forward
+                | Command::Up
                 | Command::SelectAll
                 | Command::Rename
                 | Command::Delete
@@ -168,14 +180,17 @@ impl Command {
         let s = |k| Shortcut::new(false, true, false, k);
         match self {
             Command::Palette => vec![c(K::K), s(K::F10)],
-            Command::FocusSidebar => vec![a(K::Num1)],
+            Command::FocusSidebar => vec![a(K::ArrowLeft), a(K::Num1)],
+            Command::FocusTop => vec![a(K::ArrowUp)],
+            Command::FocusBottom => vec![a(K::ArrowDown)],
+            Command::FocusFiles => vec![a(K::ArrowRight)],
             Command::Search => vec![c(K::F)],
             Command::GlobalSearch => vec![cs(K::F)],
             Command::QuickLook => vec![n(K::Space)],
             Command::EditPath => vec![c(K::L), n(K::F4)],
-            Command::Back => vec![a(K::ArrowLeft)],
-            Command::Forward => vec![a(K::ArrowRight)],
-            Command::Up => vec![a(K::ArrowUp)],
+            Command::Back => vec![c(K::ArrowLeft)],
+            Command::Forward => vec![c(K::ArrowRight)],
+            Command::Up => vec![c(K::ArrowUp)],
             Command::Refresh => vec![c(K::R), n(K::F5)],
             Command::NewTab => vec![c(K::T)],
             Command::CloseTab => vec![c(K::W)],
