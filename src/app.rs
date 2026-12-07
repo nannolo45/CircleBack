@@ -2461,7 +2461,7 @@ impl App {
                 if c.hovered() {
                     painter.rect_filled(cr, 4.0, pal.hover);
                 }
-                paint_glyph(&painter, cr.shrink(4.0), Glyph::Close, pal.muted);
+                paint_glyph(&painter, cr.shrink(4.0), Glyph::Close, if c.hovered() { pal.text } else { pal.muted });
                 if c.on_hover_text(format!("Close tab ({})", self.keymap.label(keymap::Command::CloseTab))).clicked() {
                     closing = true;
                 }
@@ -5472,12 +5472,22 @@ impl App {
             term_follow: self.term_follow,
         };
         egui::Window::new("Settings")
-            .open(&mut open)
+            .title_bar(false)
             .collapsible(false)
             .resizable(true)
             .default_size(vec2(640.0, (screen.height() - 120.0).min(620.0)))
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
+                // Our own title row, so the X reacts to the mouse.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Settings").size(16.0).strong().color(pal.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
+                            open = false;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     for (p, label) in [
                         (SettingsPage::General, "General"),
@@ -5500,44 +5510,16 @@ impl App {
                 }
                 ui.separator();
                 if st.page == SettingsPage::General {
+                    if cfg!(windows) {
+                        default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
+                    }
                     general_page(ui, &pal, &mut g);
                     return;
                 }
                 if st.page == SettingsPage::Help {
                     if cfg!(windows) {
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Default file manager").size(15.0).strong());
-                        let mut on = *st.default_fm.get_or_insert_with(crate::default_fm::is_default);
-                        if ui
-                            .checkbox(&mut on, "Open folders in CircleBack instead of File Explorer")
-                            .changed()
-                        {
-                            let r = if on { crate::default_fm::enable() } else { crate::default_fm::disable() };
-                            match r {
-                                Ok(()) => {
-                                    st.default_fm = Some(on);
-                                    msg = Some((
-                                        if on {
-                                            "CircleBack is now the default file manager".to_owned()
-                                        } else {
-                                            "File Explorer is the default file manager again".to_owned()
-                                        },
-                                        false,
-                                    ));
-                                }
-                                Err(e) => msg = Some((format!("Could not change the default: {e}"), true)),
-                            }
-                        }
-                        ui.label(
-                            RichText::new(
-                                "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
-                                 in CircleBack. Only your own account is changed and no administrator rights are \
-                                 needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
-                            )
-                            .small()
-                            .color(pal.muted),
-                        );
-                        ui.add_space(14.0);
+                        ui.label(RichText::new("The default file manager setting is on the General page.").color(pal.muted));
                     }
                     ui.add_space(6.0);
                     ui.label(RichText::new("CircleBack user guide").size(15.0).strong());
@@ -6300,6 +6282,9 @@ impl App {
             );
             let x = Rect::from_center_size(chip.right_center() - vec2(12.0, 0.0), vec2(16.0, 16.0));
             let xr = ui.interact(x, ui.scope_id().with(("clear_filter", i)), Sense::click());
+            if xr.hovered() {
+                painter.rect_filled(x, 4.0, pal.hover);
+            }
             paint_glyph(&painter, x.shrink(3.0), Glyph::Close, if xr.hovered() { pal.text } else { pal.muted });
             if xr.on_hover_text("Clear filter (Esc)").clicked() {
                 self.actions.push(Action::FocusColumn(i));
@@ -7752,6 +7737,52 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
 }
 
 /// Segment of the view switcher.
+/// A close button (X) that lights up under the mouse.
+fn close_x(ui: &mut Ui, pal: &Palette) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, 5.0, Color32::from_rgb(196, 43, 28));
+    }
+    let c = if resp.hovered() { Color32::WHITE } else { pal.muted };
+    paint_glyph(p, Rect::from_center_size(r.center(), vec2(12.0, 12.0)), Glyph::Close, c);
+    resp
+}
+
+/// Windows only: make CircleBack open folders instead of File Explorer.
+fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg: &mut Option<(String, bool)>) {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Default file manager").size(15.0).strong());
+    let mut on = *cached.get_or_insert_with(crate::default_fm::is_default);
+    if ui.checkbox(&mut on, "Open folders in CircleBack instead of File Explorer").changed() {
+        let r = if on { crate::default_fm::enable() } else { crate::default_fm::disable() };
+        match r {
+            Ok(()) => {
+                *cached = Some(on);
+                *msg = Some((
+                    if on {
+                        "CircleBack is now the default file manager".to_owned()
+                    } else {
+                        "File Explorer is the default file manager again".to_owned()
+                    },
+                    false,
+                ));
+            }
+            Err(e) => *msg = Some((format!("Could not change the default: {e}"), true)),
+        }
+    }
+    ui.label(
+        RichText::new(
+            "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
+             in CircleBack. Only your own account is changed and no administrator rights are \
+             needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
+        )
+        .small()
+        .color(pal.muted),
+    );
+    ui.add_space(8.0);
+}
+
 /// The General page of Settings.
 fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     let note = |ui: &mut Ui, t: &str| {

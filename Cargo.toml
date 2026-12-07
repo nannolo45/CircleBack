@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.12.0"
+version = "0.12.1"
 description = "A fast, lightweight file manager for Windows with Miller columns"
 edition = "2024"
 

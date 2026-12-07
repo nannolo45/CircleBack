@@ -444,7 +444,7 @@ knows it (open it once in Explorer or with `net use`).
 
 Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
 
-- **General:** whether sorting applies to one folder or all folders, thumbnails
+- **General:** on Windows, CircleBack as the default file manager (see below); whether sorting applies to one folder or all folders, thumbnails
   (small pictures in the lists, size in the Thumbnails layout), hidden files, git
   status, searches in a new tab, and whether the terminal follows the folder.
 - **Keyboard shortcuts:** every command and its keys. Click **+** and press the new
@@ -458,7 +458,7 @@ Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
 
 Ctrl+Tab moves between the three pages.
 
-**Default file manager (Windows):** on the Help and guide page of Settings, tick
+**Default file manager (Windows):** at the top of the **General** page of Settings, tick
 **Open folders in CircleBack instead of File Explorer**. Folders you open from the
 desktop, shortcuts and other programs, and **Win+E**, then open in CircleBack. Only
 your own account is changed (no administrator rights needed). Untick it to go back to

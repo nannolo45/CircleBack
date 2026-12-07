@@ -863,6 +863,27 @@ fn undo_steps(steps: &[UndoStep], mut tick: impl FnMut(String)) -> Result<(), St
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
+/// Whether two paths name the same place, even when one is spelled
+/// differently (Windows short 8.3 names such as RUNNER~1, letter case).
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+fn same_place(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let name_eq = match (a.file_name(), b.file_name()) {
+        (Some(x), Some(y)) if cfg!(windows) => x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase(),
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    };
+    if !name_eq {
+        return false;
+    }
+    match (a.parent().and_then(|p| p.canonicalize().ok()), b.parent().and_then(|p| p.canonicalize().ok())) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
 /// Bring items back from the Recycle Bin / Trash by their original paths.
 fn restore_from_trash(paths: &[PathBuf]) -> Result<(), String> {
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
@@ -873,7 +894,7 @@ fn restore_from_trash(paths: &[PathBuf]) -> Result<(), String> {
         for p in paths {
             let best = items
                 .iter()
-                .filter(|i| i.original_path() == *p)
+                .filter(|i| same_place(&i.original_path(), p))
                 .max_by_key(|i| i.time_deleted);
             match best {
                 Some(i) => chosen.push(i.clone()),
