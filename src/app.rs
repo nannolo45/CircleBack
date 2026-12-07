@@ -300,6 +300,10 @@ struct Persisted {
     sort_global: bool,
     /// Top bar items in order, and whether each is shown.
     toolbar: Vec<(ToolItem, bool)>,
+    /// Version of the toolbar defaults the saved toolbar was made from.
+    toolbar_v: u32,
+    /// The bar of file actions above the files.
+    action_bar: bool,
     /// Thumbnail size in the Thumbnails layout, in points.
     thumb_size: f32,
     /// Small thumbnails in place of icons in the lists.
@@ -352,6 +356,8 @@ impl Default for Persisted {
             term_follow: true,
             sort_global: false,
             toolbar: Vec::new(),
+            toolbar_v: 2,
+            action_bar: true,
             thumb_size: 128.0,
             list_thumbs: true,
             row_h: ROW_H,
@@ -651,6 +657,7 @@ pub struct App {
     term_rect: Option<Rect>,
     thumbs: crate::thumbs::Thumbs,
     toolbar: Vec<(ToolItem, bool)>,
+    action_bar: bool,
     thumb_size: f32,
     list_thumbs: bool,
     /// Row height in Columns and Details (taller rows show bigger pictures).
@@ -873,23 +880,23 @@ impl ToolItem {
     const DEFAULT: [(ToolItem, bool); 19] = [
         (ToolItem::Nav, true),
         (ToolItem::Path, true),
-        (ToolItem::NewFolder, true),
-        (ToolItem::Cut, true),
-        (ToolItem::Copy, true),
-        (ToolItem::Paste, true),
-        (ToolItem::Rename, true),
-        (ToolItem::Delete, true),
-        (ToolItem::Views, true),
+        (ToolItem::Search, true),
         (ToolItem::Sort, true),
+        (ToolItem::Views, true),
         (ToolItem::Split, true),
         (ToolItem::Preview, true),
+        (ToolItem::NewFolder, false),
+        (ToolItem::Cut, false),
+        (ToolItem::Copy, false),
+        (ToolItem::Paste, false),
+        (ToolItem::Rename, false),
+        (ToolItem::Delete, false),
         (ToolItem::Info, false),
         (ToolItem::Terminal, false),
         (ToolItem::Star, false),
         (ToolItem::Hidden, false),
         (ToolItem::Settings, false),
         (ToolItem::More, true),
-        (ToolItem::Search, true),
     ];
 
     fn label(self) -> &'static str {
@@ -1097,7 +1104,8 @@ impl App {
             term_follow: persisted.term_follow,
             sort_global: persisted.sort_global,
             thumbs: crate::thumbs::Thumbs::new(&ctx),
-            toolbar: normalize_toolbar(&persisted.toolbar),
+            toolbar: if persisted.toolbar_v < 2 { ToolItem::DEFAULT.to_vec() } else { normalize_toolbar(&persisted.toolbar) },
+            action_bar: persisted.action_bar,
             thumb_size: if persisted.thumb_size > 0.0 { persisted.thumb_size.clamp(MIN_THUMB, MAX_THUMB) } else { 128.0 },
             list_thumbs: persisted.list_thumbs,
             row_h: persisted.row_h.clamp(ROW_H, MAX_ROW_H),
@@ -3387,7 +3395,10 @@ impl App {
                         }
                     }
                     ToolItem::Path => {
-                        let path_w = (ui.available_width() - rest(n + 1)).max(160.0);
+                        // Path and search share what the fixed items leave.
+                        let search_after = items[n + 1..].contains(&ToolItem::Search);
+                        let free = ui.available_width() - rest(n + 1);
+                        let path_w = if search_after { (free + ToolItem::Search.width()) * 0.54 } else { free }.max(160.0);
                         let at = ui.cursor().min;
                         self.breadcrumb(ui, path_w);
                         self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), Action::EditPath);
@@ -3460,7 +3471,7 @@ impl App {
                     ToolItem::Search => {
                         let at = ui.cursor().min;
                         let path_after = items[n + 1..].contains(&ToolItem::Path);
-                        let w = if path_after { 236.0 } else { (ui.available_width() - rest(n + 1)).max(140.0) };
+                        let w = if path_after { 300.0 } else { (ui.available_width() - rest(n + 1)).max(140.0) };
                         self.search_box(ui, w);
                         self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(w.max(140.0), 30.0)), Action::FocusSearch);
                     }
@@ -3474,6 +3485,55 @@ impl App {
                 self.actions.push(Action::OpenSettingsAt(SettingsPage::Toolbar));
                 ui.close();
             }
+        });
+    }
+
+    /// File actions above the files, with words: what you can do with the
+    /// selection, or in the folder when nothing is picked.
+    fn action_bar_ui(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let km = self.keymap.clone();
+        let dir = self.current_dir();
+        let at_root = fs::is_root(&dir) && cfg!(windows);
+        let sel = self.selection();
+        let n = if at_root { 0 } else { sel.len() };
+        let can_paste = !at_root && self.can_paste();
+        ui.horizontal(|ui| {
+            ui.set_height(28.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let item = |this: &mut Self, ui: &mut Ui, g: Glyph, text: &str, tip: String, enabled: bool, act: Action| {
+                let r = label_button(ui, &pal, g, text, enabled).on_hover_text(tip);
+                if enabled {
+                    this.ring_reg(Zone::Top, r.rect, act.clone());
+                }
+                if r.clicked() {
+                    this.actions.push(act);
+                }
+            };
+            item(self, ui, Glyph::NewFolder, "New folder", format!("New folder ({})", km.label(keymap::Command::NewFolder)), !at_root, Action::NewFolder(dir.clone()));
+            if n > 0 || can_paste {
+                toolbar_sep(ui, &pal);
+            }
+            if n > 0 {
+                ui.label(RichText::new(if n == 1 { "1 selected".to_owned() } else { format!("{n} selected") }).size(12.0).color(pal.accent).strong());
+                ui.add_space(6.0);
+                item(self, ui, Glyph::Cut, "Cut", "Cut (Ctrl+X)".into(), true, Action::Cut);
+                item(self, ui, Glyph::Copy, "Copy", "Copy (Ctrl+C)".into(), true, Action::Copy);
+            }
+            if can_paste {
+                item(self, ui, Glyph::Paste, "Paste", "Paste (Ctrl+V)".into(), true, Action::Paste(dir.clone()));
+            }
+            if n > 0 {
+                item(self, ui, Glyph::Rename, "Rename", format!("Rename ({})", km.label(keymap::Command::Rename)), true, Action::Rename);
+                item(self, ui, Glyph::Delete, "Delete", format!("Delete ({})", km.label(keymap::Command::Delete)), true, Action::Delete { permanent: false });
+                let starred = n == 1 && self.starred.contains(&sel[0]);
+                item(self, ui, if starred { Glyph::StarFilled } else { Glyph::Star }, if starred { "Unstar" } else { "Star" }, format!("Star ({})", km.label(keymap::Command::ToggleStar)), true, Action::ToggleStar);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.selection_mode {
+                    ui.label(RichText::new("Selection mode: Space marks, Esc ends").size(11.5).color(pal.accent));
+                }
+            });
         });
     }
 
@@ -5903,6 +5963,7 @@ impl App {
             term_follow: self.term_follow,
         };
         let mut tb = self.toolbar.clone();
+        let mut ab = self.action_bar;
         egui::Window::new("Settings")
             .title_bar(false)
             .collapsible(false)
@@ -5944,7 +6005,7 @@ impl App {
                 }
                 ui.separator();
                 if st.page == SettingsPage::Toolbar {
-                    toolbar_page(ui, &pal, &mut tb, &mut st.tb_drag, &mut st.tb_sel);
+                    toolbar_page(ui, &pal, &mut tb, &mut st.tb_drag, &mut st.tb_sel, &mut ab);
                     return;
                 }
                 if st.page == SettingsPage::General {
@@ -6085,6 +6146,7 @@ impl App {
             a(&mut self.keymap);
         }
         self.toolbar = normalize_toolbar(&tb);
+        self.action_bar = ab;
         if g.sort_global != self.sort_global {
             self.apply(Action::SetSortGlobal(g.sort_global));
         }
@@ -8211,8 +8273,10 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
 
 /// Segment of the view switcher.
 /// The Top bar page of Settings: show, hide and reorder the toolbar items.
-fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag: &mut Option<usize>, sel: &mut Option<usize>) {
+fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag: &mut Option<usize>, sel: &mut Option<usize>, action_bar: &mut bool) {
     ui.add_space(6.0);
+    ui.checkbox(action_bar, "Show the action bar above the files (New folder, and Cut, Copy, Paste, Rename, Delete for the selection)");
+    ui.add_space(8.0);
     ui.label(RichText::new("Top bar").size(15.0).strong());
     ui.label(RichText::new("Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here.").small().color(pal.muted));
     ui.add_space(6.0);
@@ -8390,6 +8454,20 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
 /// A small arrow showing a sort direction: up for ascending.
 fn paint_arrow(p: &egui::Painter, r: Rect, ascending: bool, color: Color32) {
     paint_glyph(p, r, if ascending { Glyph::ArrowUp } else { Glyph::ArrowDown }, color);
+}
+
+/// A flat button with an icon and a word.
+fn label_button(ui: &mut Ui, pal: &Palette, g: Glyph, text: &str, enabled: bool) -> egui::Response {
+    let font = FontId::proportional(12.5);
+    let tw = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), pal.text).size().x);
+    let (r, resp) = ui.allocate_exact_size(vec2(tw + 34.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    if enabled && resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, pal.hover_solid());
+    }
+    let c = if enabled { pal.text } else { pal.faint };
+    paint_glyph(ui.painter(), Rect::from_center_size(r.left_center() + vec2(15.0, 0.0), vec2(15.0, 15.0)), g, c);
+    ui.painter().text(r.left_center() + vec2(28.0, 0.0), Align2::LEFT_CENTER, text, font, c);
+    resp
 }
 
 fn small_toggle(ui: &mut Ui, pal: &Palette, g: Glyph, on: bool) -> egui::Response {
@@ -8677,6 +8755,11 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(pal.chrome))
                 .show(ui, |ui| self.preview_pane(ui));
         }
+        if self.action_bar {
+            egui::Panel::top("actionbar")
+                .frame(bar(pal.bg, 8, 4))
+                .show(ui, |ui| self.action_bar_ui(ui));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.bg))
             .show(ui, |ui| {
@@ -8868,6 +8951,8 @@ impl eframe::App for App {
             list_thumbs: self.list_thumbs,
             row_h: self.row_h,
             toolbar: self.toolbar.clone(),
+            toolbar_v: 2,
+            action_bar: self.action_bar,
             custom_titlebar: self.custom_titlebar,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),
