@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Command {
+    Palette,
+    FocusSidebar,
     Search,
     GlobalSearch,
     QuickLook,
@@ -33,11 +35,17 @@ pub enum Command {
     DeletePermanently,
     NewFolder,
     CopyPath,
+    SortName,
+    SortDate,
+    SortType,
+    SortSize,
     Settings,
 }
 
 impl Command {
-    pub const ALL: [Command; 26] = [
+    pub const ALL: [Command; 32] = [
+        Command::Palette,
+        Command::FocusSidebar,
         Command::Search,
         Command::GlobalSearch,
         Command::QuickLook,
@@ -63,11 +71,17 @@ impl Command {
         Command::DeletePermanently,
         Command::NewFolder,
         Command::CopyPath,
+        Command::SortName,
+        Command::SortDate,
+        Command::SortType,
+        Command::SortSize,
         Command::Settings,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Command::Palette => "Command palette (every action, sort and filter)",
+            Command::FocusSidebar => "Go to the sidebar (and back)",
             Command::Search => "Search / filter this folder",
             Command::GlobalSearch => "Search everywhere",
             Command::QuickLook => "Full-screen preview",
@@ -93,6 +107,10 @@ impl Command {
             Command::DeletePermanently => "Delete permanently",
             Command::NewFolder => "New folder",
             Command::CopyPath => "Copy path",
+            Command::SortName => "Sort this folder by name (again: reverse)",
+            Command::SortDate => "Sort this folder by date (again: reverse)",
+            Command::SortType => "Sort this folder by type (again: reverse)",
+            Command::SortSize => "Sort this folder by size (again: reverse)",
             Command::Settings => "Settings and shortcuts",
         }
     }
@@ -108,6 +126,10 @@ impl Command {
                 | Command::DeletePermanently
                 | Command::NewFolder
                 | Command::CopyPath
+                | Command::SortName
+                | Command::SortDate
+                | Command::SortType
+                | Command::SortSize
                 | Command::CopyToOther
                 | Command::MoveToOther
         )
@@ -121,6 +143,8 @@ impl Command {
         let n = |k| Shortcut::new(false, false, false, k);
         let s = |k| Shortcut::new(false, true, false, k);
         match self {
+            Command::Palette => vec![c(K::K), s(K::F10)],
+            Command::FocusSidebar => vec![a(K::Num1)],
             Command::Search => vec![c(K::F)],
             Command::GlobalSearch => vec![cs(K::F)],
             Command::QuickLook => vec![n(K::Space)],
@@ -146,6 +170,10 @@ impl Command {
             Command::DeletePermanently => vec![s(K::Delete)],
             Command::NewFolder => vec![cs(K::N), n(K::F7)],
             Command::CopyPath => vec![cs(K::C)],
+            Command::SortName => vec![cs(K::Num1)],
+            Command::SortDate => vec![cs(K::Num2)],
+            Command::SortType => vec![cs(K::Num3)],
+            Command::SortSize => vec![cs(K::Num4)],
             Command::Settings => vec![c(K::Comma), n(K::F1)],
         }
     }
@@ -276,10 +304,12 @@ fn key_name(k: Key) -> &'static str {
 }
 
 /// The keys that cannot be changed, for the Settings list.
-pub const FIXED: [(&str, &str); 9] = [
+pub const FIXED: [(&str, &str); 11] = [
     ("Up / Down, Page Up / Down, Home / End", "Move the selection (Shift extends it)"),
     ("Right or Enter", "Open the folder or file"),
-    ("Left or Backspace", "Go to the parent folder"),
+    ("Left or Backspace", "Close the folder, back to the parent"),
+    ("Left in the first column", "Go to the sidebar"),
+    ("In the sidebar: Up / Down, Enter, Esc", "Pick a place or view, open it, go back"),
     ("Type letters", "Filter the current folder (Enter searches subfolders)"),
     ("Esc", "Clear the filter, close search or preview"),
     ("Tab", "Switch pane in split view"),

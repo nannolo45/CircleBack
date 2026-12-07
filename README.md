@@ -28,7 +28,10 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | --- | --- |
 | ↑ ↓ / PgUp PgDn / Home End | Move selection |
 | → or Enter | Open folder (next column) or open file |
-| ← or Backspace | Back to the parent column |
+| ← or Backspace | Close the folder, back to the parent column |
+| ← in the first column, or Alt+1 | Sidebar: ↑ ↓ pick a place or view, Enter opens, Esc returns |
+| Ctrl+K or Shift+F10 | Command palette: every action, sort, filter, place and setting |
+| Ctrl+Shift+1 / 2 / 3 / 4 | Sort by name / date / type / size (again: reverse) |
 | Type letters | Filter the current folder (Esc clears) |
 | Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** |
 | Ctrl+1 / Ctrl+2 | Columns view / Details view |

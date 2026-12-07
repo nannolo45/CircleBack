@@ -11,7 +11,8 @@ guide**. A copy (`GUIDE.md`) also comes in the download zip.
 Contents
 
 1. [The window](#1-the-window)
-2. [Moving around](#2-moving-around)
+2. [Moving around](#2-moving-around), including the sidebar from the keyboard
+   - [The command palette (Ctrl+K)](#2b-the-command-palette-ctrlk)
 3. [Columns and Details layouts](#3-columns-and-details-layouts)
 4. [Sorting, including sorting within a sort](#4-sorting)
 5. [Filtering and searching](#5-filtering-and-searching)
@@ -50,14 +51,49 @@ Contents
 |---|---|
 | Move the selection | Up / Down, Page Up / Page Down, Home / End |
 | Open a folder or file | Right or Enter (double-click with the mouse) |
-| Go to the parent folder | Left or Backspace |
+| Close the folder and go back a level | Left or Backspace |
+| Go to the sidebar | Left in the first column, or Alt+1 |
 | Back / Forward | Alt+Left / Alt+Right |
 | Up one level | Alt+Up |
 | Type a path | Ctrl+L or F4 (the whole path is selected, so just type) |
 | Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
-Down, Left and Right.
+Down, Left and Right. Left closes the folder you are in and puts you back on it in
+the parent column.
+
+**The sidebar from the keyboard.** Press **Left** in the first column (or **Alt+1**
+anywhere) and a ring appears on the sidebar entry for the current folder. Then:
+
+| Key | In the sidebar |
+|---|---|
+| Up / Down, Page Up / Page Down, Home / End | Move between Home, Favorites, saved views and drives |
+| A letter | Jump to the next entry starting with it |
+| Enter, Right or Space | Open it (a folder, or apply a saved view) |
+| Delete | Remove a pinned favorite |
+| Esc, Tab or Alt+1 | Back to the files |
+
+![The sidebar with the keyboard ring on Pictures](img/11-sidebar.png)
+
+## 2b. The command palette (Ctrl+K)
+
+![The command palette showing sort commands](img/10-palette.png)
+
+**Ctrl+K** (or Shift+F10) opens a search box with every command CircleBack has, each
+with its shortcut. Type a few letters, move with **Up / Down**, press **Enter**. It is
+the keyboard way to reach anything that otherwise lives in a menu:
+
+- **Selection:** open, open with, full-screen preview, rename, delete, copy path,
+  compress, extract, properties, folder colors, add to Favorites, open in Terminal.
+- **Sort:** sort this folder by name, date, type or size, add *then by* levels,
+  clear them, or use the sort for all folders.
+- **Filter:** only folders, files, pictures, documents, videos, music or archives;
+  changed today, this week or this month; larger than 100 MB; clear the filter.
+- **Go to:** every favorite, drive and saved view; back, forward, parent, type a path.
+- **View:** layouts, preview pane, split view, hidden files, fields, theme, accent color.
+- **Tabs and app:** new, close and switch tabs; settings; this guide.
+
+Try `sort date`, `only pict`, `color red`, `theme light` or `downl`.
 
 ## 3. Columns and Details layouts
 
@@ -88,6 +124,10 @@ default order.
   levels**) to drop it.
 - **Use for all folders:** in **Sort by**, makes this folder's order the default and
   forgets the per-folder choices.
+
+**Keys:** Ctrl+Shift+1 sorts by name, Ctrl+Shift+2 by date, Ctrl+Shift+3 by type,
+Ctrl+Shift+4 by size; pressing it again reverses the order. The palette (Ctrl+K,
+type `sort` or `then by`) does everything else.
 
 Folders are always listed before files.
 
@@ -216,6 +256,8 @@ to get the standard Windows title bar with Snap Layouts).
 
 | Action | Default keys |
 |---|---|
+| Command palette | Ctrl+K, Shift+F10 |
+| Sidebar (and back) | Alt+1 |
 | Search / filter this folder | Ctrl+F |
 | Search everywhere | Ctrl+Shift+F |
 | Full-screen preview | Space |
@@ -234,6 +276,7 @@ to get the standard Windows title bar with Snap Layouts).
 | Delete / Delete permanently | Delete or F8 / Shift+Delete |
 | New folder | Ctrl+Shift+N, F7 |
 | Copy path | Ctrl+Shift+C |
+| Sort by name / date / type / size | Ctrl+Shift+1 / 2 / 3 / 4 |
 | Settings | F1, Ctrl+, |
 
 All of these can be changed in Settings.
