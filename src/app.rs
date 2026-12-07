@@ -38,6 +38,7 @@ const BLANK_ROWS: usize = 3;
 const COL_W: f32 = 176.0;
 /// Automatic Miller columns grow to fit long names up to this width.
 const MAX_AUTO_COL_W: f32 = 560.0;
+const MIN_AUTO_COL_W: f32 = 220.0;
 const MIN_COL_W: f32 = 140.0;
 const MAX_COL_W: f32 = 900.0;
 const TAB_STRIP_H: f32 = 38.0;
@@ -409,6 +410,8 @@ struct Column {
     last_view_h: f32,
     /// Width of the longest name, and what it was measured for.
     name_w: Option<(u64, f32)>,
+    /// Widest name on screen when the column was last drawn.
+    vis_name_w: Option<f32>,
 }
 
 impl Column {
@@ -426,6 +429,7 @@ impl Column {
             last_offset: 0.0,
             last_view_h: 400.0,
             name_w: None,
+            vis_name_w: None,
         }
     }
 }
@@ -1290,10 +1294,18 @@ impl App {
         w
     }
 
-    /// Width that wraps Miller column `i` around its names and data.
-    fn fit_col_w(&mut self, ctx: &egui::Context, i: usize) -> Option<f32> {
+    /// Width that wraps Miller column `i` around its names and data. With
+    /// `on_screen`, only the names you can see count (what the rows pack to).
+    fn fit_col_w(&mut self, ctx: &egui::Context, i: usize, on_screen: bool) -> Option<f32> {
         let view = self.column_view(i)?;
-        let nw = if view.len() == 0 { 120.0 } else { self.widest_name(ctx, i, &view) };
+        let nw = if view.len() == 0 {
+            120.0
+        } else {
+            match self.columns[i].vis_name_w.filter(|_| on_screen) {
+                Some(w) => w,
+                None => self.widest_name(ctx, i, &view),
+            }
+        };
         let name_x = if self.row_h > ROW_H + 2.0 { 16.0 + (self.row_h - 8.0) + 10.0 } else { 40.0 };
         let fw: f32 = self.column_fields().iter().map(|f| f.width(true)).sum();
         // Name, gap, fields, chevron, row inset, and a little air at the end.
@@ -2022,7 +2034,7 @@ impl App {
                 let ctx = self.ctx.clone();
                 let cols: Vec<usize> = if all { (0..self.columns.len()).collect() } else { vec![self.active] };
                 for i in cols {
-                    if let Some(w) = self.fit_col_w(&ctx, i) {
+                    if let Some(w) = self.fit_col_w(&ctx, i, true) {
                         self.set_col_w(i, Some(w));
                     }
                 }
@@ -7109,7 +7121,7 @@ impl App {
                             Some(w) => w,
                             None if !self.split && self.miller_w <= 0.0 => {
                                 let ctx = ui.ctx().clone();
-                                self.fit_col_w(&ctx, i).map_or(auto_w, |f| f.clamp(auto_w, MAX_AUTO_COL_W))
+                                self.fit_col_w(&ctx, i, false).map_or(auto_w, |f| f.clamp(MIN_AUTO_COL_W, MAX_AUTO_COL_W))
                             }
                             None => auto_w,
                         };
@@ -7152,7 +7164,7 @@ impl App {
                             let ctx = ui.ctx().clone();
                             let cols: Vec<usize> = if all { (0..self.columns.len()).collect() } else { vec![i] };
                             for k in cols {
-                                if let Some(w) = self.fit_col_w(&ctx, k) {
+                                if let Some(w) = self.fit_col_w(&ctx, k, true) {
                                     self.set_col_w(k, Some(w));
                                 }
                             }
@@ -7301,6 +7313,7 @@ impl App {
                     .fold(0.0f32, f32::max)
             });
             self.packed_name_w = Some(w);
+            self.columns[i].vis_name_w = Some(w);
             for pos in range {
                 if pos >= view.len() {
                     break;
