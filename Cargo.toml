@@ -57,22 +57,3 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
-
-# Linux RPM (cargo generate-rpm, see packaging/linux/package.sh).
-[package.metadata.generate-rpm]
-name = "circleback"
-summary = "Fast file manager with Miller columns"
-license = "Proprietary"
-url = "https://github.com/nannolo45/circleback"
-assets = [
-    { source = "target/release/circleback", dest = "/usr/bin/circleback", mode = "755" },
-    { source = "packaging/linux/io.github.nannolo45.CircleBack.desktop", dest = "/usr/share/applications/io.github.nannolo45.CircleBack.desktop", mode = "644" },
-    { source = "assets/icon/circleback.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.nannolo45.CircleBack.svg", mode = "644" },
-]
-auto-req = "builtin"
-
-[package.metadata.generate-rpm.requires]
-glib2 = "*"
-
-[package.metadata.generate-rpm.recommends]
-wl-clipboard = "*"

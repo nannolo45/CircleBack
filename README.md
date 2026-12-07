@@ -145,7 +145,7 @@ needs `wl-clipboard` (the RPM pulls it in) or `xclip` on X11.
 cargo build --release          # on Windows: target/release/circleback.exe
 ```
 
-Linux packages (needs `cargo install cargo-generate-rpm`):
+Linux packages (needs `rpmbuild`, from the `rpm` package):
 
 ```sh
 packaging/linux/package.sh 0.6.0     # dist/*.tar.gz and dist/*.rpm
