@@ -31,6 +31,8 @@ pub enum Command {
     ColumnsView,
     DetailsView,
     TogglePreview,
+    InfoPanel,
+    Terminal,
     ToggleHidden,
     SelectAll,
     Rename,
@@ -44,6 +46,7 @@ pub enum Command {
     SelectionMode,
     SelectPattern,
     InvertSelection,
+    ToggleStar,
     SortName,
     SortDate,
     SortType,
@@ -52,7 +55,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 41] = [
+    pub const ALL: [Command; 44] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -76,6 +79,8 @@ impl Command {
         Command::ColumnsView,
         Command::DetailsView,
         Command::TogglePreview,
+        Command::InfoPanel,
+        Command::Terminal,
         Command::ToggleHidden,
         Command::SelectAll,
         Command::Rename,
@@ -89,6 +94,7 @@ impl Command {
         Command::SelectionMode,
         Command::SelectPattern,
         Command::InvertSelection,
+        Command::ToggleStar,
         Command::SortName,
         Command::SortDate,
         Command::SortType,
@@ -121,6 +127,8 @@ impl Command {
             Command::ColumnsView => "Columns layout",
             Command::DetailsView => "Details layout",
             Command::TogglePreview => "Preview pane on/off",
+            Command::InfoPanel => "Info panel: photo and audio details",
+            Command::Terminal => "Terminal panel (follows the folder)",
             Command::ToggleHidden => "Show hidden files",
             Command::SelectAll => "Select all",
             Command::Rename => "Rename",
@@ -134,6 +142,7 @@ impl Command {
             Command::SelectionMode => "Selection mode (arrows move, Space selects)",
             Command::SelectPattern => "Select by pattern (*.jpg)",
             Command::InvertSelection => "Invert selection",
+            Command::ToggleStar => "Star or unstar the selection",
             Command::SortName => "Sort this folder by name (again: reverse)",
             Command::SortDate => "Sort this folder by date (again: reverse)",
             Command::SortType => "Sort this folder by type (again: reverse)",
@@ -162,6 +171,7 @@ impl Command {
                 | Command::SelectionMode
                 | Command::SelectPattern
                 | Command::InvertSelection
+                | Command::ToggleStar
                 | Command::SortName
                 | Command::SortDate
                 | Command::SortType
@@ -187,7 +197,7 @@ impl Command {
             Command::Search => vec![c(K::F)],
             Command::GlobalSearch => vec![cs(K::F)],
             Command::QuickLook => vec![n(K::Space)],
-            Command::EditPath => vec![c(K::L), n(K::F4)],
+            Command::EditPath => vec![c(K::L)],
             Command::Back => vec![c(K::ArrowLeft)],
             Command::Forward => vec![c(K::ArrowRight)],
             Command::Up => vec![c(K::ArrowUp)],
@@ -202,6 +212,8 @@ impl Command {
             Command::ColumnsView => vec![c(K::Num1)],
             Command::DetailsView => vec![c(K::Num2)],
             Command::TogglePreview => vec![a(K::P)],
+            Command::InfoPanel => vec![n(K::F11)],
+            Command::Terminal => vec![n(K::F4)],
             Command::ToggleHidden => vec![c(K::H)],
             Command::SelectAll => vec![c(K::A)],
             Command::Rename => vec![n(K::F2)],
@@ -215,6 +227,7 @@ impl Command {
             Command::SelectionMode => vec![c(K::M)],
             Command::SelectPattern => vec![c(K::S)],
             Command::InvertSelection => vec![cs(K::I)],
+            Command::ToggleStar => vec![c(K::D)],
             Command::SortName => vec![cs(K::Num1)],
             Command::SortDate => vec![cs(K::Num2)],
             Command::SortType => vec![cs(K::Num3)],

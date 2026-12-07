@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.10.1"
+version = "0.11.0"
 description = "A fast, lightweight file manager for Windows with Miller columns"
 edition = "2024"
 
@@ -13,12 +13,16 @@ egui_extras = { version = "0.38", default-features = false, features = ["file", 
 hayro = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"] }
 jiff = "1.1.0"
+kamadak-exif = "0.6"
+lofty = "0.26"
 notify = "9.0.0"
 open = "5.4.5"
+portable-pty = "0.9.0"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 raw-window-handle = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 trash = "5.4.0"
+vt100 = "0.18.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -31,6 +35,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_Security",
+    "Win32_NetworkManagement_NetManagement",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",

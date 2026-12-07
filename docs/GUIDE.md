@@ -25,6 +25,7 @@ Contents
     - [The operations panel](#the-operations-panel)
     - [Selecting without the mouse](#selecting-without-the-mouse)
     - [Renaming many files at once](#renaming-many-files-at-once)
+    - [Recent, Starred, git, info and terminal](#10b-recent-starred-git-info-and-terminal)
 11. [Settings and keyboard shortcuts](#11-settings-and-keyboard-shortcuts)
 12. [All default shortcuts](#12-all-default-shortcuts)
 
@@ -60,7 +61,7 @@ Contents
 | Go to the top bar / bottom bar | Alt+Up / Alt+Down (see below) |
 | Back / Forward | Ctrl+Left / Ctrl+Right, or the mouse's side buttons |
 | Up one level | Ctrl+Up |
-| Type a path | Ctrl+L or F4 (the whole path is selected, so just type) |
+| Type a path | Ctrl+L (the whole path is selected, so just type) |
 | Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
@@ -352,6 +353,45 @@ The list shows every old and new name before anything happens, with problems in 
 (a name used twice, an empty name, a character Windows doesn't allow). Enter
 renames; names can be swapped safely, and Ctrl+Z puts them all back.
 
+## 10b. Recent, Starred, git, info and terminal
+
+**Recent** (in the sidebar under Home) lists the files you opened from CircleBack and
+the folders you spent time in, newest first and grouped by day. **Starred** lists
+everything you starred: press **Ctrl+D** (or right-click → Star) on any file or
+folder; starred items carry a small gold star on their icon. Both open like search
+results, so sorting and groups work there too.
+
+![Starred items](img/20-starred.png)
+
+**Git status.** Inside a git repository, icons get a dot: orange for changed files
+(and folders with changes inside), green for added, a green ring for new files git
+doesn't track yet, red for conflicts and deletions. Hover over the dot for the
+details. It needs git to be installed; turn it off in the **⋯** menu.
+
+![Git dots on changed files](img/21-git.png)
+
+**Info panel (F11).** The preview pane always lists what it knows about the item;
+F11 makes it an info panel with a small preview and all the details: picture size,
+date taken, camera, lens, exposure, focal length and GPS position for photos; title,
+artist, album, year, track, length and quality for music (MP3, FLAC, OGG, M4A, WAV
+and more). F11 again brings back the big preview.
+
+![The info panel for a photo](img/19-info.png)
+
+**Terminal (F4).** A terminal opens under the files (PowerShell on Windows, your
+shell elsewhere) in the folder you are in, and follows you as you move around
+(untick "Follow folder" to stop that). Click in it or press F4 to type; everything
+you type goes to the shell. **F4** hides it again when it has the keyboard; Alt+arrows
+or a click elsewhere go back to the files. Scroll with the mouse wheel to see
+earlier output. Ctrl+L is now the key for typing a path.
+
+![The terminal following the folder](img/18-terminal.png)
+
+**Network shares.** Type `\\server\share` (or `smb://server/share`) in the path bar to
+open a shared folder like any other; `\\server` alone lists its shared folders.
+Windows' own sign-in is used, so a share that asks for a password works once Windows
+knows it (open it once in Explorer or with `net use`).
+
 ## 11. Settings and keyboard shortcuts
 
 ![Settings: keyboard shortcuts](img/08-settings.png)
@@ -386,7 +426,10 @@ to get the standard Windows title bar with Snap Layouts).
 | Search / filter this folder | Ctrl+F |
 | Search everywhere | Ctrl+Shift+F |
 | Full-screen preview | Space |
-| Type a path | Ctrl+L, F4 |
+| Type a path | Ctrl+L |
+| Terminal panel | F4 |
+| Info panel | F11 |
+| Star / unstar | Ctrl+D |
 | Back / Forward / Parent | Ctrl+Left / Ctrl+Right / Ctrl+Up |
 | Sidebar / top bar / bottom bar / files | Alt+Left / Alt+Up / Alt+Down / Alt+Right |
 | Refresh | Ctrl+R, F5 |

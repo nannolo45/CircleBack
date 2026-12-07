@@ -7,16 +7,19 @@ mod clipboard;
 mod default_fm;
 mod filter;
 mod fs;
+mod git;
 mod guide;
 mod icons;
 mod info;
 mod keymap;
 mod loader;
+mod meta;
 mod ops;
 mod preview;
 mod quicklook;
 mod search;
 mod shell;
+mod terminal;
 mod theme;
 
 fn main() -> eframe::Result {

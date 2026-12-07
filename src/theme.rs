@@ -251,6 +251,9 @@ pub enum Glyph {
     Picture,
     Music,
     Video,
+    Clock,
+    Star,
+    StarFilled,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -350,6 +353,30 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
         Glyph::Plus => {
             line(&[(8.0, 3.0), (8.0, 13.0)]);
             line(&[(3.0, 8.0), (13.0, 8.0)]);
+        }
+        Glyph::Clock => {
+            p.circle_stroke(pt(8.0, 8.0), 5.8 * s, stroke);
+            line(&[(8.0, 4.8), (8.0, 8.0), (10.6, 9.6)]);
+        }
+        Glyph::Star | Glyph::StarFilled => {
+            let pts: Vec<Pos2> = (0..10)
+                .map(|k| {
+                    let a = std::f32::consts::PI * (k as f32 / 5.0) - std::f32::consts::FRAC_PI_2;
+                    let r = if k % 2 == 0 { 6.3 } else { 2.7 };
+                    pt(8.0 + r * a.cos(), 8.6 + r * a.sin())
+                })
+                .collect();
+            if g == Glyph::StarFilled {
+                p.add(egui::Shape::convex_polygon(vec![pts[0], pts[1], pts[9]], color, Stroke::NONE));
+                for k in [1usize, 3, 5, 7, 9] {
+                    p.add(egui::Shape::convex_polygon(vec![pts[k], pts[(k + 1) % 10], pts[(k + 2) % 10]], color, Stroke::NONE));
+                }
+                p.add(egui::Shape::convex_polygon(vec![pts[1], pts[3], pts[5], pts[7], pts[9]], color, Stroke::NONE));
+            } else {
+                let mut v = pts.clone();
+                v.push(pts[0]);
+                p.add(egui::Shape::line(v, stroke));
+            }
         }
         Glyph::Home => line(&[
             (2.5, 7.5),

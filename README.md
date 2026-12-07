@@ -44,7 +44,10 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | Tab | Switch pane (split view) |
 | F5 / F6 | Copy / move the selection to the other pane (split view) |
 | F7 / F8 | New folder / Delete |
-| Ctrl+L or F4 | Edit the path (suggestions; Tab completes) |
+| Ctrl+L | Edit the path (suggestions; Tab completes; `\\server\share` or `smb://` for network shares) |
+| F4 | Terminal panel that follows the folder |
+| F11 | Info panel: photo (EXIF) and music details |
+| Ctrl+D | Star / unstar (see Starred in the sidebar, next to Recent) |
 | Ctrl+← / Ctrl+→ / Ctrl+↑ | Back / Forward / Up (also the mouse side buttons) |
 | Ctrl+click / Shift+click / Shift+arrows / Ctrl+A | Select several items |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (works with Windows Explorer) |

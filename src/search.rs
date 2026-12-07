@@ -93,6 +93,8 @@ pub enum Row {
 pub struct Search {
     pub root: PathBuf,
     pub query: String,
+    /// A fixed list (Recent, Starred) shows this instead of "results for".
+    pub title: Option<String>,
     /// Results in the order they were found.
     pub results: Vec<Entry>,
     /// Rank of each result (lower is better), for `ResultSort::Best`.
@@ -158,6 +160,7 @@ impl Search {
         Self {
             root,
             query,
+            title: None,
             results: Vec::new(),
             ranks: Vec::new(),
             rows: Vec::new(),
@@ -180,6 +183,40 @@ impl Search {
             cancel,
             rx,
         }
+    }
+
+    /// A ready-made list (Recent, Starred). Best match keeps the given order.
+    pub fn fixed(title: &str, entries: Vec<Entry>, group: Grouping) -> Self {
+        let (_tx, rx) = unbounded::<Vec<Entry>>();
+        let n = entries.len();
+        let mut s = Self {
+            root: fs::root(),
+            query: String::new(),
+            title: Some(title.to_owned()),
+            results: entries,
+            ranks: (0..n).map(|k| (0, false, k, 0)).collect(),
+            rows: Vec::new(),
+            sort: ResultSort::Best,
+            ascending: true,
+            group,
+            own_tab: false,
+            words: Vec::new(),
+            dirty: true,
+            last_build: Instant::now(),
+            moved: false,
+            done: true,
+            started: Instant::now(),
+            elapsed: Duration::ZERO,
+            sel: 0,
+            scroll_to_sel: true,
+            last_offset: 0.0,
+            last_view_h: 400.0,
+            scanned: Arc::new(AtomicUsize::new(0)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            rx,
+        };
+        s.rebuild();
+        s
     }
 
     /// Pull in new results and keep the list ordered. Call once per frame.
@@ -316,7 +353,7 @@ impl Search {
 
     /// Whether this searches everywhere rather than one folder.
     pub fn is_global(&self) -> bool {
-        fs::is_root(&self.root)
+        fs::is_root(&self.root) && self.title.is_none()
     }
 
     pub fn scanned(&self) -> usize {
