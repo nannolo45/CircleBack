@@ -4,9 +4,11 @@
 mod app;
 mod clipboard;
 mod fs;
+mod icons;
 mod loader;
 mod ops;
 mod preview;
+mod shell;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

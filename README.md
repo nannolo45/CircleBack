@@ -46,7 +46,14 @@ startup view, CircleBack reopens the tabs you had last time.
 
 The preview pane on the right shows images and the start of text files.
 
-Right-click an item or the empty area of a column for a context menu.
+Right-click an item or the empty area of a column for a context menu. On Windows,
+"Show more options" (or Shift+right-click) opens the full Explorer menu (Open with,
+Send to, 7-Zip, ...).
+
+**Drag and drop:** drag files onto a folder or a column to move them (copy when the
+target is on another drive; hold Ctrl to copy, Shift to move). On Windows you can also
+drag files out to Explorer, the desktop or other apps, and drop files in from them.
+Files and folders show their real Windows icons.
 You can also start it on a folder: `circleback.exe D:\Projects`.
 
 ## Download
@@ -76,9 +83,13 @@ attached to the run as an artifact.
 - `src/fs.rs`: directory listing, natural sort, copy/move helpers (with tests)
 - `src/loader.rs`: background loader, cache, file-system watching
 - `src/ops.rs`: background file operations
-- `src/app.rs`: the UI (columns view, details view, keyboard, dialogs)
+- `src/app.rs`: the UI (columns view, details view, tabs, views, keyboard, dialogs)
+- `src/shell.rs`, `src/icons.rs`: Windows icons, Explorer menu, drag out
+- `src/clipboard.rs`: Explorer-compatible file clipboard
+- `src/preview.rs`: image and text preview
 
 ## Roadmap
 
-- Native Windows right-click menu and file icons
-- Drag and drop
+- Folder size calculation
+- Batch rename
+- Themes and font size settings

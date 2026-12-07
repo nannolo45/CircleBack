@@ -542,8 +542,10 @@ dependencies = [
  "jiff",
  "notify",
  "open",
+ "raw-window-handle",
  "serde",
  "trash",
+ "windows",
 ]
 
 [[package]]

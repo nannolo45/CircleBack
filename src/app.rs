@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::clipboard;
 use crate::fs::{self, Entry};
+use crate::icons::Icons;
 use crate::loader::Loader;
 use crate::ops::{Op, Ops};
 use crate::preview::Preview;
+use crate::shell;
 
 const ROW_H: f32 = 22.0;
 const COL_W: f32 = 240.0;
@@ -295,6 +297,10 @@ enum Action {
     DeleteView(usize),
     SetDefaultView(Option<String>),
     NewTab(PathBuf),
+    /// Start dragging the current selection (which includes `path`).
+    StartDrag(PathBuf),
+    /// Show the Windows Explorer menu for the selection.
+    ShellMenu,
     CloseTab(usize),
     SwitchTab(usize),
     FocusColumn(usize),
@@ -329,6 +335,16 @@ struct TabState {
 }
 
 pub struct App {
+    icons: Icons,
+    /// Native window handle (Windows), for shell menus and drag and drop.
+    hwnd: Option<isize>,
+    /// In-app drag in progress (platforms without native drag and drop).
+    dragging: Option<Vec<PathBuf>>,
+    /// Where things can be dropped, recorded while drawing: folder rows first,
+    /// then whole columns. Used on the next frame.
+    row_zones: Vec<(Rect, PathBuf)>,
+    col_zones: Vec<(Rect, PathBuf)>,
+    drop_hover: Option<PathBuf>,
     tabs: Vec<TabState>,
     tab: usize,
     loader: Loader,
@@ -403,7 +419,13 @@ impl App {
 
         let mut app = Self {
             loader: Loader::new(ctx.clone()),
-            ops: Ops::new(ctx),
+            ops: Ops::new(ctx.clone()),
+            icons: Icons::new(&ctx),
+            hwnd: None,
+            dragging: None,
+            row_zones: Vec::new(),
+            col_zones: Vec::new(),
+            drop_hover: None,
             tabs: vec![TabState::default()],
             tab: 0,
             columns: Vec::new(),
@@ -789,6 +811,37 @@ impl App {
             }
             Action::SetDefaultView(name) => self.default_view = name,
             Action::NewTab(dir) => self.new_tab(&dir),
+            Action::StartDrag(path) => {
+                // Don't scroll the columns under the pointer while dragging.
+                self.scroll_columns_to_active = false;
+                let mut paths = self.selection();
+                if !paths.contains(&path)
+                    || self.columns[self.active].dir.as_path()
+                        != path.parent().unwrap_or(Path::new(""))
+                {
+                    paths = vec![path];
+                }
+                match self.hwnd.filter(|_| shell::NATIVE) {
+                    // Real OLE drag: works with Explorer, the desktop, other
+                    // apps, and back into CircleBack (arrives as a file drop).
+                    Some(hwnd) => {
+                        if let Err(e) = shell::drag_out(hwnd, &paths) {
+                            self.status = Some((format!("Drag failed: {e}"), true));
+                        }
+                    }
+                    None => self.dragging = Some(paths),
+                }
+            }
+            Action::ShellMenu => {
+                let paths = self.selection();
+                if let Some(hwnd) = self.hwnd {
+                    if !paths.is_empty() {
+                        if let Err(e) = shell::context_menu(hwnd, &paths) {
+                            self.status = Some((format!("Menu failed: {e}"), true));
+                        }
+                    }
+                }
+            }
             Action::CloseTab(k) => self.close_tab(k),
             Action::SwitchTab(k) => self.switch_tab(k),
             Action::Activate { col, path, is_dir } => self.activate(col, path, is_dir),
@@ -1128,6 +1181,121 @@ impl App {
         match self.view {
             ViewMode::Columns => &mut self.miller_fields,
             ViewMode::Details => &mut self.details_fields,
+        }
+    }
+
+    /// Folder under a point, from the zones recorded last frame.
+    fn zone_at(&self, pos: egui::Pos2) -> Option<PathBuf> {
+        self.row_zones
+            .iter()
+            .chain(self.col_zones.iter())
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, p)| p.clone())
+            .filter(|p| !(cfg!(windows) && fs::is_root(p)))
+    }
+
+    /// Pointer position for drag and drop. During a native drag Windows does
+    /// not send mouse moves, so ask the OS directly.
+    fn drop_pointer(&self, ctx: &egui::Context) -> Option<egui::Pos2> {
+        if let Some((x, y)) = self.hwnd.and_then(shell::cursor_in_window) {
+            let ppp = ctx.pixels_per_point();
+            return Some(egui::pos2(x / ppp, y / ppp));
+        }
+        ctx.input(|i| i.pointer.latest_pos())
+    }
+
+    /// Files dropped on a folder: move within a drive, copy across drives
+    /// (like Explorer). Shift forces move, Ctrl forces copy.
+    fn drop_onto(&mut self, sources: Vec<PathBuf>, target: PathBuf, mods: Modifiers) {
+        let sources: Vec<PathBuf> = sources
+            .into_iter()
+            .filter(|s| s.parent() != Some(target.as_path()) && *s != target)
+            .collect();
+        if sources.is_empty() {
+            return;
+        }
+        let same_volume = |a: &Path, b: &Path| a.components().next() == b.components().next();
+        let do_move = if mods.shift {
+            true
+        } else if mods.ctrl {
+            false
+        } else {
+            same_volume(&sources[0], &target)
+        };
+        if do_move {
+            self.ops.submit(Op::Move {
+                sources,
+                dest_dir: target,
+            });
+        } else {
+            self.ops.submit(Op::Copy {
+                sources,
+                dest_dir: target,
+            });
+        }
+    }
+
+    /// Handles files dragged in from other apps (and native drags from
+    /// ourselves), plus the in-app drag on other platforms.
+    fn handle_drops(&mut self, ctx: &egui::Context) {
+        let (hovering, dropped, mods) = ctx.input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .collect::<Vec<_>>(),
+                i.modifiers,
+            )
+        });
+        let pos = self.drop_pointer(ctx);
+        let target = pos.and_then(|p| self.zone_at(p));
+
+        if !dropped.is_empty() {
+            if let Some(t) = target.clone() {
+                self.drop_onto(dropped, t, mods);
+            }
+            self.drop_hover = None;
+            return;
+        }
+
+        if let Some(paths) = self.dragging.clone() {
+            let released = ctx.input(|i| i.pointer.any_released());
+            let pos = ctx.input(|i| i.pointer.latest_pos());
+            let target = pos
+                .and_then(|p| self.zone_at(p))
+                .filter(|t| !paths.contains(t));
+            if released {
+                self.dragging = None;
+                self.drop_hover = None;
+                if let Some(t) = target {
+                    self.drop_onto(paths, t, mods);
+                }
+                return;
+            }
+            self.drop_hover = target;
+            if let Some(p) = pos {
+                let label = if paths.len() == 1 {
+                    fs::display_name(&paths[0])
+                } else {
+                    format!("{} items", paths.len())
+                };
+                egui::Area::new(Id::unique("drag_label"))
+                    .fixed_pos(p + vec2(14.0, 10.0))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(label));
+                    });
+            }
+            return;
+        }
+
+        self.drop_hover = if hovering { target } else { None };
+        if hovering {
+            ctx.request_repaint();
         }
     }
 
@@ -1799,6 +1967,15 @@ impl App {
                 .max_rect(body)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        self.col_zones.push((body, self.columns[i].dir.clone()));
+        if self.drop_hover.as_ref() == Some(&self.columns[i].dir) {
+            ui.painter().rect_stroke(
+                body.shrink(2.0),
+                4.0,
+                Stroke::new(1.5, ui.visuals().selection.bg_fill),
+                egui::StrokeKind::Inside,
+            );
+        }
         let bg = body_ui.interact(body, body_ui.scope_id().with(("col_bg", i)), Sense::click());
         if bg.clicked() {
             self.actions.push(Action::FocusColumn(i));
@@ -1883,10 +2060,16 @@ impl App {
         fields: &[Field],
     ) {
         let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click_and_drag());
         if !ui.is_rect_visible(rect) {
             return;
         }
+        if e.is_dir {
+            self.row_zones.push((rect, e.path.clone()));
+        }
+        let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
+        let native_icon = self.icons.get(&e.path, &e.name, e.is_dir, is_drive);
+        let drop_target = self.drop_hover.as_ref() == Some(&e.path);
         let vis = ui.visuals();
         let painter = ui.painter();
         if selected {
@@ -1901,6 +2084,14 @@ impl App {
                 rect.shrink2(vec2(4.0, 1.0)),
                 4.0,
                 vis.widgets.hovered.weak_bg_fill,
+            );
+        }
+        if drop_target {
+            painter.rect_stroke(
+                rect.shrink2(vec2(4.0, 1.0)),
+                4.0,
+                Stroke::new(1.5, vis.selection.bg_fill),
+                egui::StrokeKind::Inside,
             );
         }
         let cut = matches!(&self.clipboard, Some((ps, true)) if ps.contains(&e.path));
@@ -1921,12 +2112,24 @@ impl App {
         } else {
             file_kind(&e.name)
         };
-        paint_icon(
-            painter,
-            Rect::from_center_size(rect.left_center() + vec2(19.0, 0.0), vec2(14.0, 14.0)),
-            kind,
-            e.hidden || cut,
-        );
+        let icon_rect =
+            Rect::from_center_size(rect.left_center() + vec2(19.0, 0.0), vec2(16.0, 16.0));
+        match native_icon {
+            Some(tex) => {
+                let tint = if e.hidden || cut {
+                    Color32::from_white_alpha(128)
+                } else {
+                    Color32::WHITE
+                };
+                painter.image(
+                    tex,
+                    icon_rect,
+                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    tint,
+                );
+            }
+            None => paint_icon(painter, icon_rect.shrink(1.0), kind, e.hidden || cut),
+        }
         let fields_right = if chevron {
             rect.right() - 22.0
         } else {
@@ -2002,14 +2205,35 @@ impl App {
                 is_dir: e.is_dir,
             });
         }
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            // Dragging an unselected item drags just that item, without
+            // selecting it (selecting would reflow the columns under the pointer).
+            self.actions.push(Action::StartDrag(e.path.clone()));
+        }
         let path = e.path.clone();
         let is_dir = e.is_dir;
-        resp.context_menu(|ui| self.item_menu(ui, col, &path, is_dir));
+        // Shift+right-click goes straight to the full Windows menu, like Explorer.
+        if shell::NATIVE && resp.secondary_clicked() && ui.input(|i| i.modifiers.shift) {
+            self.actions.push(Action::ShellMenu);
+        } else {
+            resp.context_menu(|ui| self.item_menu(ui, col, &path, is_dir));
+        }
     }
 
     fn item_menu(&mut self, ui: &mut Ui, col: usize, path: &Path, is_dir: bool) {
         let dir = self.columns[col].dir.clone();
         let at_root = fs::is_root(&dir) && cfg!(windows);
+        if shell::NATIVE {
+            if ui
+                .button("Show more options (Windows menu)")
+                .on_hover_text("Shift+right-click opens it directly")
+                .clicked()
+            {
+                self.actions.push(Action::ShellMenu);
+                ui.close();
+            }
+            ui.separator();
+        }
         if ui.button(if is_dir { "Open" } else { "Open" }).clicked() {
             self.actions.push(Action::Activate {
                 col,
@@ -2200,6 +2424,7 @@ impl App {
                 .max_rect(body)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        self.col_zones.push((body, self.columns[a].dir.clone()));
         let bg = body_ui.interact(body, body_ui.scope_id().with("details_bg"), Sense::click());
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
@@ -2603,6 +2828,14 @@ fn step_pos(step: isize, cur: Option<usize>, len: usize) -> usize {
     }
 }
 
+fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match frame.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
@@ -2617,8 +2850,15 @@ fn setup_style(ctx: &egui::Context) {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.hwnd.is_none() {
+            self.hwnd = native_hwnd(frame);
+        }
+        self.icons.poll(&ctx);
+        self.handle_drops(&ctx);
+        self.row_zones.clear();
+        self.col_zones.clear();
         self.loader.poll();
         for r in self.ops.poll() {
             if let Some(p) = r.select {
