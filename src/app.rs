@@ -571,6 +571,8 @@ enum Action {
     ColumnWidth(f32),
     /// All Miller columns back to the automatic width.
     ResetColumnWidths,
+    /// Fit the active column (true: all columns) to its names and data.
+    FitColumns(bool),
     ToggleListThumbs,
     ToggleHidden,
     GlobalSearch,
@@ -1313,6 +1315,44 @@ impl App {
         }
     }
 
+    /// Width of the longest name in Miller column `i` (cached per listing).
+    fn widest_name(&mut self, ctx: &egui::Context, i: usize, view: &ColView) -> f32 {
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            view.len().hash(&mut h);
+            for k in [0, view.len() / 2, view.len().saturating_sub(1)] {
+                if k < view.len() {
+                    view.get(k).name.hash(&mut h);
+                }
+            }
+            h.finish()
+        };
+        if let Some((k, w)) = self.columns[i].name_w {
+            if k == key {
+                return w;
+            }
+        }
+        let font = FontId::proportional(theme::TEXT_M);
+        let w = ctx.fonts_mut(|f| {
+            (0..view.len().min(3000))
+                .map(|k| f.layout_no_wrap(view.get(k).name.clone(), font.clone(), Color32::WHITE).size().x)
+                .fold(0.0f32, f32::max)
+        });
+        self.columns[i].name_w = Some((key, w));
+        w
+    }
+
+    /// Width that wraps Miller column `i` around its names and data.
+    fn fit_col_w(&mut self, ctx: &egui::Context, i: usize) -> Option<f32> {
+        let view = self.column_view(i)?;
+        let nw = if view.len() == 0 { 120.0 } else { self.widest_name(ctx, i, &view) };
+        let name_x = if self.row_h > ROW_H + 2.0 { 16.0 + (self.row_h - 8.0) + 10.0 } else { 40.0 };
+        let fw: f32 = self.column_fields().iter().map(|f| f.width(true)).sum();
+        // Name, gap, fields, chevron, row inset, and a little air at the end.
+        Some((name_x + nw + theme::SP_M + fw + 10.0 + ROW_INSET + theme::SP_M).clamp(MIN_COL_W, MAX_COL_W).round())
+    }
+
     fn own_col_w(&self, i: usize) -> Option<f32> {
         self.columns.get(i).and_then(|c| self.col_w.get(&c.dir)).copied()
     }
@@ -2025,7 +2065,25 @@ impl App {
                 let w = (self.col_width(a) + d).clamp(MIN_COL_W, MAX_COL_W).round();
                 self.set_col_w(a, Some(w));
                 self.scroll_columns_to_active = true;
-                self.status = Some((format!("Column width {w:.0} px · Ctrl+Shift+Left/Right · double-click the divider for automatic"), false));
+                self.status = Some((format!("Column width {w:.0} px · Ctrl+Shift+Left/Right · Ctrl+Shift+W fits the content"), false));
+            }
+            Action::FitColumns(all) => {
+                if self.view != ViewMode::Columns {
+                    self.status = Some(("Fit to content works in Columns view".to_owned(), false));
+                    return;
+                }
+                let ctx = self.ctx.clone();
+                let cols: Vec<usize> = if all { (0..self.columns.len()).collect() } else { vec![self.active] };
+                for i in cols {
+                    if let Some(w) = self.fit_col_w(&ctx, i) {
+                        self.set_col_w(i, Some(w));
+                    }
+                }
+                self.scroll_columns_to_active = true;
+                self.status = Some((
+                    if all { "All columns fit to their content" } else { "Column fits its content" }.to_owned(),
+                    false,
+                ));
             }
             Action::ResetColumnWidths => {
                 self.miller_w = 0.0;
@@ -3388,6 +3446,8 @@ impl App {
                     C::SortSize => Action::SortIn(dir0.clone(), SortKey::Size),
                     C::WiderColumn => Action::ColumnWidth(40.0),
                     C::NarrowerColumn => Action::ColumnWidth(-40.0),
+                    C::FitColumn => Action::FitColumns(false),
+                    C::FitAllColumns => Action::FitColumns(true),
                     _ => continue,
                 });
             }
@@ -4777,6 +4837,8 @@ impl App {
         add("View", "Thumbnails layout".into(), k(C::GridView), vec![Action::SetView(ViewMode::Grid)]);
         add("View", "Wider column".into(), k(C::WiderColumn), vec![Action::ColumnWidth(40.0)]);
         add("View", "Narrower column".into(), k(C::NarrowerColumn), vec![Action::ColumnWidth(-40.0)]);
+        add("View", "Fit column to content".into(), k(C::FitColumn), vec![Action::FitColumns(false)]);
+        add("View", "Fit all columns to content".into(), k(C::FitAllColumns), vec![Action::FitColumns(true)]);
         add("View", "Reset column widths".into(), String::new(), vec![Action::ResetColumnWidths]);
         add("View", "Bigger pictures (thumbnails, rows)".into(), "Ctrl+Plus".into(), vec![Action::ThumbSize(1.25)]);
         add("View", "Smaller pictures (thumbnails, rows)".into(), "Ctrl+Minus".into(), vec![Action::ThumbSize(0.8)]);
@@ -7132,14 +7194,16 @@ impl App {
                             self.col_drag = None;
                         }
                         if g.double_clicked() {
-                            if ui.input(|inp| inp.modifiers.shift) {
-                                self.miller_w = 0.0;
-                                self.col_w.clear();
-                            } else {
-                                self.set_col_w(i, None);
+                            let all = ui.input(|inp| inp.modifiers.shift);
+                            let ctx = ui.ctx().clone();
+                            let cols: Vec<usize> = if all { (0..self.columns.len()).collect() } else { vec![i] };
+                            for k in cols {
+                                if let Some(w) = self.fit_col_w(&ctx, k) {
+                                    self.set_col_w(k, Some(w));
+                                }
                             }
                         }
-                        let g = g.on_hover_text("Drag to resize · Shift+drag: all columns · Double-click: automatic width");
+                        let g = g.on_hover_text("Drag to resize · Shift+drag: all columns · Double-click: fit to content (Shift: all)");
                         let _ = g;
                         ui.painter().vline(
                             rect.right(),
@@ -7253,28 +7317,7 @@ impl App {
         let fields = self.column_fields();
         // Widest name in this folder: the row packs name, fields and chevron
         // together and leaves any extra width empty at the end.
-        let key = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            view.len().hash(&mut h);
-            for k in [0, view.len() / 2, view.len().saturating_sub(1)] {
-                view.get(k).name.hash(&mut h);
-            }
-            h.finish()
-        };
-        let name_w = match self.columns[i].name_w {
-            Some((k, w)) if k == key => w,
-            _ => {
-                let font = FontId::proportional(theme::TEXT_M);
-                let w = body_ui.fonts_mut(|f| {
-                    (0..view.len().min(3000))
-                        .map(|k| f.layout_no_wrap(view.get(k).name.clone(), font.clone(), Color32::WHITE).size().x)
-                        .fold(0.0f32, f32::max)
-                });
-                self.columns[i].name_w = Some((key, w));
-                w
-            }
-        };
+        let name_w = self.widest_name(body_ui.ctx(), i, &view);
         self.packed_name_w = Some(name_w);
         let mut sa = egui::ScrollArea::vertical()
             .id_salt(("col_scroll", i))
@@ -7345,13 +7388,32 @@ impl App {
         if !ui.is_rect_visible(rect) {
             return;
         }
-        // The row only reacts inside its rounded shape: the margins on both
-        // sides belong to the column, so right-clicking there gives the
-        // folder's own menu.
-        let row = rect.shrink2(vec2(ROW_INSET, 1.0));
+        let big = self.row_h > ROW_H + 2.0;
+        let pic = if big { self.row_h - 8.0 } else { 22.0 };
+        let name_x = if big { 16.0 + pic + 10.0 } else { 40.0 };
+        // Miller rows pack name, fields and chevron together: the name grows
+        // only until the longest name fits, extra width stays empty at the end.
+        let mut fields_right = if chevron {
+            rect.right() - ROW_INSET - 10.0
+        } else {
+            rect.right() - 6.0
+        };
+        if chevron {
+            if let Some(nw) = self.packed_name_w {
+                let fw: f32 = fields.iter().map(|f| f.width(true)).sum();
+                fields_right = fields_right.min(rect.left() + name_x + nw + theme::SP_M + fw);
+            }
+        }
+        // The row only reacts inside its rounded shape, which ends with the
+        // data: the margins and the empty space after it belong to the column,
+        // so right-clicking there gives the folder's own menu.
+        let mut row = rect.shrink2(vec2(ROW_INSET, 1.0));
+        if chevron {
+            row.max.x = row.max.x.min(fields_right + 10.0);
+        }
         let resp = ui.interact(row, slot.id.with("row"), Sense::click_and_drag());
         if e.is_dir {
-            self.row_zones.push((rect, e.path.clone()));
+            self.row_zones.push((Rect::from_x_y_ranges(row.x_range(), rect.y_range()), e.path.clone()));
         }
         let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
         let custom = e.is_dir && !is_drive && self.custom_folder(&e.path);
@@ -7416,12 +7478,9 @@ impl App {
             file_kind(&e.name)
         };
         // Rows can be made taller (Ctrl+wheel) to show bigger pictures.
-        let big = self.row_h > ROW_H + 2.0;
-        let pic = if big { self.row_h - 8.0 } else { 22.0 };
         let pic_rect = Rect::from_center_size(rect.left_center() + vec2(16.0 + pic / 2.0, 0.0), vec2(pic, pic));
         let icon_s = if big { (pic * 0.7).min(32.0) } else { 16.0 };
         let icon_rect = Rect::from_center_size(pic_rect.center(), vec2(icon_s, icon_s));
-        let name_x = if big { 16.0 + pic + 10.0 } else { 40.0 };
         // A small picture of the file itself, where there is one.
         let thumb = if self.list_thumbs && !e.is_dir {
             let px = pic * ui.ctx().pixels_per_point();
@@ -7476,20 +7535,6 @@ impl App {
             let sr = Rect::from_center_size(icon_rect.right_top() + vec2(1.0, 2.0), vec2(10.0, 10.0));
             painter.circle_filled(sr.center(), 5.5, pal.bg);
             paint_glyph(painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
-        }
-        // Miller rows pack name, fields and chevron together: the name grows
-        // only until the longest name fits, extra width stays empty at the end.
-        let mut fields_right = if chevron {
-            rect.right() - ROW_INSET - 10.0
-        } else {
-            rect.right() - 6.0
-        };
-        if chevron {
-            // Packed: right after the longest name, never past the edge.
-            if let Some(nw) = self.packed_name_w {
-                let fw: f32 = fields.iter().map(|f| f.width(true)).sum();
-                fields_right = fields_right.min(rect.left() + name_x + nw + theme::SP_M + fw);
-            }
         }
         let slots = field_slots(fields_right, fields, chevron, &self.field_w);
         let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
