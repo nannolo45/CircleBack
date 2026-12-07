@@ -1,5 +1,5 @@
 //! Linux-only entries in the right-click menu: Open With (installed apps for
-//! the file type, default first, like GNOME Files), Show in Files, and Set as
+//! the file type, default first, like GNOME Files), Show in GNOME Files, and Set as
 //! Wallpaper.
 
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ impl App {
                 }
             });
         }
-        if ui.button("Show in Files").clicked() {
+        if ui.button("Show in GNOME Files").clicked() {
             let targets = self.menu_targets(path);
             if let Err(e) = linux::show_in_file_manager(&targets) {
                 self.status = Some((format!("Couldn't open Files: {e}"), true));

@@ -821,9 +821,21 @@ pub fn launch(app: &AppInfo, paths: &[PathBuf]) -> Result<(), String> {
         .map_err(|e| format!("Couldn't start {}: {e}", app.name))
 }
 
-/// Select the files in GNOME Files (or whichever file manager owns
-/// org.freedesktop.FileManager1).
+/// Select the files in GNOME Files. Asks Nautilus itself rather than the
+/// FileManager1 service, which may be CircleBack when it is the default.
 pub fn show_in_file_manager(paths: &[PathBuf]) -> Result<(), String> {
+    if has_cmd("nautilus") {
+        if let Some(p) = paths.first() {
+            return Command::new("nautilus")
+                .arg("--select")
+                .arg(p)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+        }
+    }
     let uris: Vec<String> = paths.iter().map(|p| format!("'{}'", file_uri(p).replace('\'', "%27"))).collect();
     Command::new("gdbus")
         .args([
@@ -881,7 +893,7 @@ pub fn file_uri(p: &Path) -> String {
     s
 }
 
-fn uri_to_path(uri: &str) -> Option<PathBuf> {
+pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let rest = uri.trim().strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
@@ -1063,5 +1075,207 @@ mod system_tests {
         assert!(mime_chain("text/x-csrc").contains(&"text/plain".to_owned()));
         println!("mounts: {:?}", mounts());
         println!("apps for txt: {:?}", apps_for(&[PathBuf::from("/etc/hostname.txt")]).iter().map(|a| &a.name).collect::<Vec<_>>());
+    }
+}
+
+// ----------------------------------------------------------------------
+// Default file manager
+
+pub const DESKTOP_ID: &str = "io.github.nannolo45.CircleBack.desktop";
+const FM1: &str = "org.freedesktop.FileManager1";
+
+fn user_desktop_file() -> PathBuf {
+    data_home().join("applications").join(DESKTOP_ID)
+}
+
+fn fm1_service_file() -> PathBuf {
+    data_home().join(format!("dbus-1/services/{FM1}.service"))
+}
+
+fn exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+/// The desktop entry GNOME needs to know CircleBack can open folders. The
+/// RPM installs one system-wide; a tarball or bare binary gets one in
+/// ~/.local, pointing at wherever this copy lives.
+fn ensure_desktop_file(exe: &Path) -> Result<(), String> {
+    let system = data_dirs()
+        .into_iter()
+        .skip(1)
+        .any(|d| d.join("applications").join(DESKTOP_ID).is_file());
+    let user = user_desktop_file();
+    if system && !user.exists() {
+        return Ok(());
+    }
+    let icon_dir = data_home().join("icons/hicolor/scalable/apps");
+    fs::create_dir_all(&icon_dir).map_err(|e| e.to_string())?;
+    let _ = fs::write(
+        icon_dir.join("io.github.nannolo45.CircleBack.svg"),
+        include_bytes!("../assets/icon/circleback.svg"),
+    );
+    fs::create_dir_all(user.parent().unwrap()).map_err(|e| e.to_string())?;
+    let text = include_str!("../packaging/linux/io.github.nannolo45.CircleBack.desktop")
+        .replace("Exec=circleback", &format!("Exec=\"{}\"", exe.display()));
+    fs::write(&user, text).map_err(|e| e.to_string())?;
+    let _ = Command::new("update-desktop-database")
+        .arg(user.parent().unwrap())
+        .stderr(Stdio::null())
+        .status();
+    Ok(())
+}
+
+fn reload_dbus() {
+    let _ = Command::new("gdbus")
+        .args([
+            "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
+            "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ReloadConfig",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+pub fn is_default() -> bool {
+    Command::new("xdg-mime")
+        .args(["query", "default", "inode/directory"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == DESKTOP_ID)
+        .unwrap_or(false)
+}
+
+pub fn is_registered() -> bool {
+    fm1_service_file().is_file()
+}
+
+pub fn enable() -> Result<(), String> {
+    enable_for(&exe()?.display().to_string())
+}
+
+/// Folders opened anywhere (Activities, other apps, xdg-open) open in
+/// CircleBack, and so do "Show in folder" requests from browsers and other
+/// apps (the org.freedesktop.FileManager1 D-Bus service). Only the user's
+/// own config is touched.
+pub fn enable_for(exe: &str) -> Result<(), String> {
+    let exe = PathBuf::from(exe);
+    ensure_desktop_file(&exe)?;
+    let ok = Command::new("xdg-mime")
+        .args(["default", DESKTOP_ID, "inode/directory"])
+        .status()
+        .map_err(|e| format!("xdg-mime: {e}"))?
+        .success();
+    if !ok {
+        return Err("xdg-mime could not set the default".into());
+    }
+    let svc = fm1_service_file();
+    fs::create_dir_all(svc.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(
+        &svc,
+        format!("[D-BUS Service]\nName={FM1}\nExec=\"{}\" --file-manager-service\n", exe.display()),
+    )
+    .map_err(|e| e.to_string())?;
+    reload_dbus();
+    Ok(())
+}
+
+/// Give folders back to GNOME Files (or whatever the system default is).
+pub fn disable() -> Result<(), String> {
+    let list = config_home().join("mimeapps.list");
+    if let Ok(text) = fs::read_to_string(&list) {
+        let out: Vec<String> = text
+            .lines()
+            .filter_map(|l| {
+                let Some(rest) = l.strip_prefix("inode/directory=") else {
+                    return Some(l.to_owned());
+                };
+                let ids: Vec<&str> = rest.split(';').filter(|i| !i.is_empty() && *i != DESKTOP_ID).collect();
+                (!ids.is_empty()).then(|| format!("inode/directory={};", ids.join(";")))
+            })
+            .collect();
+        fs::write(&list, out.join("\n") + "\n").map_err(|e| e.to_string())?;
+    }
+    let _ = fs::remove_file(fm1_service_file());
+    reload_dbus();
+    Ok(())
+}
+
+/// `circleback --file-manager-service`: started by D-Bus when an app asks
+/// the file manager to show a folder or file. Each request opens a CircleBack
+/// window; the service exits after a minute without requests.
+pub fn serve_file_manager1() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    fn now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+    fn open(target: &str, startup_id: &str) {
+        let Some(path) = uri_to_path(target).or_else(|| target.starts_with('/').then(|| PathBuf::from(target))) else {
+            return;
+        };
+        let Ok(me) = std::env::current_exe() else { return };
+        let mut c = Command::new(me);
+        c.arg(path);
+        if !startup_id.is_empty() {
+            // Lets GNOME give the new window focus (Wayland and X11).
+            c.env("XDG_ACTIVATION_TOKEN", startup_id).env("DESKTOP_STARTUP_ID", startup_id);
+        }
+        if let Ok(mut child) = c.spawn() {
+            // Reap it when the window closes, so no zombie is left behind.
+            std::thread::spawn(move || child.wait());
+        }
+        LAST.store(now(), Ordering::Relaxed);
+    }
+
+    struct Fm;
+    #[zbus::interface(name = "org.freedesktop.FileManager1")]
+    impl Fm {
+        fn show_folders(&self, uris: Vec<String>, startup_id: String) {
+            uris.iter().for_each(|u| open(u, &startup_id));
+        }
+        fn show_items(&self, uris: Vec<String>, startup_id: String) {
+            // One window per folder, with the (first) item selected.
+            let mut seen = std::collections::HashSet::new();
+            for u in &uris {
+                let parent = uri_to_path(u).and_then(|p| p.parent().map(Path::to_path_buf));
+                if seen.insert(parent) {
+                    open(u, &startup_id);
+                }
+            }
+        }
+        fn show_item_properties(&self, uris: Vec<String>, startup_id: String) {
+            self.show_items(uris, startup_id);
+        }
+    }
+
+    LAST.store(now(), Ordering::Relaxed);
+    let conn = zbus::blocking::connection::Builder::session()
+        .and_then(|b| b.name(FM1))
+        .and_then(|b| b.serve_at("/org/freedesktop/FileManager1", Fm))
+        .and_then(|b| b.build());
+    let Ok(_conn) = conn else { return };
+    while now().saturating_sub(LAST.load(Ordering::Relaxed)) < 60 {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod default_fm_tests {
+    /// Needs a session bus and a throwaway HOME:
+    /// HOME=$(mktemp -d) dbus-run-session -- cargo test -- --ignored default_fm
+    #[test]
+    #[ignore]
+    fn default_fm_roundtrip() {
+        let exe = std::env::var("CB_EXE").unwrap_or_else(|_| "/usr/bin/circleback".into());
+        super::enable_for(&exe).unwrap();
+        assert!(super::is_default());
+        assert!(super::is_registered());
+        if std::env::var_os("CB_KEEP").is_none() {
+            super::disable().unwrap();
+            assert!(!super::is_default());
+            assert!(!super::is_registered());
+        }
     }
 }

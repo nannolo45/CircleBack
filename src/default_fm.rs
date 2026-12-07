@@ -179,25 +179,28 @@ mod imp {
 pub use imp::{disable, enable, enable_for, is_default, is_registered};
 
 /// Only Windows has this setting.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use crate::linux::{disable, enable, enable_for, is_default, is_registered};
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn is_registered() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn enable_for(_exe: &str) -> Result<(), String> {
-    Err("only on Windows".into())
+    Err("not on this platform".into())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn is_default() -> bool {
     false
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn enable() -> Result<(), String> {
-    Err("only on Windows".into())
+    Err("not on this platform".into())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn disable() -> Result<(), String> {
-    Err("only on Windows".into())
+    Err("not on this platform".into())
 }

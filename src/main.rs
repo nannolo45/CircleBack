@@ -29,6 +29,13 @@ mod theme;
 mod thumbs;
 
 fn main() -> eframe::Result {
+    // Started by D-Bus to answer "show this folder/file" requests from other
+    // apps while CircleBack is the default file manager. No window.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--file-manager-service") {
+        linux::serve_file_manager1();
+        return Ok(());
+    }
     crash::install();
     // Opened by Windows as the default file manager with something that is
     // not a folder on disk (Control Panel, Recycle Bin, ...): Explorer handles it.

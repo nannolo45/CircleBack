@@ -621,6 +621,7 @@ dependencies = [
  "trash",
  "vt100",
  "windows",
+ "zbus",
  "zip",
 ]
 
