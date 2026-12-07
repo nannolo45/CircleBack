@@ -70,6 +70,9 @@ const ROW_INSET: f32 = 8.0;
 /// Empty rows below the last item, so there is always blank space to click.
 const BLANK_ROWS: usize = 3;
 const COL_W: f32 = 176.0;
+/// Automatic Miller columns grow to fit long names up to this width.
+const MAX_AUTO_COL_W: f32 = 560.0;
+const MIN_AUTO_COL_W: f32 = 220.0;
 const MIN_COL_W: f32 = 140.0;
 const MAX_COL_W: f32 = 900.0;
 const TAB_STRIP_H: f32 = 38.0;
@@ -441,6 +444,8 @@ struct Column {
     last_view_h: f32,
     /// Width of the longest name, and what it was measured for.
     name_w: Option<(u64, f32)>,
+    /// Widest name on screen when the column was last drawn.
+    vis_name_w: Option<f32>,
 }
 
 impl Column {
@@ -458,6 +463,7 @@ impl Column {
             last_offset: 0.0,
             last_view_h: 400.0,
             name_w: None,
+            vis_name_w: None,
         }
     }
 }
@@ -1346,10 +1352,18 @@ impl App {
         w
     }
 
-    /// Width that wraps Miller column `i` around its names and data.
-    fn fit_col_w(&mut self, ctx: &egui::Context, i: usize) -> Option<f32> {
+    /// Width that wraps Miller column `i` around its names and data. With
+    /// `on_screen`, only the names you can see count (what the rows pack to).
+    fn fit_col_w(&mut self, ctx: &egui::Context, i: usize, on_screen: bool) -> Option<f32> {
         let view = self.column_view(i)?;
-        let nw = if view.len() == 0 { 120.0 } else { self.widest_name(ctx, i, &view) };
+        let nw = if view.len() == 0 {
+            120.0
+        } else {
+            match self.columns[i].vis_name_w.filter(|_| on_screen) {
+                Some(w) => w,
+                None => self.widest_name(ctx, i, &view),
+            }
+        };
         let name_x = if self.row_h > ROW_H + 2.0 { 16.0 + (self.row_h - 8.0) + 10.0 } else { 40.0 };
         let fw: f32 = self.column_fields().iter().map(|f| f.width(true)).sum();
         // Name, gap, fields, chevron, row inset, and a little air at the end.
@@ -2078,7 +2092,7 @@ impl App {
                 let ctx = self.ctx.clone();
                 let cols: Vec<usize> = if all { (0..self.columns.len()).collect() } else { vec![self.active] };
                 for i in cols {
-                    if let Some(w) = self.fit_col_w(&ctx, i) {
+                    if let Some(w) = self.fit_col_w(&ctx, i, true) {
                         self.set_col_w(i, Some(w));
                     }
                 }
@@ -7161,7 +7175,16 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
-                        let col_w = self.own_col_w(i).unwrap_or(auto_w);
+                        // Automatic width: wide enough for the longest name
+                        // and the fields, within reason.
+                        let col_w = match self.own_col_w(i) {
+                            Some(w) => w,
+                            None if !self.split && self.miller_w <= 0.0 => {
+                                let ctx = ui.ctx().clone();
+                                self.fit_col_w(&ctx, i, false).map_or(auto_w, |f| f.clamp(MIN_AUTO_COL_W, MAX_AUTO_COL_W))
+                            }
+                            None => auto_w,
+                        };
                         let (rect, _) = ui.allocate_exact_size(vec2(col_w, height), Sense::hover());
                         let mut child = ui.new_child(
                             egui::UiBuilder::new()
@@ -7201,7 +7224,7 @@ impl App {
                             let ctx = ui.ctx().clone();
                             let cols: Vec<usize> = if all { (0..self.columns.len()).collect() } else { vec![i] };
                             for k in cols {
-                                if let Some(w) = self.fit_col_w(&ctx, k) {
+                                if let Some(w) = self.fit_col_w(&ctx, k, true) {
                                     self.set_col_w(k, Some(w));
                                 }
                             }
@@ -7350,6 +7373,7 @@ impl App {
                     .fold(0.0f32, f32::max)
             });
             self.packed_name_w = Some(w);
+            self.columns[i].vis_name_w = Some(w);
             for pos in range {
                 if pos >= view.len() {
                     break;
@@ -7559,6 +7583,16 @@ impl App {
             painter.circle_filled(sr.center(), 5.5, pal.bg);
             paint_glyph(painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
         }
+        // In a narrow column the name keeps some room: fields that don't fit
+        // are left out, starting from the first.
+        let mut fields = fields;
+        if chevron {
+            while !fields.is_empty()
+                && fields_right - fields.iter().map(|f| f.width(true)).sum::<f32>() < rect.left() + name_x + 60.0
+            {
+                fields = &fields[1..];
+            }
+        }
         let slots = field_slots(fields_right, fields, chevron, &self.field_w);
         let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
         let weak = if strong_sel {
@@ -7584,16 +7618,16 @@ impl App {
                     weak,
                 );
         }
-        let clip = Rect::from_min_max(rect.min, egui::pos2(text_right, rect.max.y));
-        painter
-            .with_clip_rect(clip.intersect(painter.clip_rect()))
-            .text(
-                rect.left_center() + vec2(name_x, 0.0),
-                Align2::LEFT_CENTER,
-                &e.name,
-                FontId::proportional(theme::TEXT_M),
-                color,
-            );
+        // A name that doesn't fit ends with "…" instead of being cut.
+        let room = (text_right - rect.left() - name_x).max(0.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            e.name.clone(),
+            egui::TextFormat::simple(FontId::proportional(theme::TEXT_M), color),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        let pos = rect.left_center() + vec2(name_x, -galley.size().y / 2.0);
+        painter.galley(pos, galley, color);
         if chevron && e.is_dir {
             paint_glyph(
                 painter,
