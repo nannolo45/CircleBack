@@ -47,7 +47,11 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | Alt+← / Alt+→ / Alt+↑ | Back / Forward / Up |
 | Ctrl+click / Shift+click / Shift+arrows / Ctrl+A | Select several items |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (works with Windows Explorer) |
-| F2 | Rename |
+| F2 | Rename (several selected: batch rename with find/replace, numbering, templates) |
+| Ctrl+Z | Undo the last copy, move, rename or delete |
+| Ctrl+Space / Insert | Mark item / mark and move down |
+| Ctrl+M | Selection mode: Space marks, arrows move, Esc ends |
+| Ctrl+S / Ctrl+Shift+I | Select by pattern (`*.jpg *.png`) / invert selection |
 | Delete / Shift+Delete | Recycle Bin / Delete permanently |
 | Ctrl+Shift+N | New folder |
 | Ctrl+Shift+C | Copy path |
@@ -96,6 +100,10 @@ Desktop, Documents, Downloads, Pictures, Music and Videos get their own icons (f
 where Windows really keeps them, OneDrive included), and any folder can be given one
 of eight colors.
 
+**Operations:** copies and moves show progress in a panel with pause and cancel.
+When a name exists it asks once: Replace, Keep both or Skip, with "Apply to all"
+(keys R, K, S; Shift for all).
+
 **Drag and drop:** drag files onto a folder or a column to move them (copy when the
 target is on another drive; hold Ctrl to copy, Shift to move). On Windows you can also
 drag files out to Explorer, the desktop or other apps, and drop files in from them.
@@ -137,5 +145,4 @@ attached to the run as an artifact.
 ## Roadmap
 
 - Folder size calculation
-- Batch rename
 - Themes and font size settings

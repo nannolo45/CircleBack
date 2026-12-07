@@ -2,9 +2,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod batch;
 mod clipboard;
 mod filter;
 mod fs;
+mod guide;
 mod icons;
 mod info;
 mod keymap;

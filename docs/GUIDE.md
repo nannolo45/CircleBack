@@ -21,6 +21,10 @@ Contents
 8. [Tabs and saved views](#8-tabs-and-saved-views)
 9. [Right-click menus, folder colors and special folders](#9-right-click-menus-folder-colors-and-special-folders)
 10. [Copying, moving and drag and drop](#10-copying-moving-and-drag-and-drop)
+    - [Undo (Ctrl+Z)](#undo-ctrlz)
+    - [The operations panel](#the-operations-panel)
+    - [Selecting without the mouse](#selecting-without-the-mouse)
+    - [Renaming many files at once](#renaming-many-files-at-once)
 11. [Settings and keyboard shortcuts](#11-settings-and-keyboard-shortcuts)
 12. [All default shortcuts](#12-all-default-shortcuts)
 
@@ -231,7 +235,70 @@ their own icons, wherever Windows keeps them (OneDrive included).
   out to Explorer, the desktop or other apps, and drop files in from them.
 - **Delete** sends to the Recycle Bin; **Shift+Delete** deletes permanently after
   asking.
-- Long operations run in the background and show their progress in the status bar.
+- Copies and moves run in the background in the operations panel (below).
+
+### Undo (Ctrl+Z)
+
+**Ctrl+Z** reverses the last file operation: a copy (the copies go to the Recycle
+Bin), a move (the items go back), a rename or batch rename, a new folder or file,
+compress and extract, and a delete to the Recycle Bin (the items come back). Press it
+again to go further back; CircleBack remembers the last 100 operations while it is
+open. A permanent delete (Shift+Delete) can't be undone, which is why it asks first.
+The command palette shows what Ctrl+Z will undo ("Undo move of 3 items").
+
+### The operations panel
+
+![The operations panel asking about a file that already exists](img/13-operations.png)
+
+While a copy or move runs, a panel above the status bar shows each job with a
+progress bar, speed and time left. **Pause** and **Resume** hold a job between
+files and blocks; **Cancel** stops it and removes a half-copied file. More jobs wait
+their turn underneath.
+
+When a name already exists, the job stops and asks once, showing both items with
+their sizes and dates (the newer one is marked):
+
+| Key | Choice |
+|---|---|
+| R | **Replace** (the existing item goes to the Recycle Bin, so Ctrl+Z brings it back) |
+| K | **Keep both** (the new one becomes "name - Copy") |
+| S | **Skip** |
+| A | Tick **Apply to all**, for every other clash in this job |
+| Shift+R / Shift+K / Shift+S | The choice, for all clashes at once |
+| Esc | Cancel the job |
+
+Copying into the same folder always keeps both.
+
+### Selecting without the mouse
+
+![Selection mode: marked items are filled, the cursor is an outline](img/14-selection.png)
+
+- **Ctrl+Space** marks or unmarks the item under the cursor; **Insert** marks it
+  and moves down (like Total Commander).
+- **Ctrl+M** turns on **selection mode**: the arrows move an outlined cursor without
+  changing the selection, **Space** marks or unmarks, and a click marks instead of
+  replacing the selection. The status bar shows SELECTION MODE; **Esc** or Ctrl+M
+  leaves it.
+- **Ctrl+S** selects by pattern: `*.jpg`, several at once (`*.jpg *.png`), `?` for
+  one character, or plain text to match part of the name. Tick "Add to the current
+  selection" to combine patterns.
+- **Ctrl+Shift+I** inverts the selection.
+
+### Renaming many files at once
+
+![Batch rename with a template](img/12-batch-rename.png)
+
+Select several items and press **F2**. **Ctrl+Tab** switches between the two modes:
+
+- **Find and replace:** replace text in every name (tick Match case if needed).
+- **Template and numbers:** build names from `{name}` (the old name), `{ext}`,
+  `{date}` (date modified, as 2026-12-07) and `#` for a number: `###` pads to three
+  digits. "Rome ##" gives Rome 01.jpg, Rome 02.jpg… Start at sets the first number;
+  "Keep the extension" leaves the extensions alone.
+
+The list shows every old and new name before anything happens, with problems in red
+(a name used twice, an empty name, a character Windows doesn't allow). Enter
+renames; names can be swapped safely, and Ctrl+Z puts them all back.
 
 ## 11. Settings and keyboard shortcuts
 
@@ -276,6 +343,11 @@ to get the standard Windows title bar with Snap Layouts).
 | Delete / Delete permanently | Delete or F8 / Shift+Delete |
 | New folder | Ctrl+Shift+N, F7 |
 | Copy path | Ctrl+Shift+C |
+| Undo last file operation | Ctrl+Z |
+| Mark item / mark and move down | Ctrl+Space / Insert |
+| Selection mode | Ctrl+M |
+| Select by pattern / invert selection | Ctrl+S / Ctrl+Shift+I |
+| Batch rename | F2 with several items selected |
 | Sort by name / date / type / size | Ctrl+Shift+1 / 2 / 3 / 4 |
 | Settings | F1, Ctrl+, |
 

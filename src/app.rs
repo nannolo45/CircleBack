@@ -415,6 +415,17 @@ enum Dialog {
         name: String,
         focus: bool,
     },
+    BatchRename {
+        paths: Vec<PathBuf>,
+        items: Vec<(String, Option<std::time::SystemTime>)>,
+        spec: crate::batch::Spec,
+        focus: bool,
+    },
+    SelectPattern {
+        pattern: String,
+        add: bool,
+        focus: bool,
+    },
 }
 
 /// UI interactions are collected while drawing and applied afterwards, which
@@ -463,6 +474,17 @@ enum Action {
     SetView(ViewMode),
     ToggleHidden,
     GlobalSearch,
+    Undo,
+    /// Select or unselect the cursor item; `advance` then moves down.
+    MarkCursor { advance: bool },
+    ToggleSelectionMode,
+    SelectPatternDialog,
+    SelectPattern { pattern: String, add: bool },
+    InvertSelection,
+    PauseOp(u64, bool),
+    CancelOp(u64),
+    CancelAllOps,
+    AnswerConflict(u64, crate::ops::Choice, bool),
     /// Left arrow: close the folder, or go to the sidebar from the first column.
     LeftKey,
     FocusSidebar,
@@ -611,6 +633,14 @@ pub struct App {
     side_items: Vec<(SideTarget, String)>,
     side_items_next: Vec<(SideTarget, String)>,
     palette: Option<CmdPalette>,
+    /// File operations that can be undone, newest last.
+    undo_stack: Vec<crate::ops::UndoEntry>,
+    /// Dolphin-style: arrows move a cursor, Space selects.
+    selection_mode: bool,
+    /// Set just before drawing the cursor row in selection mode.
+    cursor_outline: bool,
+    /// The conflict panel's "apply to all" box.
+    conflict_all: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -763,6 +793,10 @@ impl App {
             side_items: Vec::new(),
             side_items_next: Vec::new(),
             palette: None,
+            undo_stack: Vec::new(),
+            selection_mode: false,
+            cursor_outline: false,
+            conflict_all: false,
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -1085,6 +1119,22 @@ impl App {
         }
     }
 
+    /// Move the cursor without touching the selected (marked) items.
+    fn move_cursor(&mut self, step: isize) {
+        let a = self.active;
+        let Some(view) = self.column_view(a) else { return };
+        if view.len() == 0 {
+            return;
+        }
+        let pos = step_pos(step, view.sel_pos, view.len()).min(view.len() - 1);
+        let e = view.get(pos);
+        let (p, is_dir) = (e.path.clone(), e.is_dir);
+        let marked = std::mem::take(&mut self.columns[a].marked);
+        self.columns[a].selected = None;
+        self.select(a, p, is_dir);
+        self.columns[a].marked = marked;
+    }
+
     fn move_selection(&mut self, f: impl FnOnce(Option<usize>, usize) -> usize) {
         let a = self.active;
         let Some(view) = self.column_view(a) else {
@@ -1303,7 +1353,9 @@ impl App {
                 });
             }
             Action::OpenGuide => {
-                let _ = open::that_detached(GUIDE_URL);
+                if let Err(e) = crate::guide::open() {
+                    self.status = Some((format!("Could not open the guide: {e}"), true));
+                }
             }
             Action::SetFilter(f) => {
                 self.global_search = false;
@@ -1410,6 +1462,27 @@ impl App {
                         });
                     }
                 }
+            }
+            Action::Rename if self.selection().len() > 1 => {
+                let paths = self.selection();
+                if fs::is_root(&self.current_dir()) {
+                    return;
+                }
+                let a = self.active;
+                let Some(view) = self.column_view(a) else { return };
+                let items = paths
+                    .iter()
+                    .map(|p| {
+                        let m = (0..view.len()).map(|k| view.get(k)).find(|e| &e.path == p).and_then(|e| e.modified);
+                        (fs::display_name(p), m)
+                    })
+                    .collect();
+                self.dialog = Some(Dialog::BatchRename {
+                    paths,
+                    items,
+                    spec: crate::batch::Spec::default(),
+                    focus: true,
+                });
             }
             Action::Rename => {
                 if let Some(p) = self.selected_path() {
@@ -1530,6 +1603,84 @@ impl App {
                 self.global_search = false;
                 self.focus_search = true;
             }
+            Action::Undo => match self.undo_stack.pop() {
+                Some(u) => {
+                    self.status = Some((format!("Undoing {}", u.label), false));
+                    self.ops.submit(Op::Undo(u));
+                }
+                None => self.status = Some(("Nothing to undo".to_owned(), false)),
+            },
+            Action::MarkCursor { advance } => {
+                let a = self.active;
+                if let Some(p) = self.columns[a].selected.clone() {
+                    let c = &mut self.columns[a];
+                    if c.marked.is_empty() && !self.selection_mode {
+                        // Start a selection with the cursor item.
+                        c.marked.insert(p.clone());
+                    } else if !c.marked.remove(&p) {
+                        c.marked.insert(p);
+                    }
+                    if advance {
+                        self.move_cursor(1);
+                    }
+                }
+            }
+            Action::ToggleSelectionMode => {
+                self.selection_mode = !self.selection_mode;
+                self.status = Some((
+                    if self.selection_mode {
+                        "Selection mode: arrows move, Space selects, Esc ends".to_owned()
+                    } else {
+                        "Selection mode off".to_owned()
+                    },
+                    false,
+                ));
+            }
+            Action::SelectPatternDialog => {
+                self.dialog = Some(Dialog::SelectPattern {
+                    pattern: String::new(),
+                    add: false,
+                    focus: true,
+                });
+            }
+            Action::SelectPattern { pattern, add } => {
+                let a = self.active;
+                let Some(view) = self.column_view(a) else { return };
+                let hits: Vec<PathBuf> = (0..view.len())
+                    .map(|k| view.get(k))
+                    .filter(|e| crate::batch::glob_match(&pattern, &e.name))
+                    .map(|e| e.path.clone())
+                    .collect();
+                let c = &mut self.columns[a];
+                if !add {
+                    c.marked.clear();
+                }
+                let n = hits.len();
+                if let Some(first) = hits.first() {
+                    c.selected = Some(first.clone());
+                }
+                c.marked.extend(hits);
+                self.columns.truncate(a + 1);
+                self.status = Some((format!("{n} item(s) match {pattern}"), false));
+            }
+            Action::InvertSelection => {
+                let a = self.active;
+                let Some(view) = self.column_view(a) else { return };
+                let all: Vec<PathBuf> = (0..view.len()).map(|k| view.get(k).path.clone()).collect();
+                let c = &mut self.columns[a];
+                if c.marked.is_empty() {
+                    if let Some(s) = c.selected.clone() {
+                        c.marked.insert(s);
+                    }
+                }
+                let new: HashSet<PathBuf> = all.into_iter().filter(|p| !c.marked.contains(p)).collect();
+                c.marked = new;
+                self.columns.truncate(a + 1);
+            }
+            Action::PauseOp(id, p) => self.ops.set_paused(id, p),
+            Action::CancelOp(id) => self.ops.cancel(id),
+            Action::CancelAllOps => self.ops.cancel_all(),
+            Action::AnswerConflict(id, c, all) => self.ops.answer(id, c, all),
             Action::GlobalSearch => {
                 self.global_search = true;
                 self.focus_search = true;
@@ -2210,12 +2361,16 @@ impl App {
             self.palette_keys(ctx);
             return;
         }
+        if !text_focused && self.conflict_keys(ctx) {
+            return;
+        }
         // Shortcuts that work everywhere.
         let mut acts = Vec::new();
         let (dir0, tab, ntabs) = (self.current_dir(), self.tab, self.tabs.len());
         let split = self.split;
         let keys = self.keymap.clone();
         let filter_empty = self.columns[self.active].filter.is_empty();
+        let selection_mode = self.selection_mode;
         ctx.input_mut(|i| {
             use keymap::Command as C;
             // Split view: F5/F6 copy or move across (Total Commander style).
@@ -2273,6 +2428,7 @@ impl App {
                     continue;
                 }
                 acts.push(match c {
+                    C::QuickLook if selection_mode => Action::MarkCursor { advance: false },
                     C::QuickLook => Action::QuickLook,
                     C::SelectAll => Action::SelectAll,
                     C::Rename => Action::Rename,
@@ -2280,6 +2436,12 @@ impl App {
                     C::DeletePermanently => Action::Delete { permanent: true },
                     C::NewFolder => Action::NewFolder(dir0.clone()),
                     C::CopyPath => Action::CopySelectedPaths,
+                    C::Undo => Action::Undo,
+                    C::ToggleMark => Action::MarkCursor { advance: false },
+                    C::MarkAndDown => Action::MarkCursor { advance: true },
+                    C::SelectionMode => Action::ToggleSelectionMode,
+                    C::SelectPattern => Action::SelectPatternDialog,
+                    C::InvertSelection => Action::InvertSelection,
                     C::SortName => Action::SortIn(dir0.clone(), SortKey::Name),
                     C::SortDate => Action::SortIn(dir0.clone(), SortKey::Modified),
                     C::SortType => Action::SortIn(dir0.clone(), SortKey::Kind),
@@ -2377,7 +2539,11 @@ impl App {
             }
         }
         for m in moves {
-            self.move_selection(|cur, len| step_pos(m, cur, len));
+            if self.selection_mode {
+                self.move_cursor(m);
+            } else {
+                self.move_selection(|cur, len| step_pos(m, cur, len));
+            }
         }
         for a in acts {
             match a {
@@ -2432,7 +2598,10 @@ impl App {
                 self.columns[a].scroll_to_sel = true;
             }
         }
-        if escape && !self.columns[a].filter.is_empty() {
+        if escape && self.selection_mode {
+            self.selection_mode = false;
+            self.status = Some(("Selection mode off".to_owned(), false));
+        } else if escape && !self.columns[a].filter.is_empty() {
             self.columns[a].filter.clear();
             self.columns[a].scroll_to_sel = true;
         }
@@ -2599,7 +2768,7 @@ impl App {
             ui.close();
         }
         if ui.button("User guide").clicked() {
-            let _ = open::that_detached(GUIDE_URL);
+            self.actions.push(Action::OpenGuide);
             ui.close();
         }
     }
@@ -3072,6 +3241,16 @@ impl App {
             add("Folder", "New text document".into(), String::new(), vec![Action::NewTextFile(dir.clone())]);
         }
         add("Folder", "Select all".into(), k(C::SelectAll), vec![Action::SelectAll]);
+        add("Select", "Select by pattern (*.jpg)…".into(), k(C::SelectPattern), vec![Action::SelectPatternDialog]);
+        add("Select", "Invert selection".into(), k(C::InvertSelection), vec![Action::InvertSelection]);
+        add("Select", if self.selection_mode { "Leave selection mode".into() } else { "Selection mode (select without Ctrl)".into() }, k(C::SelectionMode), vec![Action::ToggleSelectionMode]);
+        add("Select", "Mark item".into(), k(C::ToggleMark), vec![Action::MarkCursor { advance: false }]);
+        if let Some(u) = self.undo_stack.last() {
+            add("Edit", format!("Undo {}", u.label), k(C::Undo), vec![Action::Undo]);
+        }
+        if !self.ops.jobs.is_empty() {
+            add("Edit", "Cancel all file operations".into(), String::new(), vec![Action::CancelAllOps]);
+        }
         add("Folder", "Refresh".into(), k(C::Refresh), vec![Action::Refresh]);
         add("Folder", "Open in Terminal here".into(), String::new(), vec![Action::OpenTerminal(dir.clone())]);
         add("Folder", "Copy this folder's path".into(), String::new(), vec![Action::CopyPath(dir.clone())]);
@@ -3523,6 +3702,186 @@ impl App {
         });
     }
 
+    /// Keys for a pending "already exists" question: R replace, K keep both,
+    /// S skip (with Shift: for all remaining), Esc cancels that job.
+    fn conflict_keys(&mut self, ctx: &egui::Context) -> bool {
+        let Some((id, _)) = self.ops.pending_conflict() else {
+            return false;
+        };
+        use crate::ops::Choice;
+        let mut act = None;
+        ctx.input_mut(|i| {
+            for (key, choice) in [(Key::R, Choice::Replace), (Key::K, Choice::KeepBoth), (Key::S, Choice::Skip)] {
+                // Shift first: a plain key pattern also matches with Shift.
+                if i.consume_key(Modifiers::SHIFT, key) {
+                    act = Some(Action::AnswerConflict(id, choice, true));
+                } else if i.consume_key(Modifiers::NONE, key) {
+                    act = Some(Action::AnswerConflict(id, choice, self.conflict_all));
+                }
+            }
+            if i.consume_key(Modifiers::NONE, Key::A) {
+                self.conflict_all = !self.conflict_all;
+            }
+            if i.consume_key(Modifiers::NONE, Key::Escape) {
+                act = Some(Action::CancelOp(id));
+            }
+        });
+        if let Some(a) = act {
+            self.conflict_all = false;
+            self.actions.push(a);
+        }
+        true
+    }
+
+    /// Copy/move progress with pause and cancel, and the conflict question.
+    fn ops_panel(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let small = |t: String, c: Color32| RichText::new(t).size(12.0).color(c);
+        let mut acts = Vec::new();
+        let n = self.ops.jobs.len();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Operations").strong().size(12.5).color(pal.text));
+            if n > 1 {
+                ui.label(small(format!("{n} jobs"), pal.muted));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if n > 1 && ui.small_button("Cancel all").clicked() {
+                    acts.push(Action::CancelAllOps);
+                }
+            });
+        });
+        for (k, job) in self.ops.jobs.iter().enumerate().take(5) {
+            let p = job.progress();
+            let paused = job.paused();
+            let id = job.id;
+            if k > 0 {
+                ui.add_space(2.0);
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.allocate_ui_with_layout(
+                    vec2(230.0, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(230.0);
+                        ui.add(egui::Label::new(small(job.title.clone(), pal.text)).truncate());
+                    },
+                );
+                let frac = if p.total_bytes > 0 {
+                    p.done_bytes as f32 / p.total_bytes as f32
+                } else if p.total_items > 0 {
+                    p.done_items as f32 / p.total_items as f32
+                } else {
+                    0.0
+                };
+                let right = 250.0;
+                let w = (ui.available_width() - right).max(80.0);
+                let text = if p.started.is_none() {
+                    "Waiting".to_owned()
+                } else if p.scanning {
+                    "Counting…".to_owned()
+                } else {
+                    format!("{:.0}%", frac * 100.0)
+                };
+                ui.add(
+                    egui::ProgressBar::new(frac)
+                        .desired_width(w)
+                        .desired_height(14.0)
+                        .text(small(text, pal.text))
+                        .fill(if paused { pal.faint } else { pal.accent }),
+                );
+                let mut info = String::new();
+                if let Some(t0) = p.started {
+                    let secs = t0.elapsed().as_secs_f64();
+                    if p.total_bytes > 0 && secs > 0.5 && !p.scanning {
+                        let rate = p.done_bytes as f64 / secs;
+                        if rate > 0.0 {
+                            let left = (p.total_bytes - p.done_bytes.min(p.total_bytes)) as f64 / rate;
+                            info = format!(
+                                "{}/s · {} left",
+                                fs::format_size(rate as u64),
+                                if left < 60.0 { format!("{left:.0} s") } else { format!("{:.0} min", left / 60.0) }
+                            );
+                        }
+                    }
+                    if p.total_items > 1 && info.is_empty() {
+                        info = format!("{} of {}", p.done_items, p.total_items);
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Cancel").on_hover_text("Stop this operation").clicked() {
+                        acts.push(Action::CancelOp(id));
+                    }
+                    if p.started.is_some() {
+                        let label = if paused { "Resume" } else { "Pause" };
+                        if ui.small_button(label).clicked() {
+                            acts.push(Action::PauseOp(id, !paused));
+                        }
+                    }
+                    let note = if paused {
+                        "Paused".to_owned()
+                    } else if p.conflict.is_some() {
+                        "Waiting for your answer".to_owned()
+                    } else {
+                        info
+                    };
+                    ui.label(small(note, pal.muted));
+                });
+            });
+            if !p.current.is_empty() && p.conflict.is_none() {
+                ui.label(small(p.current.clone(), pal.muted));
+            }
+            if let Some(c) = &p.conflict {
+                egui::Frame::new()
+                    .fill(pal.tint(0.10))
+                    .stroke(Stroke::new(1.0, pal.accent))
+                    .corner_radius(6.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        let name = c.dst.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        let folder = c.dst.parent().map(fs::display_name).unwrap_or_default();
+                        ui.label(RichText::new(format!("\u{201c}{name}\u{201d} already exists in {folder}")).strong().color(pal.text));
+                        let describe = |size: u64, t| {
+                            if c.dir {
+                                format!("folder, modified {}", fs::format_time(t))
+                            } else {
+                                format!("{}, modified {}", fs::format_size(size), fs::format_time(t))
+                            }
+                        };
+                        let newer = |a: Option<std::time::SystemTime>, b: Option<std::time::SystemTime>| match (a, b) {
+                            (Some(a), Some(b)) if a.duration_since(b).is_ok_and(|d| d.as_secs() >= 2) => "  (newer)",
+                            _ => "",
+                        };
+                        ui.label(small(format!("New:       {}{}  from {}", describe(c.src_size, c.src_modified), newer(c.src_modified, c.dst_modified), c.src.parent().map(fs::display_name).unwrap_or_default()), pal.text));
+                        ui.label(small(format!("Existing: {}{}", describe(c.dst_size, c.dst_modified), newer(c.dst_modified, c.src_modified)), pal.text));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            use crate::ops::Choice;
+                            let all = self.conflict_all;
+                            if ui.button("Replace (R)").on_hover_text("The existing item goes to the Recycle Bin").clicked() {
+                                acts.push(Action::AnswerConflict(id, Choice::Replace, all));
+                            }
+                            if ui.button("Keep both (K)").clicked() {
+                                acts.push(Action::AnswerConflict(id, Choice::KeepBoth, all));
+                            }
+                            if ui.button("Skip (S)").clicked() {
+                                acts.push(Action::AnswerConflict(id, Choice::Skip, all));
+                            }
+                            ui.checkbox(&mut self.conflict_all, "Apply to all (A)");
+                            ui.label(small("Shift+key = all · Esc cancels".to_owned(), pal.muted));
+                        });
+                    });
+            }
+        }
+        if n > 5 {
+            ui.label(small(format!("…and {} more waiting", n - 5), pal.muted));
+        }
+        if acts.iter().any(|a| matches!(a, Action::AnswerConflict(..))) {
+            self.conflict_all = false;
+        }
+        self.actions.extend(acts);
+    }
+
     fn status_bar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.horizontal(|ui| {
@@ -3570,6 +3929,16 @@ impl App {
                 ui.spinner();
                 ui.label(small("Loading…".to_owned(), pal.muted));
             }
+            if self.selection_mode {
+                let r = ui.add(
+                    egui::Button::new(small("SELECTION MODE · Space marks · Esc ends".to_owned(), pal.accent))
+                        .fill(pal.tint(0.16))
+                        .corner_radius(4.0),
+                );
+                if r.clicked() {
+                    self.actions.push(Action::ToggleSelectionMode);
+                }
+            }
             let filter = self.columns[a].filter.clone();
             if !filter.is_empty() {
                 ui.label(small(format!("Filter: {filter}  (Esc clears)"), pal.text));
@@ -3598,9 +3967,8 @@ impl App {
                         ));
                     }
                 }
-                if let Some(r) = &self.ops.running {
-                    ui.label(small(r.clone(), pal.text));
-                    ui.spinner();
+                if self.ops.running.is_some() {
+                    // The operations panel shows the details.
                 } else if let Some((msg, err)) = &self.status {
                     ui.label(small(
                         msg.clone(),
@@ -3775,11 +4143,16 @@ impl App {
                          sorting, folder colors and every keyboard shortcut.",
                     );
                     ui.add_space(6.0);
-                    if ui.button("Open the user guide").clicked() {
-                        let _ = open::that_detached(GUIDE_URL);
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Open the user guide").clicked() {
+                            self.actions.push(Action::OpenGuide);
+                        }
+                        if ui.link("Online version (GitHub)").clicked() {
+                            let _ = open::that_detached(GUIDE_URL);
+                        }
+                    });
                     ui.label(
-                        RichText::new("The same guide (GUIDE.md) also comes in the download zip.")
+                        RichText::new("The guide is built into CircleBack and opens in your browser, no internet needed.")
                             .small()
                             .color(pal.muted),
                     );
@@ -4526,8 +4899,13 @@ impl App {
                     break;
                 }
                 let e = view.get(pos);
-                let selected =
-                    view.sel_pos == Some(pos) || self.columns[i].marked.contains(&e.path);
+                let marked = self.columns[i].marked.contains(&e.path);
+                let cursor = view.sel_pos == Some(pos);
+                // Selection mode: the cursor is only an outline, so you can
+                // see which items are really selected.
+                let outline = cursor && self.selection_mode && i == self.active;
+                let selected = marked || (cursor && !outline);
+                self.cursor_outline = outline;
                 self.draw_row(ui, i, e, selected, is_active, true, &fields);
             }
         });
@@ -4620,6 +4998,9 @@ impl App {
             );
         } else if resp.hovered() {
             painter.rect_filled(row, 5.0, pal.hover);
+        }
+        if std::mem::take(&mut self.cursor_outline) {
+            painter.rect_stroke(row, 5.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
         }
         if drop_target {
             painter.rect_stroke(
@@ -4725,7 +5106,7 @@ impl App {
         } else if resp.clicked() {
             let m = ui.input(|i| i.modifiers);
             let path = e.path.clone();
-            self.actions.push(if m.command {
+            self.actions.push(if m.command || self.selection_mode {
                 Action::ToggleMark { col, path }
             } else if m.shift {
                 Action::RangeTo { col, path }
@@ -5182,8 +5563,13 @@ impl App {
                     break;
                 }
                 let e = view.get(pos);
-                let selected =
-                    view.sel_pos == Some(pos) || self.columns[a].marked.contains(&e.path);
+                let marked = self.columns[a].marked.contains(&e.path);
+                let cursor = view.sel_pos == Some(pos);
+                // Selection mode: the cursor is only an outline, so you can
+                // see which items are really selected.
+                let outline = cursor && self.selection_mode && a == self.active;
+                let selected = marked || (cursor && !outline);
+                self.cursor_outline = outline;
                 self.draw_row(ui, a, e, selected, true, false, &fields);
             }
         });
@@ -5199,6 +5585,7 @@ impl App {
         let mut submit: Option<Op> = None;
         let mut view_saved: Option<(String, bool, bool)> = None;
         let mut view_renamed: Option<(usize, String)> = None;
+        let mut act: Option<Action> = None;
         egui::Modal::new(Id::unique("dialog")).show(ctx, |ui| {
             ui.set_width(380.0);
             match dialog {
@@ -5261,6 +5648,120 @@ impl App {
                         view_renamed = Some((*index, name.trim().to_owned()));
                     }
                 }
+                Dialog::BatchRename { paths, items, spec, focus } => {
+                    use crate::batch::{self, Mode};
+                    ui.set_width(560.0);
+                    ui.heading(format!("Rename {} items", paths.len()));
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut spec.mode, Mode::Replace, "Find and replace");
+                        ui.selectable_value(&mut spec.mode, Mode::Template, "Template and numbers");
+                        ui.label(RichText::new("Ctrl+Tab switches").weak().size(11.0));
+                    });
+                    if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
+                        spec.mode = if spec.mode == Mode::Replace { Mode::Template } else { Mode::Replace };
+                        *focus = true;
+                    }
+                    ui.add_space(4.0);
+                    let first = match spec.mode {
+                        Mode::Replace => {
+                            let r = egui::Grid::new("batch_replace").num_columns(2).show(ui, |ui| {
+                                ui.label("Find");
+                                let f = ui.add(egui::TextEdit::singleline(&mut spec.find).desired_width(f32::INFINITY));
+                                ui.end_row();
+                                ui.label("Replace with");
+                                ui.add(egui::TextEdit::singleline(&mut spec.replace).desired_width(f32::INFINITY));
+                                ui.end_row();
+                                f
+                            }).inner;
+                            ui.checkbox(&mut spec.case_sensitive, "Match case");
+                            r
+                        }
+                        Mode::Template => {
+                            let r = egui::Grid::new("batch_tpl").num_columns(2).show(ui, |ui| {
+                                ui.label("Name");
+                                let f = ui.add(egui::TextEdit::singleline(&mut spec.template).desired_width(f32::INFINITY));
+                                ui.end_row();
+                                ui.label("Start at");
+                                ui.add(egui::DragValue::new(&mut spec.start).range(0..=999_999));
+                                ui.end_row();
+                                f
+                            }).inner;
+                            ui.label(RichText::new("{name} old name · {ext} extension · {date} modified date · ### number, padded").weak().size(11.5));
+                            ui.checkbox(&mut spec.keep_ext, "Keep the extension");
+                            r
+                        }
+                    };
+                    if *focus {
+                        first.request_focus();
+                        if first.has_focus() { *focus = false; } else { ui.ctx().request_repaint(); }
+                    }
+                    let names = batch::new_names(items, spec);
+                    let mut bad = 0;
+                    let mut changed = 0;
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                        egui::Grid::new("batch_preview").num_columns(3).striped(true).show(ui, |ui| {
+                            for (k, ((old, _), new)) in items.iter().zip(&names).enumerate() {
+                                let prob = if new == old { None } else { batch::problem(new, &names, k) };
+                                if new != old { changed += 1; }
+                                if prob.is_some() { bad += 1; }
+                                ui.label(RichText::new(old).weak());
+                                ui.label(RichText::new("»").weak());
+                                let txt = match prob {
+                                    Some(p) => RichText::new(format!("{new}   ({p})")).color(ui.visuals().error_fg_color),
+                                    None if new == old => RichText::new(new).weak(),
+                                    None => RichText::new(new).strong(),
+                                };
+                                ui.label(txt);
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    let can = changed > 0 && bad == 0;
+                    ui.horizontal(|ui| {
+                        let ok = ui.add_enabled(can, egui::Button::new(format!("Rename {changed}"))).clicked()
+                            || (can && ui.input(|i| i.key_pressed(Key::Enter)));
+                        if ok {
+                            close = true;
+                            let pairs: Vec<_> = paths.iter().zip(&names).zip(items.iter())
+                                .filter(|((_, new), (old, _))| *new != old)
+                                .map(|((p, new), _)| (p.clone(), p.with_file_name(new.trim())))
+                                .collect();
+                            submit = Some(Op::RenameMany { pairs });
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            close = true;
+                        }
+                        if bad > 0 {
+                            ui.label(RichText::new(format!("{bad} names need fixing")).color(ui.visuals().error_fg_color));
+                        }
+                    });
+                }
+                Dialog::SelectPattern { pattern, add, focus } => {
+                    ui.heading("Select by pattern");
+                    ui.label(RichText::new("For example *.jpg, or several: *.jpg *.png. Without * it matches part of the name.").weak());
+                    ui.add_space(4.0);
+                    ui.checkbox(add, "Add to the current selection");
+                    let resp = ui.add(egui::TextEdit::singleline(pattern).desired_width(f32::INFINITY));
+                    if *focus {
+                        resp.request_focus();
+                        if resp.has_focus() { *focus = false; } else { ui.ctx().request_repaint(); }
+                    }
+                    let mut ok = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ok |= ui.button("Select").clicked();
+                        cancel |= ui.button("Cancel").clicked();
+                    });
+                    if ok && !pattern.trim().is_empty() {
+                        close = true;
+                        act = Some(Action::SelectPattern { pattern: pattern.trim().to_owned(), add: *add });
+                    } else if cancel {
+                        close = true;
+                    }
+                }
                 Dialog::ConfirmDelete { paths } => {
                     ui.heading("Delete permanently?");
                     for p in paths.iter().take(6) {
@@ -5291,6 +5792,9 @@ impl App {
         });
         if close {
             self.dialog = None;
+        }
+        if let Some(a) = act {
+            self.actions.push(a);
         }
         if let Some((name, with_folder, startup)) = view_saved {
             let v = self.capture_view(name.clone(), with_folder);
@@ -5700,6 +6204,12 @@ impl eframe::App for App {
             if let Some(p) = r.select {
                 self.pending_select = Some(p);
             }
+            if let Some(u) = r.undo {
+                self.undo_stack.push(u);
+                if self.undo_stack.len() > 100 {
+                    self.undo_stack.remove(0);
+                }
+            }
             self.status = Some((r.message, r.is_error));
             let dir = self.current_dir();
             self.loader.request(&dir);
@@ -5738,6 +6248,11 @@ impl eframe::App for App {
         egui::Panel::bottom("status")
             .frame(bar(pal.tabbar, 12, 2))
             .show(ui, |ui| self.status_bar(ui));
+        if !self.ops.jobs.is_empty() {
+            egui::Panel::bottom("ops")
+                .frame(bar(pal.chrome, 12, 6))
+                .show(ui, |ui| self.ops_panel(ui));
+        }
         if self.split {
             egui::Panel::bottom("fkeys")
                 .frame(bar(pal.tabbar, 6, 3))

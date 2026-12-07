@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.8.0"
+version = "0.9.0"
 description = "A fast, lightweight file manager for Windows with Miller columns"
 edition = "2024"
 
@@ -15,6 +15,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jiff = "1.1.0"
 notify = "9.0.0"
 open = "5.4.5"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 raw-window-handle = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 trash = "5.4.0"

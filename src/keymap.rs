@@ -35,6 +35,12 @@ pub enum Command {
     DeletePermanently,
     NewFolder,
     CopyPath,
+    Undo,
+    ToggleMark,
+    MarkAndDown,
+    SelectionMode,
+    SelectPattern,
+    InvertSelection,
     SortName,
     SortDate,
     SortType,
@@ -43,7 +49,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 32] = [
+    pub const ALL: [Command; 38] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::Search,
@@ -71,6 +77,12 @@ impl Command {
         Command::DeletePermanently,
         Command::NewFolder,
         Command::CopyPath,
+        Command::Undo,
+        Command::ToggleMark,
+        Command::MarkAndDown,
+        Command::SelectionMode,
+        Command::SelectPattern,
+        Command::InvertSelection,
         Command::SortName,
         Command::SortDate,
         Command::SortType,
@@ -107,6 +119,12 @@ impl Command {
             Command::DeletePermanently => "Delete permanently",
             Command::NewFolder => "New folder",
             Command::CopyPath => "Copy path",
+            Command::Undo => "Undo the last file operation",
+            Command::ToggleMark => "Select / unselect the item at the cursor",
+            Command::MarkAndDown => "Select / unselect and move down",
+            Command::SelectionMode => "Selection mode (arrows move, Space selects)",
+            Command::SelectPattern => "Select by pattern (*.jpg)",
+            Command::InvertSelection => "Invert selection",
             Command::SortName => "Sort this folder by name (again: reverse)",
             Command::SortDate => "Sort this folder by date (again: reverse)",
             Command::SortType => "Sort this folder by type (again: reverse)",
@@ -126,6 +144,12 @@ impl Command {
                 | Command::DeletePermanently
                 | Command::NewFolder
                 | Command::CopyPath
+                | Command::Undo
+                | Command::ToggleMark
+                | Command::MarkAndDown
+                | Command::SelectionMode
+                | Command::SelectPattern
+                | Command::InvertSelection
                 | Command::SortName
                 | Command::SortDate
                 | Command::SortType
@@ -170,6 +194,12 @@ impl Command {
             Command::DeletePermanently => vec![s(K::Delete)],
             Command::NewFolder => vec![cs(K::N), n(K::F7)],
             Command::CopyPath => vec![cs(K::C)],
+            Command::Undo => vec![c(K::Z)],
+            Command::ToggleMark => vec![c(K::Space)],
+            Command::MarkAndDown => vec![n(K::Insert)],
+            Command::SelectionMode => vec![c(K::M)],
+            Command::SelectPattern => vec![c(K::S)],
+            Command::InvertSelection => vec![cs(K::I)],
             Command::SortName => vec![cs(K::Num1)],
             Command::SortDate => vec![cs(K::Num2)],
             Command::SortType => vec![cs(K::Num3)],
