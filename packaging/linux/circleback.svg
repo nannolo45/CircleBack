@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#1b1f24"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="none" stroke="#2c333b" stroke-width="2"/>
+  <!-- a ring with a gap at the top: the "circle back" -->
+  <path d="M 56.3 31.2 A 33 33 0 1 0 71.7 31.2" fill="none" stroke="#2ec4b6" stroke-width="11" stroke-linecap="round"/>
+</svg>

@@ -21,3 +21,18 @@ jobs:
         with:
           name: circleback-windows-x64
           path: target/release/circleback.exe
+
+  linux:
+    # Oldest supported runner, so the binary runs on any current Fedora.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: circleback-linux-x86_64
+          path: target/release/circleback

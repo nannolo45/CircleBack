@@ -78,7 +78,25 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod imp {
+    //! GNOME Files' format (x-special/gnome-copied-files), via wl-clipboard
+    //! on Wayland or xclip on X11.
+    use super::FileClip;
+    use std::path::PathBuf;
+
+    pub fn write(paths: &[PathBuf], cut: bool) -> Result<(), String> {
+        crate::linux::clip_write(paths, cut)
+    }
+    pub fn read() -> Option<FileClip> {
+        crate::linux::clip_read().map(|(paths, cut)| FileClip { paths, cut })
+    }
+    pub fn clear() {
+        crate::linux::clip_clear()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use super::FileClip;
     use std::path::PathBuf;
@@ -93,6 +111,6 @@ mod imp {
 }
 
 /// Whether this platform has a system file clipboard.
-pub const SYSTEM: bool = cfg!(windows);
+pub const SYSTEM: bool = cfg!(any(windows, target_os = "linux"));
 
 pub use imp::{clear, read, write};

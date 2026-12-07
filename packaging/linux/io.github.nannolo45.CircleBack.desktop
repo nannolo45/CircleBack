@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=CircleBack
+GenericName=File Manager
+Comment=Fast file manager with Miller columns
+Exec=circleback %f
+Icon=io.github.nannolo45.CircleBack
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;GTK;
+Keywords=files;folders;browser;miller;columns;explorer;
+MimeType=inode/directory;
+StartupNotify=true
+StartupWMClass=io.github.nannolo45.CircleBack

@@ -25,6 +25,22 @@ use crate::search::Search;
 use crate::shell;
 use crate::theme::{self, Glyph, Palette, ThemeChoice, paint_glyph};
 
+#[cfg(target_os = "linux")]
+mod linux_ui;
+
+/// Volumes for the sidebar's Drives section, other than Windows.
+fn platform_drives(root: &Path) -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = root;
+        crate::linux::mounts().into_iter().map(|m| m.path).collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        vec![root.to_path_buf()]
+    }
+}
+
 const ROW_H: f32 = 26.0;
 /// Horizontal inset of a row's highlight and click area.
 const ROW_INSET: f32 = 8.0;
@@ -2662,7 +2678,7 @@ impl App {
                             .map(|l| l.entries.iter().map(|e| e.path.clone()).collect())
                             .unwrap_or_default()
                     } else {
-                        vec![root.clone()]
+                        platform_drives(&root)
                     };
                     self.drives.refresh(&drives);
                     for d in drives {
@@ -3791,6 +3807,8 @@ impl App {
             self.actions.push(Action::OpenWith(path.to_path_buf()));
             ui.close();
         }
+        #[cfg(target_os = "linux")]
+        self.linux_item_menu(ui, path, is_dir);
         if is_dir && ui.button(if cfg!(windows) { "Open in system Explorer" } else { "Open in system file manager" }).clicked() {
             let _ = open::that_detached(path);
             ui.close();

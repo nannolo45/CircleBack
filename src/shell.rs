@@ -388,6 +388,11 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     pub fn init_thread() {}
+    #[cfg(target_os = "linux")]
+    pub fn icon(path: &Path, is_dir: bool, generic: bool) -> Option<IconImage> {
+        crate::linux::icon(path, is_dir, generic)
+    }
+    #[cfg(not(target_os = "linux"))]
     pub fn icon(_path: &Path, _is_dir: bool, _generic: bool) -> Option<IconImage> {
         None
     }
@@ -515,6 +520,22 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
     }
     Err("no terminal found".into())
 }
+/// Whether `icon` returns real icons (Windows shell, or the Linux icon theme).
+pub const NATIVE_ICONS: bool = cfg!(any(windows, target_os = "linux"));
+
+/// Folders whose icon is their own (drives, Downloads, ...), so the icon
+/// cache must look them up by path rather than share the generic folder.
+pub fn folder_icon_is_per_path(_path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::folder_is_special(_path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 
 /// Extensions whose icon depends on the file itself, not just its type.
 pub fn icon_is_per_file(name: &str) -> bool {
@@ -525,5 +546,5 @@ pub fn icon_is_per_file(name: &str) -> bool {
     matches!(
         ext.as_str(),
         "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr"
-    )
+    ) || (cfg!(target_os = "linux") && ext == "desktop")
 }

@@ -32,7 +32,7 @@ pub struct Icons {
 
 impl Icons {
     pub fn new(ctx: &egui::Context) -> Self {
-        if !shell::NATIVE {
+        if !shell::NATIVE_ICONS {
             return Self {
                 textures: HashMap::new(),
                 pending: HashSet::new(),
@@ -89,7 +89,10 @@ impl Icons {
         is_drive: bool,
     ) -> Option<egui::TextureId> {
         let tx = self.tx.as_ref()?;
-        let key = if is_drive || (!is_dir && shell::icon_is_per_file(name)) {
+        let key = if is_drive
+            || (!is_dir && shell::icon_is_per_file(name))
+            || (is_dir && shell::folder_icon_is_per_path(path))
+        {
             Key::Path(path.to_path_buf())
         } else if is_dir {
             Key::Folder
