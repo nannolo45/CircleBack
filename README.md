@@ -18,6 +18,8 @@ Help and guide).
   (via `ReadDirectoryChangesW`, through the `notify` crate).
 - **Copy / move / delete run in the background** with progress in the status bar.
 - Repaints only when something happens, so it idles at ~0% CPU.
+- **Thumbnails are made in the background**, newest request first, so the pictures
+  on screen arrive first while you scroll; finished ones are kept as textures.
 
 ## Keyboard
 
@@ -29,25 +31,35 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | ↑ ↓ / PgUp PgDn / Home End | Move selection |
 | → or Enter | Open folder (next column) or open file |
 | ← or Backspace | Close the folder, back to the parent column |
-| ← in the first column, or Alt+1 | Sidebar: ↑ ↓ pick a place or view, Enter opens, Esc returns |
+| ← in the first column, or Alt+← | Sidebar: ↑ ↓ pick a place or view, Enter opens, Esc returns |
+| Alt+↑ / Alt+↓ / Alt+→ | Top bar (tabs, buttons, path, search) / bottom bar / back to the files |
 | Ctrl+K or Shift+F10 | Command palette: every action, sort, filter, place and setting |
+| Ctrl+Shift+S | Sort menu: the order as a chain of pills (click flips, drag reorders, × removes); one letter per field, Shift+letter adds a level |
 | Ctrl+Shift+1 / 2 / 3 / 4 | Sort by name / date / type / size (again: reverse) |
 | Type letters | Filter the current folder (Esc clears) |
-| Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** |
-| Ctrl+1 / Ctrl+2 | Columns view / Details view |
+| Ctrl+F | The path box becomes the search box: filters as you type, **Enter searches all subfolders**; type **/** for a path, **>** for a command |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | Columns / Details / Thumbnails view |
+| Ctrl+wheel, Ctrl+Plus / Minus | Bigger pictures: thumbnail size, or row height in Columns/Details |
 | Space | Full-screen preview (images, PDFs, text); ↑ ↓ flip through files |
-| Ctrl+Shift+F | Search everywhere (your folders first, then every drive) |
+| Ctrl+Shift+F | Search everywhere: big search bar with live results and filter chips |
 | Alt+P | Show / hide the preview pane |
 | F1 or Ctrl+, | Settings: change any shortcut, open the guide |
 | Ctrl+Shift+E | Split view (two panes) |
 | Tab | Switch pane (split view) |
 | F5 / F6 | Copy / move the selection to the other pane (split view) |
 | F7 / F8 | New folder / Delete |
-| Ctrl+L or F4 | Edit the path |
-| Alt+← / Alt+→ / Alt+↑ | Back / Forward / Up |
+| Ctrl+L | Edit the path (suggestions; Tab completes; `\\server\share` or `smb://` for network shares) |
+| F4 | Terminal panel that follows the folder |
+| F11 | Info panel: photo (EXIF) and music details |
+| Ctrl+D | Star / unstar (see Starred in the sidebar, next to Recent) |
+| Ctrl+← / Ctrl+→ / Ctrl+↑ | Back / Forward / Up (also the mouse side buttons) |
 | Ctrl+click / Shift+click / Shift+arrows / Ctrl+A | Select several items |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (works with Windows Explorer) |
-| F2 | Rename |
+| F2 | Rename (several selected: batch rename with find/replace, numbering, templates) |
+| Ctrl+Z | Undo the last copy, move, rename or delete |
+| Ctrl+Space / Insert | Mark item / mark and move down |
+| Ctrl+M | Selection mode: Space marks, arrows move, Esc ends |
+| Ctrl+S / Ctrl+Shift+I | Select by pattern (`*.jpg *.png`) / invert selection |
 | Delete / Shift+Delete | Recycle Bin / Delete permanently |
 | Ctrl+Shift+N | New folder |
 | Ctrl+Shift+C | Copy path |
@@ -96,11 +108,17 @@ Desktop, Documents, Downloads, Pictures, Music and Videos get their own icons (f
 where Windows really keeps them, OneDrive included), and any folder can be given one
 of eight colors.
 
+**Operations:** copies and moves show progress in a panel with pause and cancel.
+When a name exists it asks once: Replace, Keep both or Skip, with "Apply to all"
+(keys R, K, S; Shift for all).
+
 **Drag and drop:** drag files onto a folder or a column to move them (copy when the
 target is on another drive; hold Ctrl to copy, Shift to move). On Windows you can also
 drag files out to Explorer, the desktop or other apps, and drop files in from them.
 Files and folders show their real Windows icons.
 You can also start it on a folder: `circleback.exe D:\Projects`.
+To use it instead of File Explorer, tick **Settings (F1) → Help and guide → Open folders
+in CircleBack instead of File Explorer** (per user, no admin rights; untick to undo).
 
 ## Download
 
@@ -153,11 +171,11 @@ attached to the run as an artifact.
 - `src/shell.rs`, `src/icons.rs`: Windows icons, Explorer menu, drag out
 - `src/clipboard.rs`: Explorer-compatible file clipboard
 - `src/preview.rs`: image and text preview
+- `src/thumbs.rs`: thumbnails for the lists and the Thumbnails layout (background decoding, cache)
 - `src/linux.rs`, `src/app/linux_ui.rs`: Linux icon theme, MIME types, apps
   for Open With, mounts, GNOME file clipboard, Linux menu entries
 
 ## Roadmap
 
 - Folder size calculation
-- Batch rename
 - Themes and font size settings

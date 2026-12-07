@@ -80,6 +80,7 @@ impl Counts {
 
 #[derive(Clone, Debug, Default)]
 pub struct Drive {
+    #[allow(dead_code)]
     pub label: String,
     pub free: u64,
     pub total: u64,

@@ -231,6 +231,7 @@ pub enum Glyph {
     Delete,
     Columns,
     Details,
+    Grid,
     Split,
     Preview,
     Search,
@@ -251,6 +252,16 @@ pub enum Glyph {
     Picture,
     Music,
     Video,
+    Clock,
+    Star,
+    StarFilled,
+    Check,
+    Gear,
+    ArrowUp,
+    ArrowDown,
+    Terminal,
+    Info,
+    Eye,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -326,6 +337,12 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
                 line(&[(2.0, y), (14.0, y)]);
             }
         }
+        Glyph::Grid => {
+            rect_at(2.0, 2.5, 7.0, 7.5, 1.0);
+            rect_at(9.0, 2.5, 14.0, 7.5, 1.0);
+            rect_at(2.0, 9.0, 7.0, 14.0, 1.0);
+            rect_at(9.0, 9.0, 14.0, 14.0, 1.0);
+        }
         Glyph::Split => {
             rect_at(1.5, 3.0, 14.5, 13.0, 1.5);
             line(&[(8.0, 3.0), (8.0, 13.0)]);
@@ -343,6 +360,41 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
                 p.circle_filled(pt(x, 8.0), 1.3 * s, color);
             }
         }
+        Glyph::Terminal => {
+            rect_at(1.5, 2.5, 14.5, 13.5, 1.5);
+            line(&[(4.0, 6.0), (6.5, 8.0), (4.0, 10.0)]);
+            line(&[(8.0, 10.5), (11.5, 10.5)]);
+        }
+        Glyph::Info => {
+            p.circle_stroke(pt(8.0, 8.0), 6.2 * s, stroke);
+            line(&[(8.0, 7.0), (8.0, 11.5)]);
+            p.circle_filled(pt(8.0, 4.8), 0.9 * s, color);
+        }
+        Glyph::Eye => {
+            line(&[(1.5, 8.0), (4.0, 5.0), (8.0, 3.8), (12.0, 5.0), (14.5, 8.0), (12.0, 11.0), (8.0, 12.2), (4.0, 11.0), (1.5, 8.0)]);
+            p.circle_stroke(pt(8.0, 8.0), 2.2 * s, stroke);
+        }
+        Glyph::Check => line(&[(3.0, 8.5), (6.5, 12.0), (13.0, 4.5)]),
+        Glyph::ArrowUp => {
+            line(&[(8.0, 13.5), (8.0, 2.5)]);
+            line(&[(4.0, 6.5), (8.0, 2.5), (12.0, 6.5)]);
+        }
+        Glyph::ArrowDown => {
+            line(&[(8.0, 2.5), (8.0, 13.5)]);
+            line(&[(4.0, 9.5), (8.0, 13.5), (12.0, 9.5)]);
+        }
+        Glyph::Gear => {
+            p.circle_stroke(pt(8.0, 8.0), 2.2 * s, stroke);
+            p.circle_stroke(pt(8.0, 8.0), 4.6 * s, stroke);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (sx, sy) = (a.cos(), a.sin());
+                p.line_segment(
+                    [pt(8.0 + sx * 4.6, 8.0 + sy * 4.6), pt(8.0 + sx * 6.8, 8.0 + sy * 6.8)],
+                    Stroke::new(stroke.width * 1.6, color),
+                );
+            }
+        }
         Glyph::Close => {
             line(&[(4.0, 4.0), (12.0, 12.0)]);
             line(&[(12.0, 4.0), (4.0, 12.0)]);
@@ -350,6 +402,30 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
         Glyph::Plus => {
             line(&[(8.0, 3.0), (8.0, 13.0)]);
             line(&[(3.0, 8.0), (13.0, 8.0)]);
+        }
+        Glyph::Clock => {
+            p.circle_stroke(pt(8.0, 8.0), 5.8 * s, stroke);
+            line(&[(8.0, 4.8), (8.0, 8.0), (10.6, 9.6)]);
+        }
+        Glyph::Star | Glyph::StarFilled => {
+            let pts: Vec<Pos2> = (0..10)
+                .map(|k| {
+                    let a = std::f32::consts::PI * (k as f32 / 5.0) - std::f32::consts::FRAC_PI_2;
+                    let r = if k % 2 == 0 { 6.3 } else { 2.7 };
+                    pt(8.0 + r * a.cos(), 8.6 + r * a.sin())
+                })
+                .collect();
+            if g == Glyph::StarFilled {
+                p.add(egui::Shape::convex_polygon(vec![pts[0], pts[1], pts[9]], color, Stroke::NONE));
+                for k in [1usize, 3, 5, 7, 9] {
+                    p.add(egui::Shape::convex_polygon(vec![pts[k], pts[(k + 1) % 10], pts[(k + 2) % 10]], color, Stroke::NONE));
+                }
+                p.add(egui::Shape::convex_polygon(vec![pts[1], pts[3], pts[5], pts[7], pts[9]], color, Stroke::NONE));
+            } else {
+                let mut v = pts.clone();
+                v.push(pts[0]);
+                p.add(egui::Shape::line(v, stroke));
+            }
         }
         Glyph::Home => line(&[
             (2.5, 7.5),
@@ -456,5 +532,28 @@ pub fn paint_folder(p: &egui::Painter, r: Rect, color: Color32, emblem: Option<G
     if let Some(g) = emblem {
         let e = Rect::from_center_size(body.center() + vec2(0.0, 0.5 * s), vec2(body.height() * 0.78, body.height() * 0.78));
         paint_glyph(p, e, g, Color32::from_black_alpha((150.0 * a) as u8));
+    }
+}
+
+/// The CircleBack logo (assets/icon/circleback.svg): a teal folder with a
+/// "go into" chevron, painted on the svg's 64-unit grid scaled into `r`.
+/// Brand colors are fixed so it matches the .exe icon whatever the accent.
+pub fn paint_logo(p: &egui::Painter, r: Rect) {
+    let s = r.width().min(r.height()) / 64.0;
+    let o = r.center() - vec2(32.0, 32.0) * s;
+    let pt = |x: f32, y: f32| o + vec2(x, y) * s;
+    let rr = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pt(x0, y0), pt(x1, y1));
+    let back = Color32::from_rgb(0x0f, 0x8f, 0x83);
+    let front = Color32::from_rgb(0x2e, 0xc4, 0xb6);
+    let ink = Color32::from_rgb(0x0f, 0x11, 0x14);
+    let rad = 5.0 * s;
+    p.rect_filled(rr(4.0, 10.0, 27.0, 30.0), rad, back);
+    p.rect_filled(rr(4.0, 16.0, 60.0, 55.0), rad, back);
+    p.rect_filled(rr(4.0, 18.0, 60.0, 55.0), rad, front);
+    let w = 6.0 * s;
+    let pts = [pt(27.0, 27.0), pt(36.0, 36.0), pt(27.0, 45.0)];
+    p.add(egui::Shape::line(pts.to_vec(), Stroke::new(w, ink)));
+    for q in pts {
+        p.circle_filled(q, w * 0.5, ink);
     }
 }

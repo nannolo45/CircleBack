@@ -1,7 +1,16 @@
-//! File operations (copy, move, delete...) run on a background thread so the
-//! UI stays responsive even for large copies.
+//! File operations (copy, move, delete...) on a background thread, with
+//! progress, pause, cancel, conflict questions and undo.
+//!
+//! Jobs run one at a time in submission order. Each job shares a `Progress`
+//! with the UI; when a name already exists at the destination, the worker
+//! stops and waits for the user's answer (Replace / Keep both / Skip, with
+//! "apply to all").
 
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
@@ -26,6 +35,10 @@ pub enum Op {
         from: PathBuf,
         to: PathBuf,
     },
+    /// Several renames at once (batch rename); swaps and cycles are fine.
+    RenameMany {
+        pairs: Vec<(PathBuf, PathBuf)>,
+    },
     NewFolder {
         path: PathBuf,
     },
@@ -42,22 +55,48 @@ pub enum Op {
         archive: PathBuf,
         dest_dir: PathBuf,
     },
+    /// Reverse an earlier operation.
+    Undo(UndoEntry),
 }
 
 impl Op {
     fn describe(&self) -> String {
+        let n = |k: usize| if k == 1 { "1 item".to_owned() } else { format!("{k} items") };
         match self {
-            Op::Copy { sources, .. } => format!("Copying {} item(s)", sources.len()),
-            Op::Move { sources, .. } => format!("Moving {} item(s)", sources.len()),
-            Op::Trash { paths } => format!("Moving {} item(s) to the Recycle Bin", paths.len()),
-            Op::DeletePermanently { paths } => format!("Deleting {} item(s)", paths.len()),
+            Op::Copy { sources, dest_dir } => {
+                format!("Copying {} to {}", n(sources.len()), fs::display_name(dest_dir))
+            }
+            Op::Move { sources, dest_dir } => {
+                format!("Moving {} to {}", n(sources.len()), fs::display_name(dest_dir))
+            }
+            Op::Trash { paths } => format!("Moving {} to the Recycle Bin", n(paths.len())),
+            Op::DeletePermanently { paths } => format!("Deleting {}", n(paths.len())),
             Op::Rename { .. } => "Renaming".to_owned(),
+            Op::RenameMany { pairs } => format!("Renaming {}", n(pairs.len())),
             Op::NewFolder { .. } => "Creating folder".to_owned(),
             Op::NewFile { .. } => "Creating file".to_owned(),
-            Op::Compress { sources, .. } => format!("Compressing {} item(s)", sources.len()),
+            Op::Compress { sources, .. } => format!("Compressing {}", n(sources.len())),
             Op::Extract { .. } => "Extracting".to_owned(),
+            Op::Undo(u) => format!("Undoing: {}", u.label),
         }
     }
+}
+
+/// One step that reverses part of an operation. Steps run last to first.
+#[derive(Clone, Debug)]
+pub enum UndoStep {
+    /// Something was moved or renamed from `was` to `now`.
+    MoveBack { now: PathBuf, was: PathBuf },
+    /// Something was created here: send it to the Recycle Bin.
+    Remove(PathBuf),
+    /// Something at this path went to the Recycle Bin: bring it back.
+    Restore(PathBuf),
+}
+
+#[derive(Clone, Debug)]
+pub struct UndoEntry {
+    pub label: String,
+    pub steps: Vec<UndoStep>,
 }
 
 pub struct OpResult {
@@ -65,25 +104,107 @@ pub struct OpResult {
     pub is_error: bool,
     /// Path to select after the operation (e.g. a renamed or new item).
     pub select: Option<PathBuf>,
+    /// How to reverse what was done (None when nothing can be undone).
+    pub undo: Option<UndoEntry>,
+}
+
+/// The answer to "this name already exists".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Choice {
+    /// Send the existing item to the Recycle Bin and put the new one there.
+    Replace,
+    /// Give the new one another name ("name - Copy").
+    KeepBoth,
+    Skip,
+}
+
+#[derive(Clone, Debug)]
+pub struct Conflict {
+    pub src: PathBuf,
+    pub dst: PathBuf,
+    pub src_size: u64,
+    pub dst_size: u64,
+    pub src_modified: Option<std::time::SystemTime>,
+    pub dst_modified: Option<std::time::SystemTime>,
+    pub dir: bool,
+}
+
+/// What the UI can see of a job.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub total_items: u64,
+    pub done_items: u64,
+    /// The file being worked on.
+    pub current: String,
+    pub started: Option<Instant>,
+    pub conflict: Option<Conflict>,
+    /// Still counting what has to be done.
+    pub scanning: bool,
+}
+
+struct Ctrl {
+    paused: AtomicBool,
+    cancel: AtomicBool,
+    answer: Mutex<Option<(Choice, bool)>>,
+    cv: Condvar,
+    progress: Mutex<Progress>,
+    last_repaint: AtomicU64,
+}
+
+pub struct Job {
+    pub id: u64,
+    pub title: String,
+    ctrl: Arc<Ctrl>,
+}
+
+impl Job {
+    pub fn progress(&self) -> Progress {
+        self.ctrl.progress.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+    pub fn paused(&self) -> bool {
+        self.ctrl.paused.load(Ordering::Relaxed)
+    }
 }
 
 pub struct Ops {
-    tx: Sender<Op>,
-    rx: Receiver<OpResult>,
+    tx: Sender<(u64, Op, Arc<Ctrl>)>,
+    rx: Receiver<(u64, OpResult)>,
+    /// Running and waiting jobs, oldest first.
+    pub jobs: Vec<Job>,
+    next_id: u64,
+    /// Short description of the running job (for the status bar).
     pub running: Option<String>,
-    queued: usize,
 }
 
 impl Ops {
     pub fn new(ctx: egui::Context) -> Self {
-        let (tx, op_rx) = unbounded::<Op>();
-        let (res_tx, rx) = unbounded::<OpResult>();
+        let (tx, op_rx) = unbounded::<(u64, Op, Arc<Ctrl>)>();
+        let (res_tx, rx) = unbounded::<(u64, OpResult)>();
         std::thread::Builder::new()
             .name("file-ops".into())
             .spawn(move || {
-                for op in op_rx {
-                    let res = run(op);
-                    let _ = res_tx.send(res);
+                for (id, op, ctrl) in op_rx {
+                    let res = if ctrl.cancel.load(Ordering::Relaxed) {
+                        OpResult {
+                            message: format!("{}: cancelled", op.describe()),
+                            is_error: false,
+                            select: None,
+                            undo: None,
+                        }
+                    } else {
+                        let mut w = Worker {
+                            ctrl: &ctrl,
+                            ctx: &ctx,
+                        };
+                        if let Ok(mut p) = ctrl.progress.lock() {
+                            p.started = Some(Instant::now());
+                        }
+                        ctx.request_repaint();
+                        w.run(op)
+                    };
+                    let _ = res_tx.send((id, res));
                     ctx.request_repaint();
                 }
             })
@@ -91,137 +212,712 @@ impl Ops {
         Self {
             tx,
             rx,
+            jobs: Vec::new(),
+            next_id: 1,
             running: None,
-            queued: 0,
         }
     }
 
     pub fn submit(&mut self, op: Op) {
-        self.running = Some(op.describe());
-        self.queued += 1;
-        let _ = self.tx.send(op);
+        let id = self.next_id;
+        self.next_id += 1;
+        let ctrl = Arc::new(Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        });
+        let title = op.describe();
+        self.jobs.push(Job {
+            id,
+            title: title.clone(),
+            ctrl: ctrl.clone(),
+        });
+        self.running = Some(title);
+        let _ = self.tx.send((id, op, ctrl));
     }
 
     pub fn poll(&mut self) -> Vec<OpResult> {
         let mut out = Vec::new();
-        while let Ok(r) = self.rx.try_recv() {
-            self.queued = self.queued.saturating_sub(1);
+        while let Ok((id, r)) = self.rx.try_recv() {
+            self.jobs.retain(|j| j.id != id);
             out.push(r);
         }
-        if self.queued == 0 {
-            self.running = None;
-        }
+        self.running = self.jobs.first().map(|j| j.title.clone());
         out
+    }
+
+    fn ctrl(&self, id: u64) -> Option<&Arc<Ctrl>> {
+        self.jobs.iter().find(|j| j.id == id).map(|j| &j.ctrl)
+    }
+
+    pub fn set_paused(&self, id: u64, paused: bool) {
+        if let Some(c) = self.ctrl(id) {
+            c.paused.store(paused, Ordering::Relaxed);
+            c.cv.notify_all();
+        }
+    }
+
+    pub fn cancel(&self, id: u64) {
+        if let Some(c) = self.ctrl(id) {
+            c.cancel.store(true, Ordering::Relaxed);
+            c.paused.store(false, Ordering::Relaxed);
+            c.cv.notify_all();
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        for j in &self.jobs {
+            self.cancel(j.id);
+        }
+    }
+
+    /// Answer the job's pending conflict.
+    pub fn answer(&self, id: u64, choice: Choice, all: bool) {
+        if let Some(c) = self.ctrl(id) {
+            if let Ok(mut a) = c.answer.lock() {
+                *a = Some((choice, all));
+            }
+            c.cv.notify_all();
+        }
+    }
+
+    /// The first job waiting for a conflict answer.
+    pub fn pending_conflict(&self) -> Option<(u64, Conflict)> {
+        self.jobs
+            .iter()
+            .find_map(|j| j.progress().conflict.map(|c| (j.id, c)))
     }
 }
 
-fn run(op: Op) -> OpResult {
-    let mut errors = Vec::new();
-    let mut select = None;
-    let summary = op.describe();
-    match op {
-        Op::Copy { sources, dest_dir } => {
-            for s in sources {
-                let name = s
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let dst = fs::unique_dest(&dest_dir, &name);
-                match fs::copy_recursive(&s, &dst) {
-                    Ok(()) => select = Some(dst),
-                    Err(e) => errors.push(format!("{name}: {e}")),
+const CANCELLED: &str = "cancelled";
+
+struct Worker<'a> {
+    ctrl: &'a Ctrl,
+    ctx: &'a egui::Context,
+}
+
+impl Worker<'_> {
+    fn update(&self, f: impl FnOnce(&mut Progress)) {
+        if let Ok(mut p) = self.ctrl.progress.lock() {
+            f(&mut p);
+        }
+        // Repaint at most every 100 ms for progress.
+        let now = Instant::now()
+            .duration_since(*START.get_or_init(Instant::now))
+            .as_millis() as u64;
+        let last = self.ctrl.last_repaint.load(Ordering::Relaxed);
+        if now.saturating_sub(last) >= 100 {
+            self.ctrl.last_repaint.store(now, Ordering::Relaxed);
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Wait while paused; Err when cancelled.
+    fn checkpoint(&self) -> std::io::Result<()> {
+        loop {
+            if self.ctrl.cancel.load(Ordering::Relaxed) {
+                return Err(std::io::Error::other(CANCELLED));
+            }
+            if !self.ctrl.paused.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let g = self.ctrl.answer.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = self.ctrl.cv.wait_timeout(g, Duration::from_millis(200));
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.ctrl.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Ask the UI what to do about `dst` existing; blocks until answered.
+    fn ask(&self, src: &Path, dst: &Path, remembered: &mut Option<Choice>) -> Option<Choice> {
+        if let Some(c) = remembered {
+            return Some(*c);
+        }
+        let meta = |p: &Path| std::fs::metadata(p).ok();
+        let (sm, dm) = (meta(src), meta(dst));
+        let conflict = Conflict {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+            src_size: sm.as_ref().map(|m| m.len()).unwrap_or(0),
+            dst_size: dm.as_ref().map(|m| m.len()).unwrap_or(0),
+            src_modified: sm.as_ref().and_then(|m| m.modified().ok()),
+            dst_modified: dm.as_ref().and_then(|m| m.modified().ok()),
+            dir: sm.map(|m| m.is_dir()).unwrap_or(false),
+        };
+        if let Ok(mut a) = self.ctrl.answer.lock() {
+            *a = None;
+        }
+        self.update(|p| p.conflict = Some(conflict));
+        self.ctx.request_repaint();
+        let mut g = self.ctrl.answer.lock().unwrap_or_else(|e| e.into_inner());
+        let ans = loop {
+            if self.cancelled() {
+                break None;
+            }
+            if let Some(a) = g.take() {
+                break Some(a);
+            }
+            g = self
+                .ctrl
+                .cv
+                .wait_timeout(g, Duration::from_millis(200))
+                .map(|r| r.0)
+                .unwrap_or_else(|e| e.into_inner().0);
+        };
+        drop(g);
+        self.update(|p| p.conflict = None);
+        let (choice, all) = ans?;
+        if all {
+            *remembered = Some(choice);
+        }
+        Some(choice)
+    }
+
+    fn run(&mut self, op: Op) -> OpResult {
+        let summary = op.describe();
+        let mut errors: Vec<String> = Vec::new();
+        let mut select = None;
+        let mut steps: Vec<UndoStep> = Vec::new();
+        let mut undo_label = summary.clone();
+        let mut undoable = true;
+        match op {
+            Op::Copy { sources, dest_dir } | Op::Move { sources, dest_dir }
+                if sources.is_empty() || dest_dir.as_os_str().is_empty() =>
+            {
+                let _ = (sources, dest_dir);
+            }
+            Op::Copy { sources, dest_dir } => {
+                undo_label = format!("copy of {}", count(sources.len()));
+                self.transfer(&sources, &dest_dir, false, &mut steps, &mut select, &mut errors);
+            }
+            Op::Move { sources, dest_dir } => {
+                undo_label = format!("move of {}", count(sources.len()));
+                self.transfer(&sources, &dest_dir, true, &mut steps, &mut select, &mut errors);
+            }
+            Op::Trash { paths } => {
+                undo_label = format!("delete of {}", count(paths.len()));
+                self.update(|p| p.total_items = paths.len() as u64);
+                for chunk in paths.chunks(32) {
+                    if self.checkpoint().is_err() {
+                        errors.push(CANCELLED.into());
+                        break;
+                    }
+                    self.update(|p| p.current = fs::display_name(&chunk[0]));
+                    match trash::delete_all(chunk) {
+                        Ok(()) => steps.extend(chunk.iter().cloned().map(UndoStep::Restore)),
+                        Err(e) => errors.push(e.to_string()),
+                    }
+                    self.update(|p| p.done_items += chunk.len() as u64);
                 }
             }
-        }
-        Op::Move { sources, dest_dir } => {
-            for s in sources {
-                let name = s
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if s.parent() == Some(dest_dir.as_path()) {
-                    continue; // moving into the same folder is a no-op
-                }
-                let dst = fs::unique_dest(&dest_dir, &name);
-                match fs::move_path(&s, &dst) {
-                    Ok(()) => select = Some(dst),
-                    Err(e) => errors.push(format!("{name}: {e}")),
+            Op::DeletePermanently { paths } => {
+                undoable = false;
+                self.update(|p| p.total_items = paths.len() as u64);
+                for p in paths {
+                    if self.checkpoint().is_err() {
+                        errors.push(CANCELLED.into());
+                        break;
+                    }
+                    self.update(|pr| pr.current = fs::display_name(&p));
+                    let r = if p.is_dir() {
+                        std::fs::remove_dir_all(&p)
+                    } else {
+                        std::fs::remove_file(&p)
+                    };
+                    if let Err(e) = r {
+                        errors.push(format!("{}: {e}", p.display()));
+                    }
+                    self.update(|pr| pr.done_items += 1);
                 }
             }
-        }
-        Op::Trash { paths } => {
-            if let Err(e) = trash::delete_all(&paths) {
-                errors.push(e.to_string());
-            }
-        }
-        Op::DeletePermanently { paths } => {
-            for p in paths {
-                let r = if p.is_dir() {
-                    std::fs::remove_dir_all(&p)
+            Op::Rename { from, to } => {
+                undo_label = format!("rename to {}", fs::display_name(&to));
+                if to.exists() && !same_ignoring_case(&from, &to) {
+                    errors.push(format!("{} already exists", to.display()));
                 } else {
-                    std::fs::remove_file(&p)
-                };
-                if let Err(e) = r {
-                    errors.push(format!("{}: {e}", p.display()));
+                    match std::fs::rename(&from, &to) {
+                        Ok(()) => {
+                            steps.push(UndoStep::MoveBack { now: to.clone(), was: from });
+                            select = Some(to);
+                        }
+                        Err(e) => errors.push(e.to_string()),
+                    }
                 }
             }
-        }
-        Op::Rename { from, to } => {
-            if to.exists() && !same_ignoring_case(&from, &to) {
-                errors.push(format!("{} already exists", to.display()));
-            } else {
-                match std::fs::rename(&from, &to) {
-                    Ok(()) => select = Some(to),
+            Op::RenameMany { pairs } => {
+                undo_label = format!("rename of {}", count(pairs.len()));
+                match rename_many(&pairs) {
+                    Ok(()) => {
+                        for (from, to) in &pairs {
+                            steps.push(UndoStep::MoveBack { now: to.clone(), was: from.clone() });
+                        }
+                        select = pairs.first().map(|p| p.1.clone());
+                    }
+                    Err(e) => errors.push(e),
+                }
+            }
+            Op::NewFolder { path } => {
+                undo_label = format!("new folder {}", fs::display_name(&path));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => {
+                        steps.push(UndoStep::Remove(path.clone()));
+                        select = Some(path);
+                    }
                     Err(e) => errors.push(e.to_string()),
                 }
             }
-        }
-        Op::NewFolder { path } => match std::fs::create_dir(&path) {
-            Ok(()) => select = Some(path),
-            Err(e) => errors.push(e.to_string()),
-        },
-        Op::NewFile { path } => match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => select = Some(path),
-            Err(e) => errors.push(e.to_string()),
-        },
-        Op::Compress { sources, dest } => match zip_paths(&sources, &dest) {
-            Ok(()) => select = Some(dest),
-            Err(e) => {
-                let _ = std::fs::remove_file(&dest);
-                errors.push(e.to_string());
+            Op::NewFile { path } => {
+                undo_label = format!("new file {}", fs::display_name(&path));
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(_) => {
+                        steps.push(UndoStep::Remove(path.clone()));
+                        select = Some(path);
+                    }
+                    Err(e) => errors.push(e.to_string()),
+                }
             }
-        },
-        Op::Extract { archive, dest_dir } => {
-            let r = std::fs::File::open(&archive)
-                .map_err(zip::result::ZipError::Io)
-                .and_then(zip::ZipArchive::new)
-                .and_then(|mut z| z.extract(&dest_dir));
-            match r {
-                Ok(()) => select = Some(dest_dir),
-                Err(e) => errors.push(e.to_string()),
+            Op::Compress { sources, dest } => {
+                undo_label = format!("compress to {}", fs::display_name(&dest));
+                self.update(|p| p.current = fs::display_name(&dest));
+                match zip_paths(&sources, &dest) {
+                    Ok(()) => {
+                        steps.push(UndoStep::Remove(dest.clone()));
+                        select = Some(dest);
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&dest);
+                        errors.push(e.to_string());
+                    }
+                }
+            }
+            Op::Extract { archive, dest_dir } => {
+                undo_label = format!("extract of {}", fs::display_name(&archive));
+                self.update(|p| p.current = fs::display_name(&archive));
+                let r = std::fs::File::open(&archive)
+                    .map_err(zip::result::ZipError::Io)
+                    .and_then(zip::ZipArchive::new)
+                    .and_then(|mut z| z.extract(&dest_dir));
+                match r {
+                    Ok(()) => {
+                        steps.push(UndoStep::Remove(dest_dir.clone()));
+                        select = Some(dest_dir);
+                    }
+                    Err(e) => errors.push(e.to_string()),
+                }
+            }
+            Op::Undo(entry) => {
+                undoable = false;
+                self.update(|p| p.total_items = entry.steps.len() as u64);
+                if let Err(e) = undo_steps(&entry.steps, |s| {
+                    self.update(|p| {
+                        p.current = s;
+                        p.done_items += 1;
+                    })
+                }) {
+                    errors.push(e);
+                }
+            }
+        }
+        let undo = (undoable && !steps.is_empty()).then(|| UndoEntry {
+            label: undo_label,
+            steps,
+        });
+        let cancelled = errors.iter().any(|e| e.contains(CANCELLED));
+        if errors.is_empty() {
+            OpResult {
+                message: format!("{summary}: done"),
+                is_error: false,
+                select,
+                undo,
+            }
+        } else if cancelled && errors.len() == 1 {
+            OpResult {
+                message: format!("{summary}: cancelled (what was done can be undone)"),
+                is_error: false,
+                select,
+                undo,
+            }
+        } else {
+            OpResult {
+                message: format!("{summary} failed: {}", errors.join("; ")),
+                is_error: true,
+                select,
+                undo,
             }
         }
     }
-    if errors.is_empty() {
-        OpResult {
-            message: format!("{summary}: done"),
-            is_error: false,
-            select,
+
+    /// Copy or move `sources` into `dest_dir`, asking about name clashes.
+    fn transfer(
+        &mut self,
+        sources: &[PathBuf],
+        dest_dir: &Path,
+        mv: bool,
+        steps: &mut Vec<UndoStep>,
+        select: &mut Option<PathBuf>,
+        errors: &mut Vec<String>,
+    ) {
+        // Count the work first, for the progress bar.
+        self.update(|p| p.scanning = true);
+        let (mut items, mut bytes) = (0u64, 0u64);
+        for s in sources {
+            let (i, b) = measure(s);
+            items += i;
+            bytes += b;
+            if self.cancelled() {
+                break;
+            }
         }
-    } else {
-        OpResult {
-            message: format!("{summary} failed: {}", errors.join("; ")),
-            is_error: true,
-            select,
+        self.update(|p| {
+            p.scanning = false;
+            p.total_items = items;
+            p.total_bytes = bytes;
+        });
+        let mut remembered: Option<Choice> = None;
+        for s in sources {
+            if self.checkpoint().is_err() {
+                errors.push(CANCELLED.into());
+                return;
+            }
+            let name = s
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let same_dir = s.parent() == Some(dest_dir);
+            if mv && same_dir {
+                continue; // moving into the same folder does nothing
+            }
+            if dest_dir.starts_with(s) {
+                errors.push(format!("{name}: cannot put a folder inside itself"));
+                continue;
+            }
+            let mut dst = dest_dir.join(&name);
+            if dst.exists() || std::fs::symlink_metadata(&dst).is_ok() {
+                // Copying into the same folder always makes "name - Copy".
+                let choice = if same_dir {
+                    Some(Choice::KeepBoth)
+                } else {
+                    self.ask(s, &dst, &mut remembered)
+                };
+                match choice {
+                    None => {
+                        errors.push(CANCELLED.into());
+                        return;
+                    }
+                    Some(Choice::Skip) => {
+                        let (i, b) = measure(s);
+                        self.update(|p| {
+                            p.done_items += i;
+                            p.done_bytes += b;
+                        });
+                        continue;
+                    }
+                    Some(Choice::KeepBoth) => dst = fs::unique_dest(dest_dir, &name),
+                    Some(Choice::Replace) => {
+                        if let Err(e) = trash::delete(&dst) {
+                            errors.push(format!("{name}: could not replace: {e}"));
+                            continue;
+                        }
+                        steps.push(UndoStep::Restore(dst.clone()));
+                    }
+                }
+            }
+            let r = if mv {
+                self.move_one(s, &dst)
+            } else {
+                self.copy_tree(s, &dst)
+            };
+            match r {
+                Ok(()) => {
+                    steps.push(if mv {
+                        UndoStep::MoveBack {
+                            now: dst.clone(),
+                            was: s.clone(),
+                        }
+                    } else {
+                        UndoStep::Remove(dst.clone())
+                    });
+                    *select = Some(dst);
+                }
+                Err(e) if e.to_string() == CANCELLED => {
+                    // Remove a half-copied item.
+                    if !mv {
+                        let _ = remove_any(&dst);
+                    }
+                    errors.push(CANCELLED.into());
+                    return;
+                }
+                Err(e) => errors.push(format!("{name}: {e}")),
+            }
         }
+    }
+
+    fn move_one(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        self.update(|p| p.current = fs::display_name(src));
+        match std::fs::rename(src, dst) {
+            Ok(()) => {
+                let (i, b) = measure(dst);
+                self.update(|p| {
+                    p.done_items += i;
+                    p.done_bytes += b;
+                });
+                Ok(())
+            }
+            Err(_) => {
+                // Another drive: copy, then remove the original.
+                self.copy_tree(src, dst)?;
+                remove_any(src)
+            }
+        }
+    }
+
+    fn copy_tree(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        self.checkpoint()?;
+        let meta = std::fs::symlink_metadata(src)?;
+        if meta.is_dir() {
+            std::fs::create_dir(dst)?;
+            self.update(|p| p.done_items += 1);
+            for de in std::fs::read_dir(src)? {
+                let de = de?;
+                self.copy_tree(&de.path(), &dst.join(de.file_name()))?;
+            }
+            Ok(())
+        } else {
+            self.copy_file(src, dst, &meta)
+        }
+    }
+
+    fn copy_file(&mut self, src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
+        self.update(|p| p.current = fs::display_name(src));
+        let mut from = std::fs::File::open(src)?;
+        let mut to = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dst)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            if let Err(e) = self.checkpoint() {
+                drop(to);
+                let _ = std::fs::remove_file(dst);
+                return Err(e);
+            }
+            let n = from.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            to.write_all(&buf[..n])?;
+            self.update(|p| p.done_bytes += n as u64);
+        }
+        if let Ok(t) = meta.modified() {
+            let _ = to.set_modified(t);
+        }
+        drop(to);
+        let _ = std::fs::set_permissions(dst, meta.permissions());
+        self.update(|p| p.done_items += 1);
+        Ok(())
     }
 }
 
-fn same_ignoring_case(a: &std::path::Path, b: &std::path::Path) -> bool {
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+fn count(n: usize) -> String {
+    if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
+}
+
+/// Items and bytes under `p`.
+fn measure(p: &Path) -> (u64, u64) {
+    let Ok(m) = std::fs::symlink_metadata(p) else {
+        return (0, 0);
+    };
+    if !m.is_dir() {
+        return (1, m.len());
+    }
+    let (mut items, mut bytes) = (1u64, 0u64);
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for de in rd.flatten() {
+            let (i, b) = measure(&de.path());
+            items += i;
+            bytes += b;
+        }
+    }
+    (items, bytes)
+}
+
+fn remove_any(p: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(p)?.is_dir() {
+        std::fs::remove_dir_all(p)
+    } else {
+        std::fs::remove_file(p)
+    }
+}
+
+/// Renames that may swap names: first move everything to temporary names.
+fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let sources: std::collections::HashSet<&PathBuf> = pairs.iter().map(|p| &p.0).collect();
+    for (from, to) in pairs {
+        if from != to && to.exists() && !sources.contains(to) && !same_ignoring_case(from, to) {
+            return Err(format!("{} already exists", to.display()));
+        }
+    }
+    let stamp = std::process::id();
+    let mut temps = Vec::new();
+    for (k, (from, to)) in pairs.iter().enumerate() {
+        if from == to {
+            continue;
+        }
+        let tmp = from.with_file_name(format!(".cb-rename-{stamp}-{k}"));
+        if let Err(e) = std::fs::rename(from, &tmp) {
+            // Put back what was already moved.
+            for (t, f) in temps.iter().rev() {
+                let _ = std::fs::rename(t, f);
+            }
+            return Err(format!("{}: {e}", from.display()));
+        }
+        temps.push((tmp, from.clone()));
+        let _ = to;
+    }
+    let mut errors = Vec::new();
+    let mut k = 0;
+    for (from, to) in pairs {
+        if from == to {
+            continue;
+        }
+        let (tmp, _) = &temps[k];
+        k += 1;
+        if let Err(e) = std::fs::rename(tmp, to) {
+            let _ = std::fs::rename(tmp, from);
+            errors.push(format!("{}: {e}", to.display()));
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+
+/// Reverse `steps` (last first).
+fn undo_steps(steps: &[UndoStep], mut tick: impl FnMut(String)) -> Result<(), String> {
+    let mut errors = Vec::new();
+    // Undo renames as one batch so swapped names work.
+    let moves: Vec<(PathBuf, PathBuf)> = steps
+        .iter()
+        .rev()
+        .filter_map(|s| match s {
+            UndoStep::MoveBack { now, was } => Some((now.clone(), was.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut restores = Vec::new();
+    // A copy that replaced something: its path is about to be restored, so
+    // the copy itself is deleted outright (the original of it still exists,
+    // and a second trashed item with the same path would confuse the restore).
+    let replaced: std::collections::HashSet<&PathBuf> = steps
+        .iter()
+        .filter_map(|s| match s {
+            UndoStep::Restore(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    for s in steps.iter().rev() {
+        match s {
+            UndoStep::Remove(p) if replaced.contains(p) => {
+                tick(fs::display_name(p));
+                if let Err(e) = remove_any(p) {
+                    errors.push(format!("{}: {e}", p.display()));
+                }
+            }
+            UndoStep::Remove(p) => {
+                tick(fs::display_name(p));
+                if p.exists() {
+                    if let Err(e) = trash::delete(p) {
+                        errors.push(format!("{}: {e}", p.display()));
+                    }
+                }
+            }
+            UndoStep::Restore(p) => restores.push(p.clone()),
+            UndoStep::MoveBack { .. } => {}
+        }
+    }
+    if !moves.is_empty() {
+        // A move to another drive can't be a plain rename: fall back per item.
+        if rename_many(&moves).is_err() {
+            for (now, was) in &moves {
+                tick(fs::display_name(was));
+                if let Err(e) = fs::move_path(now, was) {
+                    errors.push(format!("{}: {e}", was.display()));
+                }
+            }
+        }
+    }
+    if !restores.is_empty() {
+        if let Err(e) = restore_from_trash(&restores) {
+            errors.push(e);
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+
+/// Whether two paths name the same place, even when one is spelled
+/// differently (Windows short 8.3 names such as RUNNER~1, letter case).
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+fn same_place(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let name_eq = match (a.file_name(), b.file_name()) {
+        (Some(x), Some(y)) if cfg!(windows) => x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase(),
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    };
+    if !name_eq {
+        return false;
+    }
+    match (a.parent().and_then(|p| p.canonicalize().ok()), b.parent().and_then(|p| p.canonicalize().ok())) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// Bring items back from the Recycle Bin / Trash by their original paths.
+fn restore_from_trash(paths: &[PathBuf]) -> Result<(), String> {
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    {
+        let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+        let mut chosen = Vec::new();
+        let mut missing = Vec::new();
+        for p in paths {
+            let best = items
+                .iter()
+                .filter(|i| same_place(&i.original_path(), p))
+                .max_by_key(|i| i.time_deleted);
+            match best {
+                Some(i) => chosen.push(i.clone()),
+                None => missing.push(p.display().to_string()),
+            }
+        }
+        if !chosen.is_empty() {
+            trash::os_limited::restore_all(chosen).map_err(|e| e.to_string())?;
+        }
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("not in the Recycle Bin any more: {}", missing.join(", ")))
+        }
+    }
+    #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+    {
+        let _ = paths;
+        Err("restoring from the trash is not supported here".into())
+    }
+}
+
+fn same_ignoring_case(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
@@ -277,6 +973,102 @@ fn zip_paths(sources: &[PathBuf], dest: &std::path::Path) -> zip::result::ZipRes
 mod tests {
     use super::*;
 
+    fn run(op: Op) -> OpResult {
+        let ctrl = Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        };
+        let ctx = egui::Context::default();
+        Worker { ctrl: &ctrl, ctx: &ctx }.run(op)
+    }
+
+    #[test]
+    fn copy_move_rename_and_undo() {
+        let dir = std::env::temp_dir().join(format!("cb-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(dir.join("a/one.txt"), "1").unwrap();
+        std::fs::write(dir.join("a/sub/two.txt"), "22").unwrap();
+        // Copy a folder, then undo (sends the copy to the trash).
+        let r = run(Op::Copy { sources: vec![dir.join("a/sub")], dest_dir: dir.join("b") });
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("b/sub/two.txt")).unwrap(), "22");
+        // Move, then undo the move.
+        let r = run(Op::Move { sources: vec![dir.join("a/one.txt")], dest_dir: dir.join("b") });
+        assert!(!r.is_error, "{}", r.message);
+        assert!(dir.join("b/one.txt").exists());
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert!(dir.join("a/one.txt").exists() && !dir.join("b/one.txt").exists());
+        // Swap two names in one batch, then undo it.
+        std::fs::write(dir.join("a/x"), "x").unwrap();
+        std::fs::write(dir.join("a/y"), "y").unwrap();
+        let r = run(Op::RenameMany {
+            pairs: vec![(dir.join("a/x"), dir.join("a/y")), (dir.join("a/y"), dir.join("a/x"))],
+        });
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("a/x")).unwrap(), "y");
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("a/x")).unwrap(), "x");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn conflict_replace_all_and_undo() {
+        let dir = std::env::temp_dir().join(format!("cb-conf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        for n in ["p.txt", "q.txt"] {
+            std::fs::write(dir.join("a").join(n), "new").unwrap();
+            std::fs::write(dir.join("b").join(n), "old").unwrap();
+        }
+        let ctrl = Arc::new(Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        });
+        // Answer the first question with "Replace, apply to all".
+        let c2 = ctrl.clone();
+        let answerer = std::thread::spawn(move || {
+            let mut asked = 0;
+            for _ in 0..500 {
+                if c2.progress.lock().unwrap().conflict.is_some() {
+                    asked += 1;
+                    *c2.answer.lock().unwrap() = Some((Choice::Replace, true));
+                    c2.cv.notify_all();
+                    std::thread::sleep(Duration::from_millis(50));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            asked
+        });
+        let ctx = egui::Context::default();
+        let r = Worker { ctrl: &ctrl, ctx: &ctx }.run(Op::Copy {
+            sources: vec![dir.join("a/p.txt"), dir.join("a/q.txt")],
+            dest_dir: dir.join("b"),
+        });
+        assert_eq!(answerer.join().unwrap(), 1, "asked once");
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("b/q.txt")).unwrap(), "new");
+        // Undo removes the copies and brings the replaced files back.
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("b/p.txt")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(dir.join("b/q.txt")).unwrap(), "old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn zip_roundtrip() {
         let dir = std::env::temp_dir().join(format!("cb-zip-{}", std::process::id()));
@@ -288,6 +1080,7 @@ mod tests {
         let r = run(Op::Compress { sources: vec![dir.join("src")], dest: z.clone() });
         assert!(!r.is_error, "{}", r.message);
         let r = run(Op::Extract { archive: z, dest_dir: dir.join("x") });
+        assert!(r.undo.is_some());
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("x/src/sub/b.txt")).unwrap(), "world");
         std::fs::remove_dir_all(&dir).unwrap();

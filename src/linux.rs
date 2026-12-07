@@ -1049,7 +1049,7 @@ mod system_tests {
         let mimes = dir.join("icons/hicolor/scalable/mimetypes");
         fs::create_dir_all(&places).unwrap();
         fs::create_dir_all(&mimes).unwrap();
-        let svg = include_bytes!("../packaging/linux/circleback.svg");
+        let svg = include_bytes!("../assets/icon/circleback.svg");
         fs::write(places.join("folder.svg"), svg).unwrap();
         fs::write(mimes.join("image-x-generic.svg"), svg).unwrap();
         // SAFETY: set before any thread reads the environment in this test.

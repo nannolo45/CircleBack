@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 pub enum Command {
     Palette,
     FocusSidebar,
+    FocusTop,
+    FocusBottom,
+    FocusFiles,
     Search,
     GlobalSearch,
     QuickLook,
@@ -27,7 +30,10 @@ pub enum Command {
     MoveToOther,
     ColumnsView,
     DetailsView,
+    GridView,
     TogglePreview,
+    InfoPanel,
+    Terminal,
     ToggleHidden,
     SelectAll,
     Rename,
@@ -35,6 +41,14 @@ pub enum Command {
     DeletePermanently,
     NewFolder,
     CopyPath,
+    Undo,
+    ToggleMark,
+    MarkAndDown,
+    SelectionMode,
+    SelectPattern,
+    InvertSelection,
+    ToggleStar,
+    SortMenu,
     SortName,
     SortDate,
     SortType,
@@ -43,9 +57,12 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 32] = [
+    pub const ALL: [Command; 46] = [
         Command::Palette,
         Command::FocusSidebar,
+        Command::FocusTop,
+        Command::FocusBottom,
+        Command::FocusFiles,
         Command::Search,
         Command::GlobalSearch,
         Command::QuickLook,
@@ -63,7 +80,10 @@ impl Command {
         Command::MoveToOther,
         Command::ColumnsView,
         Command::DetailsView,
+        Command::GridView,
         Command::TogglePreview,
+        Command::InfoPanel,
+        Command::Terminal,
         Command::ToggleHidden,
         Command::SelectAll,
         Command::Rename,
@@ -71,6 +91,14 @@ impl Command {
         Command::DeletePermanently,
         Command::NewFolder,
         Command::CopyPath,
+        Command::Undo,
+        Command::ToggleMark,
+        Command::MarkAndDown,
+        Command::SelectionMode,
+        Command::SelectPattern,
+        Command::InvertSelection,
+        Command::ToggleStar,
+        Command::SortMenu,
         Command::SortName,
         Command::SortDate,
         Command::SortType,
@@ -81,7 +109,10 @@ impl Command {
     pub fn label(self) -> &'static str {
         match self {
             Command::Palette => "Command palette (every action, sort and filter)",
-            Command::FocusSidebar => "Go to the sidebar (and back)",
+            Command::FocusSidebar => "Go to the sidebar (left edge)",
+            Command::FocusTop => "Go to the top bar: tabs, buttons, path, search",
+            Command::FocusBottom => "Go to the bottom bar: operations, F-keys",
+            Command::FocusFiles => "Back to the files",
             Command::Search => "Search / filter this folder",
             Command::GlobalSearch => "Search everywhere",
             Command::QuickLook => "Full-screen preview",
@@ -99,7 +130,10 @@ impl Command {
             Command::MoveToOther => "Move to other pane (split view)",
             Command::ColumnsView => "Columns layout",
             Command::DetailsView => "Details layout",
+            Command::GridView => "Thumbnails layout",
             Command::TogglePreview => "Preview pane on/off",
+            Command::InfoPanel => "Info panel: photo and audio details",
+            Command::Terminal => "Terminal panel (follows the folder)",
             Command::ToggleHidden => "Show hidden files",
             Command::SelectAll => "Select all",
             Command::Rename => "Rename",
@@ -107,6 +141,14 @@ impl Command {
             Command::DeletePermanently => "Delete permanently",
             Command::NewFolder => "New folder",
             Command::CopyPath => "Copy path",
+            Command::Undo => "Undo the last file operation",
+            Command::ToggleMark => "Select / unselect the item at the cursor",
+            Command::MarkAndDown => "Select / unselect and move down",
+            Command::SelectionMode => "Selection mode (arrows move, Space selects)",
+            Command::SelectPattern => "Select by pattern (*.jpg)",
+            Command::InvertSelection => "Invert selection",
+            Command::ToggleStar => "Star or unstar the selection",
+            Command::SortMenu => "Sort menu: pick the order with one key",
             Command::SortName => "Sort this folder by name (again: reverse)",
             Command::SortDate => "Sort this folder by date (again: reverse)",
             Command::SortType => "Sort this folder by type (again: reverse)",
@@ -120,12 +162,23 @@ impl Command {
         !matches!(
             self,
             Command::QuickLook
+                | Command::Back
+                | Command::Forward
+                | Command::Up
                 | Command::SelectAll
                 | Command::Rename
                 | Command::Delete
                 | Command::DeletePermanently
                 | Command::NewFolder
                 | Command::CopyPath
+                | Command::Undo
+                | Command::ToggleMark
+                | Command::MarkAndDown
+                | Command::SelectionMode
+                | Command::SelectPattern
+                | Command::InvertSelection
+                | Command::SortMenu
+                | Command::ToggleStar
                 | Command::SortName
                 | Command::SortDate
                 | Command::SortType
@@ -144,14 +197,17 @@ impl Command {
         let s = |k| Shortcut::new(false, true, false, k);
         match self {
             Command::Palette => vec![c(K::K), s(K::F10)],
-            Command::FocusSidebar => vec![a(K::Num1)],
+            Command::FocusSidebar => vec![a(K::ArrowLeft), a(K::Num1)],
+            Command::FocusTop => vec![a(K::ArrowUp)],
+            Command::FocusBottom => vec![a(K::ArrowDown)],
+            Command::FocusFiles => vec![a(K::ArrowRight)],
             Command::Search => vec![c(K::F)],
             Command::GlobalSearch => vec![cs(K::F)],
             Command::QuickLook => vec![n(K::Space)],
-            Command::EditPath => vec![c(K::L), n(K::F4)],
-            Command::Back => vec![a(K::ArrowLeft)],
-            Command::Forward => vec![a(K::ArrowRight)],
-            Command::Up => vec![a(K::ArrowUp)],
+            Command::EditPath => vec![c(K::L)],
+            Command::Back => vec![c(K::ArrowLeft)],
+            Command::Forward => vec![c(K::ArrowRight)],
+            Command::Up => vec![c(K::ArrowUp)],
             Command::Refresh => vec![c(K::R), n(K::F5)],
             Command::NewTab => vec![c(K::T)],
             Command::CloseTab => vec![c(K::W)],
@@ -162,7 +218,10 @@ impl Command {
             Command::MoveToOther => vec![n(K::F6)],
             Command::ColumnsView => vec![c(K::Num1)],
             Command::DetailsView => vec![c(K::Num2)],
+            Command::GridView => vec![c(K::Num3)],
             Command::TogglePreview => vec![a(K::P)],
+            Command::InfoPanel => vec![n(K::F11)],
+            Command::Terminal => vec![n(K::F4)],
             Command::ToggleHidden => vec![c(K::H)],
             Command::SelectAll => vec![c(K::A)],
             Command::Rename => vec![n(K::F2)],
@@ -170,6 +229,14 @@ impl Command {
             Command::DeletePermanently => vec![s(K::Delete)],
             Command::NewFolder => vec![cs(K::N), n(K::F7)],
             Command::CopyPath => vec![cs(K::C)],
+            Command::Undo => vec![c(K::Z)],
+            Command::ToggleMark => vec![c(K::Space)],
+            Command::MarkAndDown => vec![n(K::Insert)],
+            Command::SelectionMode => vec![c(K::M)],
+            Command::SelectPattern => vec![c(K::S)],
+            Command::InvertSelection => vec![cs(K::I)],
+            Command::ToggleStar => vec![c(K::D)],
+            Command::SortMenu => vec![cs(K::S)],
             Command::SortName => vec![cs(K::Num1)],
             Command::SortDate => vec![cs(K::Num2)],
             Command::SortType => vec![cs(K::Num3)],

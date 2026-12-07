@@ -27,13 +27,25 @@ mod imp {
         raw::register_format("Preferred DropEffect").map(|f| f.get())
     }
 
-    pub fn write(paths: &[PathBuf], cut: bool) -> Result<(), String> {
-        let _clip = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
+    /// Explorer does not take `\\?\` paths from the clipboard.
+    fn plain(p: &std::path::Path) -> String {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            rest.to_owned()
+        } else {
+            s.into_owned()
+        }
+    }
+
+    pub fn write(paths: &[PathBuf], cut: bool, owner: Option<isize>) -> Result<(), String> {
+        // Open with our window as the owner: EmptyClipboard with no owner
+        // can make SetClipboardData fail.
+        let owner = owner.unwrap_or(0) as clipboard_win::types::HWND;
+        let _clip = Clipboard::new_attempts_for(owner, 20).map_err(|e| format!("clipboard busy ({e})"))?;
         raw::empty().map_err(|e| e.to_string())?;
-        let strs: Vec<String> = paths
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let strs: Vec<String> = paths.iter().map(|p| plain(p)).collect();
         raw::set_file_list(&strs).map_err(|e| e.to_string())?;
         if let Some(fmt) = drop_effect_format() {
             let effect = if cut {
@@ -46,7 +58,20 @@ mod imp {
         Ok(())
     }
 
+    /// Changes every time anything is put on the clipboard.
+    pub fn seq() -> u32 {
+        raw::seq_num().map_or(0, |n| n.get())
+    }
+
+    /// Cheap check that does not open the clipboard.
+    pub fn has_files() -> bool {
+        raw::is_format_avail(formats::CF_HDROP)
+    }
+
     pub fn read() -> Option<FileClip> {
+        if !has_files() {
+            return None;
+        }
         let _clip = Clipboard::new_attempts(10).ok()?;
         if !raw::is_format_avail(formats::CF_HDROP) {
             return None;
@@ -85,11 +110,22 @@ mod imp {
     use super::FileClip;
     use std::path::PathBuf;
 
-    pub fn write(paths: &[PathBuf], cut: bool) -> Result<(), String> {
+    pub fn write(paths: &[PathBuf], cut: bool, _owner: Option<isize>) -> Result<(), String> {
         crate::linux::clip_write(paths, cut)
     }
     pub fn read() -> Option<FileClip> {
         crate::linux::clip_read().map(|(paths, cut)| FileClip { paths, cut })
+    }
+    pub fn has_files() -> bool {
+        crate::linux::clip_read().is_some()
+    }
+    /// There is no change counter here: a fingerprint of what's on the
+    /// clipboard tells whether it changed since our own Copy/Cut.
+    pub fn seq() -> u32 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        crate::linux::clip_read().hash(&mut h);
+        h.finish() as u32
     }
     pub fn clear() {
         crate::linux::clip_clear()
@@ -101,8 +137,14 @@ mod imp {
     use super::FileClip;
     use std::path::PathBuf;
 
-    pub fn write(_paths: &[PathBuf], _cut: bool) -> Result<(), String> {
+    pub fn write(_paths: &[PathBuf], _cut: bool, _owner: Option<isize>) -> Result<(), String> {
         Ok(())
+    }
+    pub fn has_files() -> bool {
+        false
+    }
+    pub fn seq() -> u32 {
+        0
     }
     pub fn read() -> Option<FileClip> {
         None
@@ -113,4 +155,4 @@ mod imp {
 /// Whether this platform has a system file clipboard.
 pub const SYSTEM: bool = cfg!(any(windows, target_os = "linux"));
 
-pub use imp::{clear, read, write};
+pub use imp::{clear, has_files, read, seq, write};
