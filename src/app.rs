@@ -407,8 +407,6 @@ struct Column {
     last_view_h: f32,
     /// Width of the longest name, and what it was measured for.
     name_w: Option<(u64, f32)>,
-    /// Widest name shown on screen so far, for the current listing.
-    seen_w: Option<(u64, f32)>,
 }
 
 impl Column {
@@ -426,7 +424,6 @@ impl Column {
             last_offset: 0.0,
             last_view_h: 400.0,
             name_w: None,
-            seen_w: None,
         }
     }
 }
@@ -7263,10 +7260,8 @@ impl App {
         let fields = self.column_fields();
         // Widest name in this folder: the row packs name, fields and chevron
         // together and leaves any extra width empty at the end.
-        // Rows pack to the widest name seen on screen in this listing (it only
-        // grows while you scroll), so a long name further down doesn't push
-        // the fields of the visible rows to the edge.
-        let key = list_key(&view);
+        // Rows pack to the widest name on screen right now, so a long name
+        // further down doesn't push the fields of the visible rows to the edge.
         let mut sa = egui::ScrollArea::vertical()
             .id_salt(("col_scroll", i))
             .auto_shrink([false, false]);
@@ -7276,18 +7271,24 @@ impl App {
         // A few blank rows at the end leave room to right-click the folder itself.
         let out = sa.show_rows(&mut body_ui, self.row_h, view.len() + BLANK_ROWS, |ui, range| {
             let font = FontId::proportional(theme::TEXT_M);
-            let shown = range.start.min(view.len())..range.end.min(view.len());
-            let seen = ui.fonts_mut(|f| {
+            // egui hands over one extra row past the bottom: measure only the
+            // rows whose middle is really inside the visible area.
+            let clip = ui.clip_rect();
+            let top0 = ui.max_rect().top();
+            let step = self.row_h + ui.spacing().item_spacing.y;
+            let start = range.start;
+            let shown: Vec<usize> = (range.start..range.end.min(view.len()))
+                .filter(|&k| {
+                    let mid = top0 + (k - start) as f32 * step + self.row_h / 2.0;
+                    mid > clip.top() && mid < clip.bottom()
+                })
+                .collect();
+            let w = ui.fonts_mut(|f| {
                 shown
-                    .clone()
-                    .map(|k| f.layout_no_wrap(view.get(k).name.clone(), font.clone(), Color32::WHITE).size().x)
+                    .iter()
+                    .map(|&k| f.layout_no_wrap(view.get(k).name.clone(), font.clone(), Color32::WHITE).size().x)
                     .fold(0.0f32, f32::max)
             });
-            let w = match self.columns[i].seen_w {
-                Some((k, w)) if k == key => w.max(seen),
-                _ => seen,
-            };
-            self.columns[i].seen_w = Some((key, w));
             self.packed_name_w = Some(w);
             for pos in range {
                 if pos >= view.len() {
