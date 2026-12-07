@@ -510,6 +510,14 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
 
 Ctrl+Tab moves between the pages.
 
+**Install and pin to the taskbar (Windows):** CircleBack runs straight from the
+download, but Windows only offers **Pin to taskbar** for apps in the Start menu. In
+**Settings → General**, click **Install for this user**: CircleBack copies itself to
+`%LOCALAPPDATA%\Programs\CircleBack` (no administrator rights), adds a Start menu
+shortcut and restarts from there. Then open Start, find CircleBack, right-click it and
+choose **Pin to taskbar**. You can delete the downloaded folder afterwards. If
+something goes wrong at startup, CircleBack writes `%LOCALAPPDATA%\CircleBack\circleback.log`.
+
 **Default file manager (Windows):** at the top of the **General** page of Settings, tick
 **Open folders in CircleBack instead of File Explorer**. Folders you open from the
 desktop, shortcuts and other programs, and **Win+E**, then open in CircleBack. Only

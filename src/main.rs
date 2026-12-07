@@ -12,6 +12,7 @@ mod git;
 mod guide;
 mod icons;
 mod info;
+mod install;
 mod keymap;
 mod loader;
 mod meta;
@@ -37,8 +38,6 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
-    shell::set_process_app_id();
-    crash::log("app id set");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CircleBack")
@@ -58,7 +57,14 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             crash::log("window created");
-            Ok(Box::new(app::App::new(cc)))
+            let app = app::App::new(cc);
+            // Don't hold the folder we were started from (often the exe's
+            // own folder): Windows can't delete or move a folder that is a
+            // process's current directory.
+            if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+                let _ = std::env::set_current_dir(home);
+            }
+            Ok(Box::new(app))
         }),
     );
     if let Err(e) = &r {

@@ -2053,6 +2053,20 @@ impl App {
                 if paths.is_empty() || fs::is_root(&self.current_dir()) {
                     return;
                 }
+                // Windows can't delete the folder CircleBack itself runs from.
+                if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+                    if let Some(p) = paths.iter().find(|p| exe_dir.starts_with(p)) {
+                        self.status = Some((
+                            format!(
+                                "{} holds CircleBack.exe, which is running: close CircleBack first, then delete it from File Explorer{}",
+                                fs::display_name(p),
+                                if cfg!(windows) { " (or use Settings → General → Install, then delete the download)" } else { "" }
+                            ),
+                            true,
+                        ));
+                        return;
+                    }
+                }
                 if permanent {
                     self.dialog = Some(Dialog::ConfirmDelete { paths });
                 } else {
@@ -6174,6 +6188,7 @@ impl App {
                 }
                 if st.page == SettingsPage::General {
                     if cfg!(windows) {
+                        install_section(ui, &pal, &mut msg);
                         default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
                     }
                     general_page(ui, &pal, &mut g);
@@ -8577,6 +8592,58 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
             "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
              in CircleBack. Only your own account is changed and no administrator rights are \
              needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
+        )
+        .small()
+        .color(pal.muted),
+    );
+    ui.add_space(8.0);
+}
+
+/// Settings → General on Windows: install for this user (Start menu
+/// shortcut), which is what taskbar pinning needs.
+fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>) {
+    use crate::install;
+    ui.add_space(6.0);
+    ui.label(RichText::new("Install").size(15.0).strong());
+    let installed = install::is_installed_copy();
+    let has_lnk = install::has_shortcut();
+    if installed && has_lnk {
+        ui.label(format!(
+            "Installed for your account in {} with a Start menu shortcut.",
+            install::install_dir().map(|d| d.display().to_string()).unwrap_or_default()
+        ));
+        ui.horizontal(|ui| {
+            if ui.button("Remove the Start menu shortcut").clicked() {
+                *msg = Some(match install::remove_shortcut() {
+                    Ok(()) => ("Start menu shortcut removed".to_owned(), false),
+                    Err(e) => (format!("Could not remove the shortcut: {e}"), true),
+                });
+            }
+        });
+    } else {
+        let label = if installed { "Add to the Start menu" } else { "Install for this user" };
+        if ui.button(label).clicked() {
+            match install::install() {
+                Ok(exe) if installed => {
+                    let _ = exe;
+                    *msg = Some(("Added to the Start menu".to_owned(), false));
+                }
+                Ok(exe) => {
+                    // Continue in the installed copy.
+                    match std::process::Command::new(&exe).spawn() {
+                        Ok(_) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => *msg = Some((format!("Installed, but could not start it: {e}"), true)),
+                    }
+                }
+                Err(e) => *msg = Some((format!("Could not install: {e}"), true)),
+            }
+        }
+    }
+    ui.label(
+        RichText::new(
+            "Copies CircleBack to your user folder (no administrator rights) and adds it to the \
+             Start menu, so Windows lets you pin it to the taskbar and Start, and the download \
+             can be deleted. To pin: open Start, find CircleBack, right-click it → Pin to taskbar.",
         )
         .small()
         .color(pal.muted),

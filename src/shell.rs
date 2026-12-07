@@ -443,16 +443,6 @@ mod imp {
         }
     }
 
-    pub const APP_ID: &str = "CircleBack.FileManager";
-
-    /// Give the process an explicit AppUserModelID, so its taskbar button
-    /// can always be pinned. Call before the window exists.
-    pub fn set_process_app_id() {
-        let id = wide(std::ffi::OsStr::new(APP_ID));
-        unsafe {
-            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(PCWSTR(id.as_ptr()));
-        }
-    }
 
 }
 
@@ -462,7 +452,6 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     pub fn init_thread() {}
-    pub fn set_process_app_id() {}
     pub fn icon(_path: &Path, _is_dir: bool, _generic: bool) -> Option<IconImage> {
         None
     }
@@ -519,7 +508,7 @@ pub const NATIVE: bool = cfg!(windows);
 
 pub use imp::{
     context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with,
-    properties, set_process_app_id, thumbnail,
+    properties, thumbnail,
 };
 
 /// Folders that get their own icon.

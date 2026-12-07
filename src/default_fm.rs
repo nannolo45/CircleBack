@@ -123,8 +123,17 @@ mod imp {
         })
     }
 
+    /// The CircleBack verb is there, whichever exe it points at.
+    pub fn is_registered() -> bool {
+        CLASSES.iter().all(|c| get(c, None).as_deref() == Some(VERB))
+    }
+
     pub fn enable() -> Result<(), String> {
-        let me = exe()?;
+        enable_for(&exe()?)
+    }
+
+    pub fn enable_for(me: &str) -> Result<(), String> {
+        let me = me.to_owned();
         for (k, c) in CLASSES.iter().enumerate() {
             // Remember a default verb that was there before (normally none).
             if let Some(prev) = get(c, None).filter(|v| v != VERB) {
@@ -167,9 +176,19 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{disable, enable, is_default};
+pub use imp::{disable, enable, enable_for, is_default, is_registered};
 
 /// Only Windows has this setting.
+#[cfg(not(windows))]
+pub fn is_registered() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn enable_for(_exe: &str) -> Result<(), String> {
+    Err("only on Windows".into())
+}
+
 #[cfg(not(windows))]
 pub fn is_default() -> bool {
     false
