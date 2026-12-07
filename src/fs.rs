@@ -106,6 +106,10 @@ pub fn entry_of(path: &Path) -> Option<Entry> {
 }
 
 pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
+    list_dir_at(path, true)
+}
+
+fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
     if path.as_os_str().is_empty() {
         return Ok(list_drives());
     }
@@ -113,11 +117,38 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
         return list_shares(path);
     }
     let mut out = Vec::new();
-    for de in fs::read_dir(path)? {
+    let rd = match fs::read_dir(path) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            // Old Windows compatibility junctions ("My Documents",
+            // "Application Data", ...) refuse listing but point at a real
+            // folder: show that folder instead.
+            if let Some(target) = fs::read_link(path).ok().filter(|_| follow) {
+                let target = if target.is_relative() { path.parent().map(|p| p.join(&target)).unwrap_or(target) } else { target };
+                if target != path {
+                    if let Ok(v) = list_dir_at(&target, false) {
+                        return Ok(v);
+                    }
+                }
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Access denied: this folder is protected by Windows (it needs administrator rights)",
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    for de in rd {
         let Ok(de) = de else { continue };
         let name = de.file_name().to_string_lossy().into_owned();
         let ft = de.file_type().ok();
         let mut meta = de.metadata().ok();
+        // Hidden/system flags belong to the link itself, not its target.
+        let own_hidden = is_hidden(&name, meta.as_ref());
+        if is_protected(meta.as_ref()) {
+            // Hidden system junctions: Explorer never shows them either.
+            continue;
+        }
         let is_symlink = ft.map(|t| t.is_symlink()).unwrap_or(false);
         if is_symlink {
             // Follow links so symlinked/junction directories behave like directories.
@@ -133,7 +164,7 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
         };
         let modified = meta.as_ref().and_then(|m| m.modified().ok());
         let created = meta.as_ref().and_then(|m| m.created().ok());
-        let hidden = is_hidden(&name, meta.as_ref());
+        let hidden = own_hidden || is_hidden(&name, meta.as_ref());
         out.push(Entry {
             name_lower: name.to_lowercase(),
             name,
@@ -158,18 +189,48 @@ fn is_hidden(_name: &str, meta: Option<&fs::Metadata>) -> bool {
         .unwrap_or(false)
 }
 
+/// A hidden + system reparse point, like the old "My Documents" or
+/// "Application Data" junctions Windows keeps for compatibility.
+#[cfg(windows)]
+fn is_protected(meta: Option<&fs::Metadata>) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    const REPARSE: u32 = 0x400;
+    meta.is_some_and(|m| m.file_attributes() & (HIDDEN | SYSTEM | REPARSE) == HIDDEN | SYSTEM | REPARSE)
+}
+
+#[cfg(not(windows))]
+fn is_protected(_meta: Option<&fs::Metadata>) -> bool {
+    false
+}
+
 #[cfg(not(windows))]
 fn is_hidden(name: &str, _meta: Option<&fs::Metadata>) -> bool {
     name.starts_with('.')
 }
 
+#[cfg(windows)]
+fn logical_drives() -> u32 {
+    unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() }
+}
+
+#[cfg(not(windows))]
+fn logical_drives() -> u32 {
+    0
+}
+
 fn list_drives() -> Vec<Entry> {
     let mut out = Vec::new();
     if cfg!(windows) {
+        let mask = logical_drives();
         for letter in b'A'..=b'Z' {
             let root = format!("{}:\\", letter as char);
             let p = PathBuf::from(&root);
-            if fs::metadata(&p).is_ok() {
+            // Every drive Windows knows (mapped, network, virtual, cloud
+            // mounts like MEGA or rclone), even when it is slow to answer.
+            let known = mask & (1 << (letter - b'A')) != 0;
+            if known || (mask == 0 && fs::metadata(&p).is_ok()) {
                 let name = drive_name(&p).unwrap_or_else(|| format!("{}:", letter as char));
                 out.push(Entry {
                     name_lower: name.to_lowercase(),

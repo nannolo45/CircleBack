@@ -686,6 +686,8 @@ pub struct App {
     path_tab: bool,
     dialog: Option<Dialog>,
     clipboard: Option<(Vec<PathBuf>, bool)>,
+    /// System clipboard sequence number right after our last Copy/Cut.
+    clip_seq: u32,
     status: Option<(String, bool)>,
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
@@ -701,6 +703,8 @@ pub struct App {
     default_view: Option<String>,
     counts: Counts,
     drives: Drives,
+    /// MEGA, OneDrive, Dropbox, ... (found in the background at startup).
+    cloud: std::sync::Arc<std::sync::Mutex<Vec<crate::places::Place>>>,
     theme: ThemeChoice,
     accent: usize,
     /// Colors for this frame (follows the system theme when set to).
@@ -1077,6 +1081,7 @@ impl App {
             path_caret_end: false,
             dialog: None,
             clipboard: None,
+            clip_seq: 0,
             status: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -1092,6 +1097,18 @@ impl App {
             default_view: persisted.default_view,
             counts: Counts::new(ctx.clone()),
             drives: Drives::new(ctx.clone()),
+            cloud: {
+                let cell = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let (c2, ctx2) = (cell.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let v = crate::places::cloud_places();
+                    if let Ok(mut g) = c2.lock() {
+                        *g = v;
+                    }
+                    ctx2.request_repaint();
+                });
+                cell
+            },
             theme: persisted.theme,
             accent: persisted.accent,
             pal: Palette::new(true, persisted.accent),
@@ -1935,10 +1952,12 @@ impl App {
                 } else {
                     format!("{} items", paths.len())
                 };
+                let mut warn = None;
                 if clipboard::SYSTEM {
-                    if let Err(e) = clipboard::write(&paths, cut) {
-                        self.status = Some((format!("Clipboard error: {e}"), true));
-                        return;
+                    // Keep the in-app clipboard even if Windows refuses, so
+                    // pasting inside CircleBack still works.
+                    if let Err(e) = clipboard::write(&paths, cut, self.hwnd) {
+                        warn = Some(e);
                     }
                 } else {
                     // No system file clipboard here: put the paths on the text
@@ -1947,20 +1966,40 @@ impl App {
                     self.copy_text = Some(text.join("\n"));
                 }
                 self.clipboard = Some((paths, cut));
-                self.status = Some((
-                    format!("{} {what}", if cut { "Cut" } else { "Copied" }),
-                    false,
-                ));
+                self.clip_seq = clipboard::seq();
+                self.status = Some(match warn {
+                    None => (format!("{} {what}", if cut { "Cut" } else { "Copied" }), false),
+                    Some(e) => (
+                        format!("{} {what} (only inside CircleBack: Windows clipboard {e})", if cut { "Cut" } else { "Copied" }),
+                        true,
+                    ),
+                });
             }
             Action::Paste(dir) => {
                 if fs::is_root(&dir) && cfg!(windows) {
                     return;
                 }
-                // Prefer the system clipboard, so files copied in Explorer paste here.
-                let clip = clipboard::read()
-                    .map(|c| (c.paths, c.cut))
-                    .or_else(|| self.clipboard.clone());
+                // Files copied in Explorer since our last Copy/Cut win;
+                // otherwise use what was copied here.
+                let ours_newest = self.clipboard.is_some() && clipboard::seq() == self.clip_seq;
+                let clip = if ours_newest {
+                    self.clipboard.clone()
+                } else {
+                    clipboard::read().map(|c| (c.paths, c.cut)).or_else(|| self.clipboard.clone())
+                };
+                if clip.is_none() {
+                    self.status = Some(("Nothing to paste: copy or cut files first (Ctrl+C / Ctrl+X)".to_owned(), false));
+                }
                 if let Some((paths, cut)) = clip {
+                    self.status = Some((
+                        format!(
+                            "{} {} to {}",
+                            if cut { "Moving" } else { "Pasting" },
+                            if paths.len() == 1 { fs::display_name(&paths[0]) } else { format!("{} items", paths.len()) },
+                            fs::display_name(&dir)
+                        ),
+                        false,
+                    ));
                     if cut {
                         self.ops.submit(Op::Move {
                             sources: paths,
@@ -2864,7 +2903,7 @@ impl App {
     }
 
     fn can_paste(&self) -> bool {
-        self.clipboard.is_some() || clipboard::read().is_some()
+        self.clipboard.is_some() || clipboard::has_files()
     }
 
     // ------------------------------------------------------------------
@@ -2875,7 +2914,7 @@ impl App {
     /// here for text fields only, so Ctrl+C/X/V still work in the path bar and
     /// rename box.
     fn text_clipboard_shortcuts(&self, ctx: &egui::Context) {
-        if !ctx.memory(|m| m.focused().is_some()) {
+        if !text_has_focus(ctx) {
             return;
         }
         ctx.input_mut(|i| {
@@ -3059,9 +3098,18 @@ impl App {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        let text_focused = ctx.memory(|m| m.focused().is_some());
+        let mut text_focused = text_has_focus(ctx);
         if self.dialog.is_some() {
             return;
+        }
+        // A button or other non-text widget can end up with keyboard focus
+        // (a click on a terminal panel, egui focus moves). That must not eat
+        // Ctrl+C/V and the other file keys: give the keyboard back to the files.
+        if !text_focused && self.settings.is_none() {
+            if let Some(id) = ctx.memory(|m| m.focused()) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
+            text_focused = false;
         }
         if self.settings.is_some() {
             if !text_focused && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -4393,6 +4441,13 @@ impl App {
                         }
                         ui.add_space(4.0);
                         self.folder_item_actions(&r, &d, false);
+                    }
+                    let cloud = self.cloud.lock().map(|g| g.clone()).unwrap_or_default();
+                    for c in cloud {
+                        let (col, e) = self.folder_look(&c.path);
+                        let r = side_item(ui, &pal, SideIcon::Folder(col, e), &c.name, "", cur == c.path)
+                            .on_hover_text(c.path.display().to_string());
+                        self.folder_item_actions(&r, &c.path, false);
                     }
                 }
             });
@@ -8747,6 +8802,12 @@ fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
     }
 }
 
+/// Whether a text box (not just any widget) has the keyboard.
+fn text_has_focus(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+}
+
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
@@ -8765,6 +8826,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         if self.hwnd.is_none() {
             self.hwnd = native_hwnd(frame);
+            if let Some(h) = self.hwnd {
+                let _ = shell::set_window_app_id(h);
+            }
         }
         self.icons.poll(&ctx);
         self.thumbs.poll(&ctx);
@@ -9006,7 +9070,7 @@ impl eframe::App for App {
             || self.quick_look.is_some()
             || self.palette.is_some()
             || self.side_focus.is_some()
-            || ctx.memory(|m| m.focused().is_some())
+            || text_has_focus(ctx)
         {
             return;
         }

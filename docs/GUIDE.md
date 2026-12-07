@@ -64,6 +64,8 @@ other jobs, depending on what you type into it:
 Prefer a separate search box? Tick **Separate search box** in **Settings → Top bar**.
 - **Sidebar:** Home, your Favorites (Desktop, Documents, Downloads, Pictures, Music,
   Videos and any folder you pin), saved views and drives with their free space.
+  Under the drives come your cloud and sync folders (MEGA, OneDrive, Dropbox,
+  Google Drive and others that Windows or Explorer knows about).
 - **Columns:** each open folder. Folders show how many items they hold; the open
   path stays highlighted in the accent color.
 - **Preview pane** (right): a picture, the first page of a PDF, the start of a text

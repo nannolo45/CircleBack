@@ -15,6 +15,7 @@ mod keymap;
 mod loader;
 mod meta;
 mod ops;
+mod places;
 mod preview;
 mod quicklook;
 mod search;
@@ -34,6 +35,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
+    shell::set_process_app_id();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CircleBack")
