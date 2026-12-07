@@ -186,9 +186,10 @@ fn search(conn: &zbus::blocking::Connection, terms: &[String]) -> Vec<PathBuf> {
         rows = sparql(conn, &q);
     }
     // No index (LocalSearch off or missing): a quick scan of home instead.
+    // (also when it has nothing, e.g. search locations turned off).
     let rows = match rows {
-        Some(r) => r,
-        None => scan_home(&terms),
+        Some(r) if !r.is_empty() => r,
+        _ => scan_home(&terms),
     };
 
     let first = terms[0].clone();
