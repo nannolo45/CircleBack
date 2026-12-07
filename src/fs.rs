@@ -227,10 +227,10 @@ fn list_drives() -> Vec<Entry> {
         for letter in b'A'..=b'Z' {
             let root = format!("{}:\\", letter as char);
             let p = PathBuf::from(&root);
-            // Every drive Windows knows (mapped, network, virtual, cloud
-            // mounts like MEGA or rclone), even when it is slow to answer.
-            let known = mask & (1 << (letter - b'A')) != 0;
-            if known || (mask == 0 && fs::metadata(&p).is_ok()) {
+            // Letters Windows knows (local, mapped, network, virtual), that
+            // answer: an empty card reader or a dead network drive is left out.
+            let known = mask == 0 || mask & (1 << (letter - b'A')) != 0;
+            if known && fs::metadata(&p).is_ok() {
                 let name = drive_name(&p).unwrap_or_else(|| format!("{}:", letter as char));
                 out.push(Entry {
                     name_lower: name.to_lowercase(),

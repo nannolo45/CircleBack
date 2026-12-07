@@ -4,6 +4,7 @@
 mod app;
 mod batch;
 mod clipboard;
+mod crash;
 mod default_fm;
 mod filter;
 mod fs;
@@ -25,6 +26,7 @@ mod theme;
 mod thumbs;
 
 fn main() -> eframe::Result {
+    crash::install();
     // Opened by Windows as the default file manager with something that is
     // not a folder on disk (Control Panel, Recycle Bin, ...): Explorer handles it.
     #[cfg(windows)]
@@ -36,6 +38,7 @@ fn main() -> eframe::Result {
         }
     }
     shell::set_process_app_id();
+    crash::log("app id set");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CircleBack")
@@ -50,9 +53,17 @@ fn main() -> eframe::Result {
         clipboard_shortcuts: false,
         ..Default::default()
     };
-    eframe::run_native(
+    let r = eframe::run_native(
         "CircleBack",
         options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
-    )
+        Box::new(|cc| {
+            crash::log("window created");
+            Ok(Box::new(app::App::new(cc)))
+        }),
+    );
+    if let Err(e) = &r {
+        crash::log(&format!("could not start: {e}"));
+        crash::message_box(&format!("CircleBack could not start:\n{e}"));
+    }
+    r
 }

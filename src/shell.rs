@@ -454,47 +454,6 @@ mod imp {
         }
     }
 
-    /// Tell the taskbar how to start CircleBack again from a pinned button:
-    /// the app id plus relaunch command, name and icon on the window.
-    pub fn set_window_app_id(hwnd: isize) -> Result<(), String> {
-        use windows::Win32::Storage::EnhancedStorage::{
-            PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand, PKEY_AppUserModel_RelaunchDisplayNameResource,
-            PKEY_AppUserModel_RelaunchIconResource,
-        };
-        use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-        use windows::Win32::System::Variant::VT_LPWSTR;
-        use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
-        use windows::core::PWSTR;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let exe = exe.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
-        let values = [
-            (PKEY_AppUserModel_ID, APP_ID.to_owned()),
-            (PKEY_AppUserModel_RelaunchCommand, format!("\"{exe}\"")),
-            (PKEY_AppUserModel_RelaunchDisplayNameResource, "CircleBack".to_owned()),
-            (PKEY_AppUserModel_RelaunchIconResource, format!("{exe},0")),
-        ];
-        unsafe {
-            let store: IPropertyStore = SHGetPropertyStoreForWindow(HWND(hwnd as *mut c_void)).map_err(|e| e.to_string())?;
-            // The id goes last: the taskbar reads the relaunch properties when it changes.
-            for (key, text) in values.iter().skip(1).chain(values.iter().take(1)) {
-                let mut buf = wide(std::ffi::OsStr::new(text));
-                let pv = PROPVARIANT {
-                    Anonymous: PROPVARIANT_0 {
-                        Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
-                            vt: VT_LPWSTR,
-                            wReserved1: 0,
-                            wReserved2: 0,
-                            wReserved3: 0,
-                            Anonymous: PROPVARIANT_0_0_0 { pwszVal: PWSTR(buf.as_mut_ptr()) },
-                        }),
-                    },
-                };
-                store.SetValue(key, &pv).map_err(|e| e.to_string())?;
-            }
-            store.Commit().map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(not(windows))]
@@ -504,9 +463,6 @@ mod imp {
 
     pub fn init_thread() {}
     pub fn set_process_app_id() {}
-    pub fn set_window_app_id(_hwnd: isize) -> Result<(), String> {
-        Ok(())
-    }
     pub fn icon(_path: &Path, _is_dir: bool, _generic: bool) -> Option<IconImage> {
         None
     }
@@ -563,7 +519,7 @@ pub const NATIVE: bool = cfg!(windows);
 
 pub use imp::{
     context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with,
-    properties, set_process_app_id, set_window_app_id, thumbnail,
+    properties, set_process_app_id, thumbnail,
 };
 
 /// Folders that get their own icon.
