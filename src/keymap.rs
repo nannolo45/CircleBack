@@ -55,11 +55,13 @@ pub enum Command {
     SortSize,
     WiderColumn,
     NarrowerColumn,
+    FitColumn,
+    FitAllColumns,
     Settings,
 }
 
 impl Command {
-    pub const ALL: [Command; 48] = [
+    pub const ALL: [Command; 50] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -107,6 +109,8 @@ impl Command {
         Command::SortSize,
         Command::WiderColumn,
         Command::NarrowerColumn,
+        Command::FitColumn,
+        Command::FitAllColumns,
         Command::Settings,
     ];
 
@@ -159,6 +163,8 @@ impl Command {
             Command::SortSize => "Sort this folder by size (again: reverse)",
             Command::WiderColumn => "Make the column wider",
             Command::NarrowerColumn => "Make the column narrower",
+            Command::FitColumn => "Fit the column to its names and data",
+            Command::FitAllColumns => "Fit all columns to their names and data",
             Command::Settings => "Settings and shortcuts",
         }
     }
@@ -187,6 +193,8 @@ impl Command {
                 | Command::ToggleStar
                 | Command::WiderColumn
                 | Command::NarrowerColumn
+                | Command::FitColumn
+                | Command::FitAllColumns
                 | Command::SortName
                 | Command::SortDate
                 | Command::SortType
@@ -251,6 +259,8 @@ impl Command {
             Command::SortSize => vec![cs(K::Num4)],
             Command::WiderColumn => vec![cs(K::ArrowRight)],
             Command::NarrowerColumn => vec![cs(K::ArrowLeft)],
+            Command::FitColumn => vec![cs(K::W)],
+            Command::FitAllColumns => vec![cs(K::A)],
             Command::Settings => vec![c(K::Comma), n(K::F1)],
         }
     }

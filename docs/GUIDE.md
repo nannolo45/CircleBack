@@ -167,8 +167,11 @@ and Size. Pick them in **⋯ → Fields**. Columns and Details remember their ow
 narrower; the row of columns grows and scrolls sideways when it no longer fits.
 Hold **Shift** while dragging to resize every column at once. From the keyboard,
 **Ctrl+Shift+Right** and **Ctrl+Shift+Left** widen and narrow the column you are in.
-Double-click a divider to go back to the automatic width (**Shift+double-click**
-for all columns), or use **Reset column widths** in the command palette. In Details,
+To fit a column snugly around its names and data, press **Ctrl+Shift+W**
+(**Ctrl+Shift+A** fits all columns) or double-click its divider (**Shift+double-click**
+for all columns). **Reset column widths** in the command palette goes back to the
+automatic width. Inside a column, the name gets only as wide as the longest name;
+date, size and the arrow follow it, and any extra width stays empty at the end. In Details,
 drag the left edge of a column title (Date modified, Type, Size); the Name column
 takes the rest. CircleBack remembers all of these after a restart: a column you
 resized keeps its width whenever that folder is open again. The window's size,
@@ -561,6 +564,7 @@ to get the standard Windows title bar with Snap Layouts).
 | Copy / Move to other pane | F5 / F6 (split view) |
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Wider / narrower column | Ctrl+Shift+Right / Ctrl+Shift+Left |
+| Fit column / all columns to content | Ctrl+Shift+W / Ctrl+Shift+A |
 | Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |
 | Preview pane on/off | Alt+P |
 | Show hidden files | Ctrl+H |
