@@ -34,17 +34,35 @@ pub struct Search {
 }
 
 impl Search {
+    /// Search under `root`.
     pub fn start(ctx: &egui::Context, root: PathBuf, query: String, show_hidden: bool) -> Self {
+        Self::start_in(ctx, root.clone(), vec![root], query, show_hidden)
+    }
+
+    /// Search everywhere: home first (where most wanted files are), then every
+    /// drive. `root` is only the label shown with the results.
+    pub fn start_global(ctx: &egui::Context, home: Option<PathBuf>, query: String, show_hidden: bool) -> Self {
+        let mut roots: Vec<PathBuf> = home.into_iter().collect();
+        roots.extend(global_roots());
+        Self::start_in(ctx, fs::root(), roots, query, show_hidden)
+    }
+
+    fn start_in(
+        ctx: &egui::Context,
+        root: PathBuf,
+        roots: Vec<PathBuf>,
+        query: String,
+        show_hidden: bool,
+    ) -> Self {
         let (tx, rx) = unbounded::<Vec<Entry>>();
         let cancel = Arc::new(AtomicBool::new(false));
         let scanned = Arc::new(AtomicUsize::new(0));
         let filter = Filter::parse(&query);
         {
-            let (cancel, scanned, root, ctx) =
-                (cancel.clone(), scanned.clone(), root.clone(), ctx.clone());
+            let (cancel, scanned, ctx) = (cancel.clone(), scanned.clone(), ctx.clone());
             std::thread::Builder::new()
                 .name("search".to_owned())
-                .spawn(move || walk(&root, &filter, show_hidden, &cancel, &scanned, &tx, &ctx))
+                .spawn(move || walk(&roots, &filter, show_hidden, &cancel, &scanned, &tx, &ctx))
                 .expect("spawn search thread");
         }
         Self {
@@ -81,6 +99,11 @@ impl Search {
         }
     }
 
+    /// Whether this searches everywhere rather than one folder.
+    pub fn is_global(&self) -> bool {
+        fs::is_root(&self.root)
+    }
+
     pub fn scanned(&self) -> usize {
         self.scanned.load(Ordering::Relaxed)
     }
@@ -96,8 +119,32 @@ impl Drop for Search {
     }
 }
 
+/// Every drive on Windows; `/` elsewhere.
+fn global_roots() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        fs::list_dir(&fs::root())
+            .map(|v| v.into_iter().map(|e| e.path).collect())
+            .unwrap_or_default()
+    } else {
+        vec![PathBuf::from("/")]
+    }
+}
+
+/// Folders a whole-disk search never enters: virtual file systems and
+/// places full of system files nobody searches for.
+fn skip_dir(p: &Path) -> bool {
+    if cfg!(windows) {
+        let s = p.to_string_lossy().to_lowercase();
+        s.ends_with(r":\$recycle.bin") || s.ends_with(r":\system volume information")
+    } else {
+        ["/proc", "/sys", "/dev", "/run", "/tmp", "/var/lib", "/snap"]
+            .iter()
+            .any(|x| p == Path::new(x))
+    }
+}
+
 fn walk(
-    root: &Path,
+    roots: &[PathBuf],
     filter: &Filter,
     show_hidden: bool,
     cancel: &AtomicBool,
@@ -105,10 +152,13 @@ fn walk(
     tx: &crossbeam_channel::Sender<Vec<Entry>>,
     ctx: &egui::Context,
 ) {
-    let mut queue = VecDeque::from([root.to_path_buf()]);
     let mut batch = Vec::new();
     let mut last_send = Instant::now();
     let mut found = 0usize;
+    for (k, root) in roots.iter().enumerate() {
+    // Roots searched earlier (home) are not walked again from a later one (C:\).
+    let done = &roots[..k];
+    let mut queue = VecDeque::from([root.to_path_buf()]);
     // Breadth first: nearby matches come before deeply nested ones.
     while let Some(dir) = queue.pop_front() {
         if cancel.load(Ordering::Relaxed) {
@@ -122,7 +172,10 @@ fn walk(
             if e.hidden && !show_hidden {
                 continue;
             }
-            if e.is_dir && !is_link(&e.path) {
+            if e.is_dir
+                && !is_link(&e.path)
+                && !(roots.len() > 1 && (skip_dir(&e.path) || done.contains(&e.path)))
+            {
                 queue.push_back(e.path.clone());
             }
             if filter.matches(&e) {
@@ -140,6 +193,10 @@ fn walk(
         if found >= MAX_RESULTS {
             break;
         }
+    }
+    if found >= MAX_RESULTS {
+        break;
+    }
     }
     if !batch.is_empty() {
         let _ = tx.send(batch);

@@ -6,6 +6,9 @@ A fast, lightweight file manager for Windows with a **Miller columns** layout
 Built in Rust with [egui](https://github.com/emilk/egui): a single small `.exe`,
 no runtime to install, instant startup.
 
+**New here? Read the [illustrated user guide](docs/GUIDE.md)** (also in the app: F1 →
+Help and guide).
+
 ## Why it feels fast
 
 - **The UI never waits on the disk.** Folders are listed on background threads and
@@ -18,6 +21,9 @@ no runtime to install, instant startup.
 
 ## Keyboard
 
+These are the defaults; all except the arrows, Enter, Esc, Backspace, Tab and
+Ctrl+C/X/V can be changed in Settings (F1).
+
 | Key | Action |
 | --- | --- |
 | ↑ ↓ / PgUp PgDn / Home End | Move selection |
@@ -26,7 +32,10 @@ no runtime to install, instant startup.
 | Type letters | Filter the current folder (Esc clears) |
 | Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** |
 | Ctrl+1 / Ctrl+2 | Columns view / Details view |
-| Space | Show / hide the preview pane |
+| Space | Full-screen preview (images, PDFs, text); ↑ ↓ flip through files |
+| Ctrl+Shift+F | Search everywhere (your folders first, then every drive) |
+| Alt+P | Show / hide the preview pane |
+| F1 or Ctrl+, | Settings: change any shortcut, open the guide |
 | Ctrl+Shift+E | Split view (two panes) |
 | Tab | Switch pane (split view) |
 | F5 / F6 | Copy / move the selection to the other pane (split view) |
@@ -38,6 +47,7 @@ no runtime to install, instant startup.
 | F2 | Rename |
 | Delete / Shift+Delete | Recycle Bin / Delete permanently |
 | Ctrl+Shift+N | New folder |
+| Ctrl+Shift+C | Copy path |
 | Ctrl+H | Show hidden files |
 | Ctrl+R (F5 outside split view) | Refresh |
 | Ctrl+T / Ctrl+W | New tab / Close tab |
@@ -62,7 +72,9 @@ title bar (it keeps Snap Layouts).
 **Fields:** Miller columns can show Date modified, Date created, Type and Size next to
 names (⋯ → Fields); the Details layout has its own set. Click a field label in the
 Details view to sort. Sorting applies to the folder you are in and is remembered for
-it; "Sort by → Use for all folders" makes it the default everywhere.
+it; "Sort by → Use for all folders" makes it the default everywhere. Sorts chain:
+"Sort by → Then by" (or Shift+click a column title) adds a second and third level,
+such as date, then type, then name.
 
 **Views:** save the layout, fields, sort order, hidden-files setting and open tabs as a
 named view in the sidebar. Right-click a view to make it open at startup. Without a

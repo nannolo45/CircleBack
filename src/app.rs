@@ -18,6 +18,8 @@ use crate::filter::{self, Filter};
 use crate::fs::{self, Entry};
 use crate::icons::Icons;
 use crate::info::{Counts, Drives};
+use crate::keymap::{self, Keymap};
+use crate::quicklook::QuickLook;
 use crate::loader::Loader;
 use crate::ops::{Op, Ops};
 use crate::preview::Preview;
@@ -164,6 +166,10 @@ pub struct SavedView {
 pub struct Sort {
     key: SortKey,
     ascending: bool,
+    /// Further levels, used where the levels before them tie
+    /// ("by date, then by name, then by type").
+    #[serde(default)]
+    then: [Option<(SortKey, bool)>; 2],
 }
 
 impl Default for Sort {
@@ -171,6 +177,111 @@ impl Default for Sort {
         Self {
             key: SortKey::Name,
             ascending: true,
+            then: [None; 2],
+        }
+    }
+}
+
+impl Sort {
+    /// All levels in order: (key, ascending).
+    fn levels(&self) -> Vec<(SortKey, bool)> {
+        std::iter::once((self.key, self.ascending))
+            .chain(self.then.iter().flatten().copied())
+            .collect()
+    }
+
+    /// The 1-based level `key` sorts at, and its direction.
+    fn level_of(&self, key: SortKey) -> Option<(usize, bool)> {
+        self.levels()
+            .iter()
+            .position(|(k, _)| *k == key)
+            .map(|i| (i + 1, self.levels()[i].1))
+    }
+
+    fn set_then(&mut self, levels: &[(SortKey, bool)]) {
+        self.then = [levels.first().copied(), levels.get(1).copied()];
+    }
+
+    /// Click on a key: make it the main level (or flip it if it already is).
+    fn with_primary(mut self, k: SortKey) -> Self {
+        if self.key == k {
+            self.ascending = !self.ascending;
+        } else {
+            let rest: Vec<_> = self.then.iter().flatten().copied().filter(|(x, _)| *x != k).collect();
+            self.key = k;
+            self.ascending = k.natural_ascending();
+            self.set_then(&rest);
+        }
+        self
+    }
+
+    /// Add `k` as the next level, flip it if it is one already, or (when it is
+    /// already the main level) do nothing.
+    fn with_then(mut self, k: SortKey) -> Self {
+        if self.key == k {
+            return self;
+        }
+        let mut rest: Vec<_> = self.then.iter().flatten().copied().collect();
+        if let Some(l) = rest.iter_mut().find(|(x, _)| *x == k) {
+            l.1 = !l.1;
+        } else {
+            if rest.len() == 2 {
+                rest.pop();
+            }
+            rest.push((k, k.natural_ascending()));
+        }
+        self.set_then(&rest);
+        self
+    }
+
+    fn without(mut self, k: SortKey) -> Self {
+        let rest: Vec<_> = self.then.iter().flatten().copied().filter(|(x, _)| *x != k).collect();
+        self.set_then(&rest);
+        self
+    }
+
+    fn describe(&self) -> String {
+        self.levels()
+            .iter()
+            .map(|(k, asc)| format!("{} ({})", k.label(), k.direction(*asc)))
+            .collect::<Vec<_>>()
+            .join(", then ")
+    }
+}
+
+impl SortKey {
+    const ALL: [SortKey; 5] = [
+        SortKey::Name,
+        SortKey::Modified,
+        SortKey::Created,
+        SortKey::Kind,
+        SortKey::Size,
+    ];
+
+    /// First click: names and types A to Z, dates newest first, sizes largest first.
+    fn natural_ascending(self) -> bool {
+        matches!(self, SortKey::Name | SortKey::Kind)
+    }
+
+    /// How a direction reads for this key: "A to Z", "newest first"...
+    fn direction(self, ascending: bool) -> &'static str {
+        match (self, ascending) {
+            (SortKey::Modified | SortKey::Created, true) => "oldest first",
+            (SortKey::Modified | SortKey::Created, false) => "newest first",
+            (SortKey::Size, true) => "smallest first",
+            (SortKey::Size, false) => "largest first",
+            (_, true) => "A to Z",
+            (_, false) => "Z to A",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            SortKey::Name => "Name",
+            SortKey::Modified => "Date modified",
+            SortKey::Created => "Date created",
+            SortKey::Kind => "Type",
+            SortKey::Size => "Size",
         }
     }
 }
@@ -201,6 +312,8 @@ struct Persisted {
     folder_colors: Vec<(PathBuf, u8)>,
     /// Sort order chosen for a single folder, most recent last.
     folder_sorts: Vec<(PathBuf, Sort)>,
+    /// Shortcuts changed in Settings.
+    shortcuts: Vec<(keymap::Command, Vec<keymap::Shortcut>)>,
 }
 
 impl Default for Persisted {
@@ -226,6 +339,7 @@ impl Default for Persisted {
             collapsed: Vec::new(),
             folder_colors: Vec::new(),
             folder_sorts: Vec::new(),
+            shortcuts: Vec::new(),
         }
     }
 }
@@ -363,7 +477,10 @@ enum Action {
     Refresh,
     SetView(ViewMode),
     ToggleHidden,
-    SortBy(SortKey),
+    GlobalSearch,
+    OpenSettings,
+    QuickLook,
+    CopySelectedPaths,
     OpenWith(PathBuf),
     Properties(PathBuf),
     OpenTerminal(PathBuf),
@@ -376,6 +493,9 @@ enum Action {
     /// Make the active folder's sort the default and drop per-folder sorts.
     SortAll(PathBuf),
     SortIn(PathBuf, SortKey),
+    /// Add (or flip) a further sort level.
+    SortThen(PathBuf, SortKey),
+    SortDrop(PathBuf, SortKey),
     Copy,
     Cut,
     Paste(PathBuf),
@@ -487,7 +607,24 @@ pub struct App {
     folder_colors: HashMap<PathBuf, u8>,
     /// Per-folder sort; folders without one use `sort`.
     folder_sorts: Vec<(PathBuf, Sort)>,
+    keymap: Keymap,
+    /// The search box searches everywhere (Ctrl+Shift+F) instead of here.
+    global_search: bool,
+    settings: Option<Settings>,
+    quick_look: Option<QuickLook>,
 }
+
+/// The Settings window.
+#[derive(Default)]
+struct Settings {
+    /// Waiting for a key press to bind to this command.
+    capture: Option<keymap::Command>,
+    filter: String,
+    help: bool,
+}
+
+/// The illustrated user guide (rendered by GitHub).
+pub const GUIDE_URL: &str = "https://github.com/nannolo45/CircleBack/blob/main/docs/GUIDE.md";
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -594,6 +731,10 @@ impl App {
             specials,
             folder_colors: persisted.folder_colors.into_iter().collect(),
             folder_sorts: persisted.folder_sorts,
+            keymap: Keymap::new(&persisted.shortcuts),
+            global_search: false,
+            settings: None,
+            quick_look: None,
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -1120,21 +1261,24 @@ impl App {
                 self.columns[self.active].scroll_to_sel = true;
             }
             Action::ToggleHidden => self.show_hidden = !self.show_hidden,
-            Action::SortBy(k) => self.apply(Action::SortIn(self.current_dir(), k)),
-            Action::SortIn(dir, k) => {
-                // Sorting applies to one folder only, and is remembered for it.
-                let cur = self.sort_for(&dir);
-                let new = if cur.key == k {
-                    Sort {
-                        key: k,
-                        ascending: !cur.ascending,
+            Action::SortIn(..) | Action::SortThen(..) | Action::SortDrop(..) => {
+                let (dir, new) = match action {
+                    Action::SortIn(dir, k) => {
+                        let s = self.sort_for(&dir).with_primary(k);
+                        (dir, s)
                     }
-                } else {
-                    Sort {
-                        key: k,
-                        ascending: true,
+                    Action::SortThen(dir, k) => {
+                        let s = self.sort_for(&dir).with_then(k);
+                        (dir, s)
                     }
+                    Action::SortDrop(dir, k) => {
+                        let s = self.sort_for(&dir).without(k);
+                        (dir, s)
+                    }
+                    _ => unreachable!(),
                 };
+                // Sorting applies to one folder only, and is remembered for it.
+                self.status = Some((format!("Sorted by {}", new.describe()), false));
                 self.folder_sorts.retain(|(p, _)| p != &dir);
                 if new != self.sort {
                     self.folder_sorts.push((dir, new));
@@ -1315,8 +1459,37 @@ impl App {
                     self.collapsed.insert(name.to_owned());
                 }
             }
-            Action::FocusSearch => self.focus_search = true,
+            Action::FocusSearch => {
+                self.global_search = false;
+                self.focus_search = true;
+            }
+            Action::GlobalSearch => {
+                self.global_search = true;
+                self.focus_search = true;
+            }
+            Action::OpenSettings => {
+                self.settings = Some(Settings::default());
+            }
+            Action::QuickLook => {
+                if self.quick_look.is_some() {
+                    self.quick_look = None;
+                } else if let Some(e) = self.focused_entry() {
+                    self.quick_look = Some(QuickLook::new(&self.ctx, &e));
+                }
+            }
+            Action::CopySelectedPaths => {
+                let paths = self.selection();
+                if !paths.is_empty() {
+                    let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                    self.copy_text = Some(text.join("\n"));
+                    self.status = Some((
+                        if paths.len() == 1 { "Path copied".to_owned() } else { format!("{} paths copied", paths.len()) },
+                        false,
+                    ));
+                }
+            }
             Action::ClearFilter => {
+                self.global_search = false;
                 let a = self.active;
                 self.columns[a].filter.clear();
                 self.columns[a].scroll_to_sel = true;
@@ -1329,14 +1502,16 @@ impl App {
                     self.search = None;
                     return;
                 }
+                let global = self.global_search || self.search.as_ref().is_some_and(|s| s.is_global());
                 let root = self.columns[a].dir.clone();
-                if fs::is_root(&root) && cfg!(windows) {
-                    self.status = Some(("Open a drive or folder to search in".to_owned(), true));
+                if global || fs::is_root(&root) {
+                    self.search = Some(Search::start_global(&self.ctx, home_dir(), q, self.show_hidden));
                     return;
                 }
                 self.search = Some(Search::start(&self.ctx, root, q, self.show_hidden));
             }
             Action::CloseSearch => {
+                self.global_search = false;
                 self.search = None;
                 self.search_restart = None;
                 let a = self.active;
@@ -1380,6 +1555,8 @@ impl App {
         });
         self.split = true;
         self.pane = 0;
+        // The panes are narrower now: bring the open folder back into view.
+        self.scroll_columns_to_active = true;
     }
 
     /// Exchange the navigation of the focused pane with the other pane.
@@ -1654,7 +1831,7 @@ impl App {
                     painter.rect_filled(cr, 4.0, pal.hover);
                 }
                 paint_glyph(&painter, cr.shrink(4.0), Glyph::Close, pal.muted);
-                if c.on_hover_text("Close tab (Ctrl+W)").clicked() {
+                if c.on_hover_text(format!("Close tab ({})", self.keymap.label(keymap::Command::CloseTab))).clicked() {
                     closing = true;
                 }
             }
@@ -1672,7 +1849,7 @@ impl App {
             painter.rect_filled(pr, 6.0, pal.hover);
         }
         paint_glyph(&painter, pr.shrink(7.0), Glyph::Plus, pal.muted);
-        if plus.on_hover_text("New tab (Ctrl+T)").clicked() {
+        if plus.on_hover_text(format!("New tab ({})", self.keymap.label(keymap::Command::NewTab))).clicked() {
             self.actions.push(Action::NewTab(self.current_dir()));
         }
 
@@ -1952,65 +2129,86 @@ impl App {
         if self.dialog.is_some() {
             return;
         }
+        if self.settings.is_some() {
+            if !text_focused && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.settings = None;
+            }
+            return;
+        }
+        if self.quick_look.is_some() {
+            self.quick_look_keys(ctx);
+            return;
+        }
         // Shortcuts that work everywhere.
         let mut acts = Vec::new();
         let (dir0, tab, ntabs) = (self.current_dir(), self.tab, self.tabs.len());
         let split = self.split;
+        let keys = self.keymap.clone();
+        let filter_empty = self.columns[self.active].filter.is_empty();
         ctx.input_mut(|i| {
-            if i.consume_key(Modifiers::COMMAND, Key::L) || i.consume_key(Modifiers::NONE, Key::F4)
-            {
-                acts.push(Action::EditPath);
+            use keymap::Command as C;
+            // Split view: F5/F6 copy or move across (Total Commander style).
+            if split && !text_focused {
+                if keys.pressed(i, C::CopyToOther) {
+                    acts.push(Action::CopyToOther { mv: false });
+                }
+                if keys.pressed(i, C::MoveToOther) {
+                    acts.push(Action::CopyToOther { mv: true });
+                }
             }
-            if i.consume_key(Modifiers::NONE, Key::F5) {
-                // Total Commander style in the split view: F5 copies across.
-                acts.push(if split && !text_focused {
-                    Action::CopyToOther { mv: false }
-                } else {
-                    Action::Refresh
+            for c in keymap::Command::ALL {
+                if !c.global() {
+                    continue;
+                }
+                if !keys.pressed(i, c) {
+                    continue;
+                }
+                acts.push(match c {
+                    C::Search => Action::FocusSearch,
+                    C::GlobalSearch => Action::GlobalSearch,
+                    C::EditPath => Action::EditPath,
+                    C::Back => Action::Back,
+                    C::Forward => Action::Forward,
+                    C::Up => Action::Up,
+                    C::Refresh => Action::Refresh,
+                    C::NewTab => Action::NewTab(dir0.clone()),
+                    C::CloseTab => Action::CloseTab(tab),
+                    C::NextTab => Action::SwitchTab((tab + 1) % ntabs),
+                    C::PrevTab => Action::SwitchTab((tab + ntabs - 1) % ntabs),
+                    C::ToggleSplit => Action::ToggleSplit,
+                    C::ColumnsView => Action::SetView(ViewMode::Columns),
+                    C::DetailsView => Action::SetView(ViewMode::Details),
+                    C::TogglePreview => Action::TogglePreview,
+                    C::ToggleHidden => Action::ToggleHidden,
+                    C::Settings => Action::OpenSettings,
+                    _ => continue,
                 });
             }
-            if split && !text_focused && i.consume_key(Modifiers::NONE, Key::F6) {
-                acts.push(Action::CopyToOther { mv: true });
+            if text_focused {
+                return;
             }
-
-            if i.consume_key(Modifiers::COMMAND, Key::R) {
-                acts.push(Action::Refresh);
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::F) {
-                acts.push(Action::FocusSearch);
-            }
-            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::E) {
-                acts.push(Action::ToggleSplit);
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::Num1) {
-                acts.push(Action::SetView(ViewMode::Columns));
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::Num2) {
-                acts.push(Action::SetView(ViewMode::Details));
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::H) {
-                acts.push(Action::ToggleHidden);
-            }
-            if i.consume_key(Modifiers::ALT, Key::ArrowLeft) {
-                acts.push(Action::Back);
-            }
-            if i.consume_key(Modifiers::ALT, Key::ArrowRight) {
-                acts.push(Action::Forward);
-            }
-            if i.consume_key(Modifiers::ALT, Key::ArrowUp) {
-                acts.push(Action::Up);
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::T) {
-                acts.push(Action::NewTab(dir0.clone()));
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::W) {
-                acts.push(Action::CloseTab(tab));
-            }
-            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab) {
-                acts.push(Action::SwitchTab((tab + ntabs - 1) % ntabs));
-            }
-            if i.consume_key(Modifiers::COMMAND, Key::Tab) {
-                acts.push(Action::SwitchTab((tab + 1) % ntabs));
+            // Item commands: only when no text box has focus. A plain Space
+            // types into a filter that is already started.
+            for c in keymap::Command::ALL {
+                if c.global()
+                    || matches!(c, C::CopyToOther | C::MoveToOther)
+                    || (c == C::QuickLook && !filter_empty)
+                {
+                    continue;
+                }
+                if !keys.pressed(i, c) {
+                    continue;
+                }
+                acts.push(match c {
+                    C::QuickLook => Action::QuickLook,
+                    C::SelectAll => Action::SelectAll,
+                    C::Rename => Action::Rename,
+                    C::Delete => Action::Delete { permanent: false },
+                    C::DeletePermanently => Action::Delete { permanent: true },
+                    C::NewFolder => Action::NewFolder(dir0.clone()),
+                    C::CopyPath => Action::CopySelectedPaths,
+                    _ => continue,
+                });
             }
         });
         for a in acts {
@@ -2023,7 +2221,6 @@ impl App {
             return;
         }
 
-        let dir = self.current_dir();
         let page = self.page_rows();
         let mut acts = Vec::new();
         let mut moves: Vec<isize> = Vec::new();
@@ -2057,9 +2254,6 @@ impl App {
                     range_moves.push(step);
                 }
             }
-            if i.consume_key(Modifiers::COMMAND, Key::A) {
-                acts.push(Action::SelectAll);
-            }
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 moves.push(1);
             }
@@ -2088,23 +2282,6 @@ impl App {
             }
             backspace = i.consume_key(Modifiers::NONE, Key::Backspace);
             escape = i.consume_key(Modifiers::NONE, Key::Escape);
-            if i.consume_key(Modifiers::NONE, Key::F2) {
-                acts.push(Action::Rename);
-            }
-            if i.consume_key(Modifiers::SHIFT, Key::Delete) {
-                acts.push(Action::Delete { permanent: true });
-            }
-            if i.consume_key(Modifiers::NONE, Key::Delete) {
-                acts.push(Action::Delete { permanent: false });
-            }
-            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N)
-                || i.consume_key(Modifiers::NONE, Key::F7)
-            {
-                acts.push(Action::NewFolder(dir.clone()));
-            }
-            if i.consume_key(Modifiers::NONE, Key::F8) {
-                acts.push(Action::Delete { permanent: false });
-            }
         });
 
         for m in range_moves {
@@ -2155,10 +2332,9 @@ impl App {
         // Type-to-filter on the active column.
         let a = self.active;
         let mut typed: String = typed.chars().filter(|c| !c.is_control()).collect();
-        // Space with no filter typed toggles the preview, like Quick Look.
-        if typed.starts_with(' ') && self.columns[a].filter.is_empty() {
-            typed.remove(0);
-            self.show_preview = !self.show_preview;
+        // A leading space never starts a filter.
+        if self.columns[a].filter.is_empty() {
+            typed = typed.trim_start().to_owned();
         }
         if !typed.is_empty() {
             self.columns[a].marked.clear();
@@ -2221,17 +2397,17 @@ impl App {
             for (g, tip, enabled, act) in [
                 (
                     Glyph::NewFolder,
-                    "New folder (Ctrl+Shift+N)",
+                    "New folder",
                     !at_root,
                     Action::NewFolder(dir.clone()),
                 ),
                 (Glyph::Cut, "Cut (Ctrl+X)", has_sel, Action::Cut),
                 (Glyph::Copy, "Copy (Ctrl+C)", has_sel, Action::Copy),
                 (Glyph::Paste, "Paste (Ctrl+V)", can_paste, Action::Paste(dir.clone())),
-                (Glyph::Rename, "Rename (F2)", has_sel, Action::Rename),
+                (Glyph::Rename, "Rename", has_sel, Action::Rename),
                 (
                     Glyph::Delete,
-                    "Delete (Del)",
+                    "Delete",
                     has_sel,
                     Action::Delete { permanent: false },
                 ),
@@ -2265,7 +2441,7 @@ impl App {
                 });
             ui.add_space(4.0);
             if icon_button(ui, &pal, Glyph::Split, true, self.split)
-                .on_hover_text("Split view (Ctrl+Shift+E)")
+                .on_hover_text(format!("Split view ({})", self.keymap.label(keymap::Command::ToggleSplit)))
                 .clicked()
             {
                 self.actions.push(Action::ToggleSplit);
@@ -2301,7 +2477,7 @@ impl App {
         let dir = self.current_dir();
         self.sort_menu(ui, &dir);
         let mut hidden = self.show_hidden;
-        if ui.checkbox(&mut hidden, "Show hidden files   Ctrl+H").changed() {
+        if ui.checkbox(&mut hidden, format!("Show hidden files   {}", self.keymap.label(keymap::Command::ToggleHidden))).changed() {
             self.actions.push(Action::ToggleHidden);
         }
         ui.separator();
@@ -2328,12 +2504,21 @@ impl App {
             self.actions.push(Action::ToggleTitlebar);
         }
         ui.separator();
-        if ui.button("Refresh   Ctrl+R").clicked() {
+        if self.menu_item(ui, "Refresh", keymap::Command::Refresh).clicked() {
             self.actions.push(Action::Refresh);
             ui.close();
         }
         if ui.button("Save current view…").clicked() {
             self.actions.push(Action::SaveViewDialog);
+            ui.close();
+        }
+        ui.separator();
+        if self.menu_item(ui, "Settings and shortcuts…", keymap::Command::Settings).clicked() {
+            self.actions.push(Action::OpenSettings);
+            ui.close();
+        }
+        if ui.button("User guide").clicked() {
+            let _ = open::that_detached(GUIDE_URL);
             ui.close();
         }
     }
@@ -2358,6 +2543,15 @@ impl App {
             if self.path_edit_focus {
                 te.request_focus();
                 self.path_edit_focus = false;
+                // Select the whole path, so typing replaces it.
+                let id = Id::unique("path_edit");
+                let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                let n = text.chars().count();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(n),
+                )));
+                state.store(ui.ctx(), id);
             }
             let enter = te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if enter {
@@ -2465,7 +2659,7 @@ impl App {
                 x += chev;
             }
         }
-        if resp.on_hover_text("Click to type a path (Ctrl+L)").clicked() {
+        if resp.on_hover_text(format!("Click to type a path ({})", self.keymap.label(keymap::Command::EditPath))).clicked() {
             self.actions.push(Action::EditPath);
         }
     }
@@ -2506,10 +2700,12 @@ impl App {
             egui::TextEdit::singleline(&mut self.columns[a].filter)
                 .id(id)
                 .frame(egui::Frame::NONE)
-                .hint_text(if focused {
-                    "Filter · Enter searches subfolders"
+                .hint_text(if focused && self.global_search {
+                    "Search everywhere · Enter".to_owned()
+                } else if focused {
+                    "Filter · Enter searches subfolders".to_owned()
                 } else {
-                    "Search     Ctrl+F"
+                    format!("Search     {}", self.keymap.label(keymap::Command::Search))
                 })
                 .desired_width(f32::INFINITY)
                 .font(FontId::proportional(12.5)),
@@ -2875,13 +3071,24 @@ impl App {
     fn fkey_bar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let arrow = if self.pane == 0 { "to right" } else { "to left" };
+        use keymap::Command as C;
+        let km = &self.keymap;
+        // Prefer a function key, as on the classic F-key bar.
+        let key = |c: C| {
+            let ks = km.keys(c);
+            ks.iter()
+                .find(|k| !k.ctrl && !k.alt && !k.shift)
+                .or(ks.first())
+                .map(|k| k.label())
+                .unwrap_or_default()
+        };
         let keys = [
-            ("F2", "Rename".to_owned(), Action::Rename),
-            ("F5", format!("Copy {arrow}"), Action::CopyToOther { mv: false }),
-            ("F6", format!("Move {arrow}"), Action::CopyToOther { mv: true }),
-            ("F7", "New folder".to_owned(), Action::NewFolder(self.current_dir())),
-            ("F8", "Delete".to_owned(), Action::Delete { permanent: false }),
-            ("Tab", "Switch pane".to_owned(), Action::FocusPane(1 - self.pane)),
+            (key(C::Rename), "Rename".to_owned(), Action::Rename),
+            (key(C::CopyToOther), format!("Copy {arrow}"), Action::CopyToOther { mv: false }),
+            (key(C::MoveToOther), format!("Move {arrow}"), Action::CopyToOther { mv: true }),
+            (key(C::NewFolder), "New folder".to_owned(), Action::NewFolder(self.current_dir())),
+            (key(C::Delete), "Delete".to_owned(), Action::Delete { permanent: false }),
+            ("Tab".to_owned(), "Switch pane".to_owned(), Action::FocusPane(1 - self.pane)),
         ];
         let n = keys.len() as f32;
         let full = ui.available_rect_before_wrap();
@@ -2898,7 +3105,7 @@ impl App {
                 5.0,
                 if resp.hovered() { pal.hover_solid() } else { pal.chrome },
             );
-            let g1 = ui.painter().layout_no_wrap(key.to_owned(), FontId::proportional(12.0), pal.accent);
+            let g1 = ui.painter().layout_no_wrap(key, FontId::proportional(12.0), pal.accent);
             let g2 = ui.painter().layout_no_wrap(label, FontId::proportional(12.0), pal.text);
             let total = g1.size().x + 8.0 + g2.size().x;
             let x0 = r.center().x - total / 2.0;
@@ -2914,6 +3121,241 @@ impl App {
     }
 
     /// The right-hand pane: preview of the selected item, or a summary.
+    /// Keys while the full-screen preview is open: it follows the selection.
+    fn quick_look_keys(&mut self, ctx: &egui::Context) {
+        let keys = self.keymap.clone();
+        let (mut close, mut open, mut step) = (false, false, 0isize);
+        ctx.input_mut(|i| {
+            close = keys.pressed(i, keymap::Command::QuickLook)
+                || i.consume_key(Modifiers::NONE, Key::Escape)
+                || i.consume_key(Modifiers::NONE, Key::Space);
+            open = i.consume_key(Modifiers::NONE, Key::Enter);
+            for (k, d) in [
+                (Key::ArrowDown, 1),
+                (Key::ArrowRight, 1),
+                (Key::ArrowUp, -1),
+                (Key::ArrowLeft, -1),
+            ] {
+                if i.consume_key(Modifiers::NONE, k) {
+                    step += d;
+                }
+            }
+            // Leave nothing behind for the filter.
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        });
+        if close {
+            self.quick_look = None;
+            return;
+        }
+        if open {
+            if let Some(q) = self.quick_look.take() {
+                if q.entry.is_dir {
+                    self.navigate(&q.entry.path, true);
+                } else if let Err(e) = open::that_detached(&q.entry.path) {
+                    self.status = Some((format!("Could not open {}: {e}", q.entry.name), true));
+                }
+            }
+            return;
+        }
+        if step != 0 {
+            if let Some(s) = self.search.as_mut() {
+                let n = s.results.len();
+                if n > 0 {
+                    s.sel = (s.sel as isize + step).clamp(0, n as isize - 1) as usize;
+                    s.scroll_to_sel = true;
+                }
+            } else {
+                self.move_selection(|cur, len| step_pos(step, cur, len));
+            }
+        }
+    }
+
+    fn quick_look_overlay(&mut self, ctx: &egui::Context) {
+        if self.quick_look.is_none() {
+            return;
+        }
+        // Follow the selection.
+        match self.focused_entry() {
+            Some(e) if self.quick_look.as_ref().is_some_and(|q| q.path() != e.path) => {
+                self.quick_look = Some(QuickLook::new(ctx, &e));
+            }
+            None => {
+                self.quick_look = None;
+                return;
+            }
+            _ => {}
+        }
+        let pal = self.pal;
+        let hint = format!(
+            "Up/Down next  ·  Enter open  ·  {} or Esc close",
+            self.keymap.label(keymap::Command::QuickLook)
+        );
+        if let Some(q) = self.quick_look.as_mut() {
+            if q.show(ctx, &pal, &hint) {
+                self.quick_look = None;
+            }
+        }
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let Some(st) = self.settings.as_mut() else {
+            return;
+        };
+        let pal = self.pal;
+        let mut open = true;
+        let mut acts: Vec<Box<dyn FnOnce(&mut Keymap)>> = Vec::new();
+        let screen = ctx.content_rect();
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(vec2(640.0, (screen.height() - 120.0).min(620.0)))
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(!st.help, "Keyboard shortcuts").clicked() {
+                        st.help = false;
+                    }
+                    if ui.selectable_label(st.help, "Help and guide").clicked() {
+                        st.help = true;
+                        st.capture = None;
+                    }
+                });
+                ui.separator();
+                if st.help {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("CircleBack user guide").size(15.0).strong());
+                    ui.label(
+                        "A full tour with screenshots: columns and the details layout, \
+                         search and filters, split view, tabs and saved views, previews, \
+                         sorting, folder colors and every keyboard shortcut.",
+                    );
+                    ui.add_space(6.0);
+                    if ui.button("Open the user guide").clicked() {
+                        let _ = open::that_detached(GUIDE_URL);
+                    }
+                    ui.label(
+                        RichText::new("The same guide (GUIDE.md) also comes in the download zip.")
+                            .small()
+                            .color(pal.muted),
+                    );
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("Quick tips").strong());
+                    for t in [
+                        "Start typing in any folder to filter it; Enter then searches all subfolders.",
+                        "Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders.",
+                        "Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files.",
+                        "Filters: type ext:pdf, size:>10MB, date:today or type:image in the search box.",
+                        "Sort by a field, then Shift+click another column title to sort within it.",
+                        "Right-click a folder for Folder color, Compress to ZIP, Open in Terminal and more.",
+                    ] {
+                        ui.label(format!("•  {t}"));
+                    }
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(format!("CircleBack {}", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .color(pal.muted),
+                    );
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut st.filter)
+                            .hint_text("Find a command or key")
+                            .desired_width(240.0),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Reset all").clicked() {
+                            acts.push(Box::new(|k: &mut Keymap| k.reset_all()));
+                        }
+                    });
+                });
+                ui.label(
+                    RichText::new("Click + to add a key, click a key to remove it.")
+                        .small()
+                        .color(pal.muted),
+                );
+                ui.add_space(4.0);
+                let q = st.filter.to_lowercase();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("shortcuts")
+                            .num_columns(3)
+                            .spacing(vec2(12.0, 6.0))
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for c in keymap::Command::ALL {
+                                    let keys = self.keymap.keys(c).to_vec();
+                                    let text = format!(
+                                        "{} {}",
+                                        c.label().to_lowercase(),
+                                        keys.iter().map(|k| k.label().to_lowercase()).collect::<Vec<_>>().join(" ")
+                                    );
+                                    if !q.is_empty() && !text.contains(&q) {
+                                        continue;
+                                    }
+                                    ui.label(c.label());
+                                    ui.horizontal(|ui| {
+                                        for k in keys {
+                                            if ui
+                                                .add(egui::Button::new(RichText::new(k.label()).monospace()))
+                                                .on_hover_text("Click to remove")
+                                                .clicked()
+                                            {
+                                                acts.push(Box::new(move |m: &mut Keymap| m.unbind(c, k)));
+                                            }
+                                        }
+                                        if st.capture == Some(c) {
+                                            ui.label(
+                                                RichText::new("Press a key…  (Esc cancels)")
+                                                    .color(pal.accent),
+                                            );
+                                        } else if ui.small_button("+").on_hover_text("Add a key").clicked() {
+                                            st.capture = Some(c);
+                                        }
+                                    });
+                                    if self.keymap.is_default(c) {
+                                        ui.label("");
+                                    } else if ui.small_button("Reset").clicked() {
+                                        acts.push(Box::new(move |m: &mut Keymap| m.reset(c)));
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("Fixed keys").strong());
+                        egui::Grid::new("fixed_keys")
+                            .num_columns(2)
+                            .spacing(vec2(12.0, 4.0))
+                            .show(ui, |ui| {
+                                for (k, what) in keymap::FIXED {
+                                    ui.label(RichText::new(k).monospace().color(pal.muted));
+                                    ui.label(RichText::new(what).color(pal.muted));
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+        for a in acts {
+            a(&mut self.keymap);
+        }
+        if !open {
+            self.settings = None;
+        }
+    }
+
+    /// The item the cursor is on: the search result or the active column's selection.
+    fn focused_entry(&mut self) -> Option<Entry> {
+        if let Some(s) = &self.search {
+            return s.selected().cloned();
+        }
+        let a = self.active;
+        let view = self.column_view(a)?;
+        view.sel_pos.map(|p| view.get(p).clone())
+    }
+
     fn preview_pane(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let a = self.active;
@@ -3099,18 +3541,23 @@ impl App {
         let head = Rect::from_min_size(full.min, vec2(full.width(), 34.0));
         ui.painter()
             .hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, pal.divider));
+        let where_ = if s.is_global() {
+            "everywhere".to_owned()
+        } else {
+            format!("in {}", fs::display_name(&s.root))
+        };
         let status = if s.done {
             format!(
-                "{} results for “{}” in {}  ·  {:.2} s",
+                "{} results for “{}” {}  ·  {:.2} s",
                 s.results.len(),
                 s.query,
-                fs::display_name(&s.root),
+                where_,
                 s.elapsed.as_secs_f32()
             )
         } else {
             format!(
                 "Searching {} for “{}”…  {} found, {} items checked",
-                fs::display_name(&s.root),
+                where_,
                 s.query,
                 s.results.len(),
                 s.scanned()
@@ -3862,21 +4309,21 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.button("Copy path").clicked() {
+        if self.menu_item(ui, "Copy path", keymap::Command::CopyPath).clicked() {
             self.actions.push(Action::CopyPath(path.to_path_buf()));
             ui.close();
         }
         if !at_root {
-            if ui.button("Rename        F2").clicked() {
+            if self.menu_item(ui, "Rename", keymap::Command::Rename).clicked() {
                 self.actions.push(Action::Rename);
                 ui.close();
             }
-            if ui.button("Delete        Del").clicked() {
+            if self.menu_item(ui, "Delete", keymap::Command::Delete).clicked() {
                 self.actions.push(Action::Delete { permanent: false });
                 ui.close();
             }
             ui.separator();
-            if ui.button("New folder   Ctrl+Shift+N").clicked() {
+            if self.menu_item(ui, "New folder", keymap::Command::NewFolder).clicked() {
                 self.actions.push(Action::NewFolder(dir));
                 ui.close();
             }
@@ -3891,32 +4338,59 @@ impl App {
     }
 
     /// "Sort by" submenu for `dir`.
+    /// A menu button that shows the command's current shortcut.
+    fn menu_item(&self, ui: &mut Ui, label: &str, c: keymap::Command) -> egui::Response {
+        ui.add(egui::Button::new(label).shortcut_text(self.keymap.label(c)))
+    }
+
     fn sort_menu(&mut self, ui: &mut Ui, dir: &Path) {
-        let cur_sort = self.sort_for(dir);
+        let cur = self.sort_for(dir);
         ui.menu_button("Sort by", |ui| {
             ui.label(RichText::new("This folder").small().weak());
-            for (k, label) in [
-                (SortKey::Name, "Name"),
-                (SortKey::Modified, "Date modified"),
-                (SortKey::Created, "Date created"),
-                (SortKey::Kind, "Type"),
-                (SortKey::Size, "Size"),
-            ] {
-                let arrow = match (cur_sort.key == k, cur_sort.ascending) {
-                    (true, true) => "  (A to Z)",
-                    (true, false) => "  (Z to A)",
-                    _ => "",
+            for k in SortKey::ALL {
+                let arrow = if cur.key == k {
+                    format!("  ({})", k.direction(cur.ascending))
+                } else {
+                    String::new()
                 };
                 if ui
-                    .selectable_label(cur_sort.key == k, format!("{label}{arrow}"))
+                    .selectable_label(cur.key == k, format!("{}{arrow}", k.label()))
                     .clicked()
                 {
                     self.actions.push(Action::SortIn(dir.to_path_buf(), k));
                 }
             }
             ui.separator();
+            ui.label(RichText::new("Then by").small().weak())
+                .on_hover_text("Orders items that tie on the levels above. Shift+click a column title in Details does the same.");
+            for k in SortKey::ALL.into_iter().filter(|k| *k != cur.key) {
+                let level = cur.level_of(k);
+                let text = match level {
+                    Some((n, asc)) => format!(
+                        "{n}. {}  ({})",
+                        k.label(),
+                        k.direction(asc)
+                    ),
+                    None => k.label().to_owned(),
+                };
+                let r = ui.selectable_label(level.is_some(), text);
+                if r.clicked() {
+                    self.actions.push(Action::SortThen(dir.to_path_buf(), k));
+                }
+                if level.is_some() && r.secondary_clicked() {
+                    self.actions.push(Action::SortDrop(dir.to_path_buf(), k));
+                }
+            }
+            if cur.then.iter().any(|t| t.is_some()) {
+                if ui.button("Clear further levels").clicked() {
+                    for k in SortKey::ALL {
+                        self.actions.push(Action::SortDrop(dir.to_path_buf(), k));
+                    }
+                }
+            }
+            ui.separator();
             if ui
-                .add_enabled(cur_sort != self.sort || !self.folder_sorts.is_empty(), egui::Button::new("Use for all folders"))
+                .add_enabled(cur != self.sort || !self.folder_sorts.is_empty(), egui::Button::new("Use for all folders"))
                 .clicked()
             {
                 self.actions.push(Action::SortAll(dir.to_path_buf()));
@@ -4041,12 +4515,14 @@ impl App {
         } else {
             ui.visuals().weak_text_color()
         };
-        let cur = self.sort_for(&self.current_dir());
-        let sorted = cur.key == key;
+        let dir = self.current_dir();
+        let cur = self.sort_for(&dir);
+        let level = cur.level_of(key);
+        let sorted = level.is_some();
         let (anchor, pos) = if right {
             (
                 Align2::RIGHT_CENTER,
-                r.right_center() - vec2(if sorted { 18.0 } else { 6.0 }, 0.0),
+                r.right_center() - vec2(if sorted { 24.0 } else { 6.0 }, 0.0),
             )
         } else {
             (Align2::LEFT_CENTER, r.left_center() + vec2(4.0, 0.0))
@@ -4058,9 +4534,9 @@ impl App {
             FontId::proportional(12.0),
             col,
         );
-        if sorted {
+        if let Some((n, asc)) = level {
             let c = tr.right_center() + vec2(8.0, 0.0);
-            let pts = if cur.ascending {
+            let pts = if asc {
                 vec![c + vec2(-3.5, 2.0), c + vec2(3.5, 2.0), c + vec2(0.0, -2.5)]
             } else {
                 vec![
@@ -4069,11 +4545,27 @@ impl App {
                     c + vec2(0.0, 2.5),
                 ]
             };
+            let pc = if n == 1 { col } else { col.gamma_multiply(0.6) };
             ui.painter()
-                .add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+                .add(egui::Shape::convex_polygon(pts, pc, Stroke::NONE));
+            if cur.then.iter().any(|t| t.is_some()) {
+                ui.painter().text(
+                    c + vec2(6.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    n.to_string(),
+                    FontId::proportional(9.5),
+                    pc,
+                );
+            }
         }
+        let resp = resp.on_hover_text("Click to sort, Shift+click to add as a further sort level");
         if resp.clicked() {
-            self.actions.push(Action::SortBy(key));
+            let shift = ui.input(|i| i.modifiers.shift);
+            self.actions.push(if shift {
+                Action::SortThen(dir, key)
+            } else {
+                Action::SortIn(dir, key)
+            });
         }
     }
 
@@ -4324,21 +4816,40 @@ fn name_prompt(ui: &mut Ui, name: &mut String, focus: &mut bool) -> (bool, bool)
 
 fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
     use std::cmp::Ordering;
+    let levels = sort.levels();
+    let n = levels.len();
+    // A date that is not the last level groups by calendar day, otherwise
+    // "by date, then by name" would never get to the names.
+    let offset = jiff::tz::TimeZone::system()
+        .to_offset(jiff::Timestamp::now())
+        .seconds() as i64;
+    let day = |t: Option<std::time::SystemTime>| {
+        t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| (d.as_secs() as i64 + offset).div_euclid(86_400))
+    };
     idx.sort_by(|&a, &b| {
         let (x, y) = (&entries[a], &entries[b]);
         let dirs = y.is_dir.cmp(&x.is_dir);
         if dirs != Ordering::Equal {
             return dirs;
         }
-        let o = match sort.key {
-            SortKey::Name => fs::natural_cmp(&x.name_lower, &y.name_lower),
-            SortKey::Modified => x.modified.cmp(&y.modified),
-            SortKey::Created => x.created.cmp(&y.created),
-            SortKey::Size => x.size.cmp(&y.size),
-            SortKey::Kind => fs::kind_label(x).cmp(&fs::kind_label(y)),
+        for (i, &(key, asc)) in levels.iter().enumerate() {
+            let last = i + 1 == n;
+            let o = match key {
+                SortKey::Name => fs::natural_cmp(&x.name_lower, &y.name_lower),
+                SortKey::Modified if last => x.modified.cmp(&y.modified),
+                SortKey::Modified => day(x.modified).cmp(&day(y.modified)),
+                SortKey::Created if last => x.created.cmp(&y.created),
+                SortKey::Created => day(x.created).cmp(&day(y.created)),
+                SortKey::Size => x.size.cmp(&y.size),
+                SortKey::Kind => fs::kind_label(x).cmp(&fs::kind_label(y)),
+            };
+            let o = if asc { o } else { o.reverse() };
+            if o != Ordering::Equal {
+                return o;
+            }
         }
-        .then_with(|| fs::natural_cmp(&x.name_lower, &y.name_lower));
-        if sort.ascending { o } else { o.reverse() }
+        fs::natural_cmp(&x.name_lower, &y.name_lower)
     });
 }
 
@@ -4711,6 +5222,8 @@ impl eframe::App for App {
                 }
             });
         self.dialogs(&ctx);
+        self.settings_window(&ctx);
+        self.quick_look_overlay(&ctx);
         if self.custom_titlebar {
             // No system frame: draw a hairline border so the window has an edge.
             ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("frame")))
@@ -4737,7 +5250,55 @@ impl eframe::App for App {
     /// Tab switches panes in the split view. Take it before egui uses it to
     /// move keyboard focus between widgets.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !self.split || self.dialog.is_some() || ctx.memory(|m| m.focused().is_some()) {
+        // Settings is waiting for a new shortcut: take the next key press.
+        if let Some(cmd) = self.settings.as_ref().and_then(|s| s.capture) {
+            let hit = raw.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !keymap::is_modifier(*key) => Some((*key, *modifiers)),
+                _ => None,
+            });
+            raw.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                )
+            });
+            // Ctrl+C/X/V arrive as clipboard events, not keys.
+            if let Some((key, m)) = hit {
+                if let Some(st) = self.settings.as_mut() {
+                    st.capture = None;
+                }
+                if key != Key::Escape {
+                    let sc = keymap::Shortcut::from_event(key, m);
+                    if sc.types_text() {
+                        self.status = Some((
+                            format!("{} would type text; add Ctrl or Alt", sc.label()),
+                            true,
+                        ));
+                    } else {
+                        let taken = self.keymap.bind(cmd, sc);
+                        let msg = if taken.is_empty() {
+                            format!("{} now does \"{}\"", sc.label(), cmd.label())
+                        } else {
+                            let from: Vec<&str> = taken.iter().map(|c| c.label()).collect();
+                            format!("{} moved from \"{}\" to \"{}\"", sc.label(), from.join(", "), cmd.label())
+                        };
+                        self.status = Some((msg, false));
+                    }
+                }
+            }
+            return;
+        }
+        if !self.split
+            || self.dialog.is_some()
+            || self.settings.is_some()
+            || self.quick_look.is_some()
+            || ctx.memory(|m| m.focused().is_some())
+        {
             return;
         }
         let mut tab = false;
@@ -4784,6 +5345,7 @@ impl eframe::App for App {
             collapsed: self.collapsed.iter().cloned().collect(),
             folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),
             folder_sorts: self.folder_sorts.clone(),
+            shortcuts: self.keymap.overrides(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
     }

@@ -7,11 +7,13 @@ mod filter;
 mod fs;
 mod icons;
 mod info;
+mod keymap;
 #[cfg(target_os = "linux")]
 mod linux;
 mod loader;
 mod ops;
 mod preview;
+mod quicklook;
 mod search;
 mod shell;
 mod theme;

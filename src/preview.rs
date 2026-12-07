@@ -23,6 +23,12 @@ pub struct Preview {
     key: Option<(PathBuf, Option<SystemTime>)>,
     text: Option<TextState>,
     image_uri: Option<String>,
+    pdf: Option<PdfState>,
+}
+
+enum PdfState {
+    Loading(Receiver<Option<egui::ColorImage>>),
+    Ready(Option<egui::TextureHandle>),
 }
 
 pub fn is_image(name: &str) -> bool {
@@ -33,7 +39,7 @@ pub fn is_image(name: &str) -> bool {
     )
 }
 
-fn ext_of(name: &str) -> String {
+pub fn ext_of(name: &str) -> String {
     Path::new(name)
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -41,7 +47,7 @@ fn ext_of(name: &str) -> String {
 }
 
 /// Extensions we never try to show as text, to save a pointless read.
-fn is_known_binary(name: &str) -> bool {
+pub fn is_known_binary(name: &str) -> bool {
     matches!(
         ext_of(name).as_str(),
         "exe"
@@ -80,8 +86,13 @@ fn is_known_binary(name: &str) -> bool {
 
 /// Reads the start of a file and returns it as text, or None if it looks binary.
 pub fn read_text_prefix(path: &Path) -> Option<String> {
+    read_text(path, TEXT_BYTES)
+}
+
+/// Reads up to `limit` bytes of a file as text, or None if it looks binary.
+pub fn read_text(path: &Path, limit: usize) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; TEXT_BYTES];
+    let mut buf = vec![0u8; limit];
     let mut n = 0;
     while n < buf.len() {
         match f.read(&mut buf[n..]) {
@@ -107,7 +118,7 @@ pub fn read_text_prefix(path: &Path) -> Option<String> {
 
 /// A `file://` uri the egui file loader resolves on every platform. On Windows
 /// it needs a third slash before the drive letter, or `C:` is read as a host.
-fn file_uri(path: &Path) -> String {
+pub fn file_uri(path: &Path) -> String {
     if cfg!(windows) {
         format!("file:///{}", path.display())
     } else {
@@ -121,8 +132,18 @@ impl Preview {
             ctx.forget_image(&uri);
         }
         self.text = None;
+        self.pdf = None;
         self.key = Some((e.path.clone(), e.modified));
-        if is_image(&e.name) {
+        if crate::quicklook::is_pdf(&e.name) && !e.is_dir {
+            let (tx, rx) = bounded(1);
+            let path = e.path.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::quicklook::pdf_thumbnail(&path, 640.0));
+                ctx.request_repaint();
+            });
+            self.pdf = Some(PdfState::Loading(rx));
+        } else if is_image(&e.name) {
             if e.size <= MAX_IMAGE_BYTES {
                 self.image_uri = Some(file_uri(&e.path));
             }
@@ -147,6 +168,33 @@ impl Preview {
             if let Ok(t) = rx.try_recv() {
                 self.text = Some(TextState::Ready(t));
             }
+        }
+        if let Some(PdfState::Loading(rx)) = &self.pdf {
+            if let Ok(img) = rx.try_recv() {
+                let tex = img.map(|img| {
+                    ui.ctx()
+                        .load_texture(format!("pdf-thumb-{}", e.path.display()), img, egui::TextureOptions::LINEAR)
+                });
+                self.pdf = Some(PdfState::Ready(tex));
+            }
+        }
+        match &self.pdf {
+            Some(PdfState::Loading(_)) => {
+                ui.vertical_centered(|ui| ui.spinner());
+                return;
+            }
+            Some(PdfState::Ready(Some(tex))) => {
+                let s = tex.resolution_vec2();
+                let w = ui.available_width().min(ui.available_height() * s.x / s.y);
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Image::new((tex.id(), egui::vec2(w, w * s.y / s.x))).corner_radius(3.0),
+                    )
+                    .on_hover_text("Space shows all pages");
+                });
+                return;
+            }
+            _ => {}
         }
         if let Some(uri) = &self.image_uri {
             ui.vertical_centered(|ui| {
