@@ -13,7 +13,7 @@ Contents
 1. [The window](#1-the-window)
 2. [Moving around](#2-moving-around), including the sidebar from the keyboard
    - [The command palette (Ctrl+K)](#2b-the-command-palette-ctrlk)
-3. [Columns and Details layouts](#3-columns-and-details-layouts)
+3. [Columns, Details and Thumbnails layouts](#3-columns-details-and-thumbnails-layouts)
 4. [Sorting, including sorting within a sort](#4-sorting)
 5. [Filtering and searching](#5-filtering-and-searching)
 6. [Full-screen preview (Space)](#6-full-screen-preview-space)
@@ -128,24 +128,69 @@ the keyboard way to reach anything that otherwise lives in a menu:
 
 Try `sort date`, `only pict`, `color red`, `theme light` or `downl`.
 
-## 3. Columns and Details layouts
+## 3. Columns, Details and Thumbnails layouts
 
 ![Details layout, sorted by date and then by type](img/02-details.png)
 
 - **Columns** (Ctrl+1) is the Miller-column layout.
 - **Details** (Ctrl+2) is one folder as a table, like Windows Explorer.
+- **Thumbnails** (Ctrl+3) is one folder as a grid of big pictures (see below).
 
 Each layout can show extra fields next to names: Date modified, Date created, Type
 and Size. Pick them in **⋯ → Fields**. Columns and Details remember their own set.
 
+### Thumbnails
+
+![Thumbnails layout](img/22-thumbnails.png)
+
+Images and PDFs show a picture of themselves without pressing Space:
+
+- In **Columns** and **Details**, a small picture replaces the icon of every image and
+  PDF. Turn this off in **Settings (F1) → General → Thumbnails**.
+- The **Thumbnails** layout (Ctrl+3, or the grid button in the toolbar) shows big
+  ones. On Windows, videos, Office files and RAW photos get thumbnails too, when
+  Windows can make them.
+- **Change the size** with **Ctrl+mouse wheel**, **Ctrl+Plus / Ctrl+Minus**, or the
+  **Size** slider above the grid (also in Settings).
+- Arrows move through the grid: Left/Right one item, Up/Down one row. Enter opens,
+  Backspace goes to the parent folder. Everything else (selecting, copying, the
+  right-click menu, drag and drop) works as in the other layouts.
+
+Pictures are made in the background, a few at a time, starting with what is on
+screen, and kept for as long as you scroll around, so big folders stay quick.
+
 ## 4. Sorting
 
-Sorting belongs to a folder: when you sort a folder, only that folder changes, and
-CircleBack remembers it the next time you open it. Folders you never sorted use the
-default order.
+![The sort menu (Ctrl+Shift+S)](img/23-sort-menu.png)
 
-- **Change the sort:** right-click empty space in a column (or open **⋯**) and use
-  **Sort by**, or in Details click a column title. Clicking the same title again
+The **Sort** button in the toolbar always shows the current order (**Sort: Name**;
+a **+** means there are further levels). Click it, or press **Ctrl+Shift+S** from
+anywhere, to open the sort menu. Every line has a letter:
+
+| Key in the sort menu | Does |
+|---|---|
+| N / D / C / T / S | Sort by Name / Date modified / Date created / Type / Size (again: reverse) |
+| Shift+D / C / T / S | Add "then by" that field (the menu stays open) |
+| X | Drop the extra levels |
+| A | Use this order for all folders |
+| G | Switch the setting below |
+| Up/Down, Enter, Esc | Move, choose, close |
+
+The toolbar button is also reachable from the keyboard: **Alt+Up** goes to the top
+bar, then Left/Right to the button and Enter.
+
+**This folder only, or all folders?** By default sorting belongs to a folder: when
+you sort a folder, only that folder changes, and CircleBack remembers it the next
+time you open it. Folders you never sorted use the default order. If you'd rather
+have one order everywhere, choose **Settings (F1) → General → Sorting → All
+folders** (or press G in the sort menu). Then any change of sort applies to every
+folder.
+
+![Settings, General page](img/24-settings-general.png)
+
+- **Change the sort:** the Sort button or Ctrl+Shift+S as above; right-click empty
+  space in a column (or open **⋯**) and use **Sort by**; or in Details click a
+  column title. Clicking the same title again
   flips the direction. Names and types start A to Z, dates newest first, sizes
   largest first.
 - **Sort within a sort:** in **Sort by → Then by**, pick a second (and third) level,
@@ -158,8 +203,9 @@ default order.
 - **Use for all folders:** in **Sort by**, makes this folder's order the default and
   forgets the per-folder choices.
 
-**Keys:** Ctrl+Shift+1 sorts by name, Ctrl+Shift+2 by date, Ctrl+Shift+3 by type,
-Ctrl+Shift+4 by size; pressing it again reverses the order. The palette (Ctrl+K,
+**Keys:** Ctrl+Shift+S opens the sort menu. Ctrl+Shift+1 sorts by name, Ctrl+Shift+2
+by date, Ctrl+Shift+3 by type, Ctrl+Shift+4 by size; pressing it again reverses the
+order. The palette (Ctrl+K,
 type `sort` or `then by`) does everything else.
 
 Folders are always listed before files.
@@ -398,6 +444,9 @@ knows it (open it once in Explorer or with `net use`).
 
 Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
 
+- **General:** whether sorting applies to one folder or all folders, thumbnails
+  (small pictures in the lists, size in the Thumbnails layout), hidden files, git
+  status, searches in a new tab, and whether the terminal follows the folder.
 - **Keyboard shortcuts:** every command and its keys. Click **+** and press the new
   key combination to add one (Esc cancels). Click a key to remove it. **Reset**
   restores one command; **Reset all** restores everything. If a key already belongs
@@ -406,6 +455,8 @@ Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
 - The list at the bottom shows the few keys that can't be changed (arrows, Enter,
   Esc, Backspace, Tab, typing, and Ctrl+C/X/V).
 - **Help and guide:** a link to this guide and some quick tips.
+
+Ctrl+Tab moves between the three pages.
 
 **Default file manager (Windows):** on the Help and guide page of Settings, tick
 **Open folders in CircleBack instead of File Explorer**. Folders you open from the
@@ -437,7 +488,8 @@ to get the standard Windows title bar with Snap Layouts).
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Split view on/off | Ctrl+Shift+E |
 | Copy / Move to other pane | F5 / F6 (split view) |
-| Columns / Details layout | Ctrl+1 / Ctrl+2 |
+| Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
+| Bigger / smaller thumbnails | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel (Thumbnails layout) |
 | Preview pane on/off | Alt+P |
 | Show hidden files | Ctrl+H |
 | Select all | Ctrl+A |
@@ -450,6 +502,7 @@ to get the standard Windows title bar with Snap Layouts).
 | Selection mode | Ctrl+M |
 | Select by pattern / invert selection | Ctrl+S / Ctrl+Shift+I |
 | Batch rename | F2 with several items selected |
+| Sort menu | Ctrl+Shift+S |
 | Sort by name / date / type / size | Ctrl+Shift+1 / 2 / 3 / 4 |
 | Settings | F1, Ctrl+, |
 

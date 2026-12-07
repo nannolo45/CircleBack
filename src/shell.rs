@@ -160,6 +160,68 @@ mod imp {
         }
     }
 
+    /// The shell's own thumbnail (videos, Office files, RAW photos...), at
+    /// most `px` pixels on its longer side. None when there is only an icon.
+    pub fn thumbnail(path: &Path, px: u32) -> Option<IconImage> {
+        use windows::Win32::Foundation::SIZE;
+        use windows::Win32::UI::Shell::{
+            IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+        };
+        let w = wide(path.as_os_str());
+        unsafe {
+            let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
+            let size = SIZE { cx: px as i32, cy: px as i32 };
+            let hbm = f.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+            let img = bitmap_rgba(hbm);
+            let _ = DeleteObject(HGDIOBJ(hbm.0));
+            img
+        }
+    }
+
+    unsafe fn bitmap_rgba(hbm: windows::Win32::Graphics::Gdi::HBITMAP) -> Option<IconImage> {
+        unsafe {
+            let mut bm = BITMAP::default();
+            if GetObjectW(HGDIOBJ(hbm.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void)) == 0 {
+                return None;
+            }
+            let (w, h) = (bm.bmWidth as usize, bm.bmHeight.unsigned_abs() as usize);
+            if w == 0 || h == 0 {
+                return None;
+            }
+            let mut bi = BITMAPINFO::default();
+            bi.bmiHeader = BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let mut buf = vec![0u8; w * h * 4];
+            let dc = CreateCompatibleDC(None);
+            let lines = GetDIBits(dc, hbm, 0, h as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+            let _ = DeleteDC(dc);
+            if lines == 0 {
+                return None;
+            }
+            let has_alpha = buf.chunks_exact(4).any(|p| p[3] != 0);
+            for p in buf.chunks_exact_mut(4) {
+                p.swap(0, 2);
+                if !has_alpha {
+                    p[3] = 255;
+                } else if p[3] != 0 && p[3] != 255 {
+                    // Shell bitmaps are premultiplied.
+                    let a = p[3] as u32;
+                    for c in &mut p[..3] {
+                        *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                    }
+                }
+            }
+            Some(IconImage { width: w, height: h, rgba: buf })
+        }
+    }
+
     /// PIDLs for a set of items that share one parent folder.
     struct Items {
         pidls: Vec<*mut ITEMIDLIST>,
@@ -391,6 +453,9 @@ mod imp {
     pub fn icon(_path: &Path, _is_dir: bool, _generic: bool) -> Option<IconImage> {
         None
     }
+    pub fn thumbnail(_path: &Path, _px: u32) -> Option<IconImage> {
+        None
+    }
     pub fn context_menu(_hwnd: isize, _paths: &[PathBuf]) -> Result<(), String> {
         Err("not available on this platform".into())
     }
@@ -441,7 +506,7 @@ pub const NATIVE: bool = cfg!(windows);
 
 pub use imp::{
     context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with,
-    properties,
+    properties, thumbnail,
 };
 
 /// Folders that get their own icon.

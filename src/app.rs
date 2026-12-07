@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use egui::{Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, Ui, vec2};
+use egui::{Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::clipboard;
@@ -28,6 +28,8 @@ use crate::shell;
 use crate::theme::{self, Glyph, Palette, ThemeChoice, paint_glyph};
 
 const ROW_H: f32 = 26.0;
+const MIN_THUMB: f32 = 56.0;
+const MAX_THUMB: f32 = 400.0;
 /// Horizontal inset of a row's highlight and click area.
 const ROW_INSET: f32 = 8.0;
 /// Empty rows below the last item, so there is always blank space to click.
@@ -40,6 +42,8 @@ pub enum ViewMode {
     #[default]
     Columns,
     Details,
+    /// Big thumbnails in a grid.
+    Grid,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -291,6 +295,12 @@ struct Persisted {
     /// Git badges on icons.
     git_status: bool,
     term_follow: bool,
+    /// Sorting changes every folder instead of only the one in front.
+    sort_global: bool,
+    /// Thumbnail size in the Thumbnails layout, in points.
+    thumb_size: f32,
+    /// Small thumbnails in place of icons in the lists.
+    list_thumbs: bool,
     last_active_tab: usize,
     theme: ThemeChoice,
     accent: usize,
@@ -336,6 +346,9 @@ impl Default for Persisted {
             starred: Vec::new(),
             git_status: true,
             term_follow: true,
+            sort_global: false,
+            thumb_size: 128.0,
+            list_thumbs: true,
             collapsed: Vec::new(),
             folder_colors: Vec::new(),
             folder_sorts: Vec::new(),
@@ -488,6 +501,9 @@ enum Action {
     Up,
     Refresh,
     SetView(ViewMode),
+    /// Multiply the thumbnail size.
+    ThumbSize(f32),
+    ToggleListThumbs,
     ToggleHidden,
     GlobalSearch,
     Undo,
@@ -507,6 +523,8 @@ enum Action {
     FocusZone(Zone),
     ShowRecent,
     ToggleInfo,
+    SortPicker,
+    SetSortGlobal(bool),
     ToggleTerminal,
     FocusTerminal,
     ShowStarred,
@@ -621,6 +639,15 @@ pub struct App {
     /// Keys and text typed into the terminal, taken from the input.
     term_input: Vec<egui::Event>,
     term_rect: Option<Rect>,
+    thumbs: crate::thumbs::Thumbs,
+    thumb_size: f32,
+    list_thumbs: bool,
+    /// Tiles per row in the Thumbnails layout, and rows on screen (last frame).
+    grid_cols: usize,
+    grid_rows: usize,
+    sort_global: bool,
+    /// The sort menu (Ctrl+Shift+S): highlighted row.
+    sort_picker: Option<usize>,
     /// The right pane shows all details (F11) instead of a big preview.
     info_mode: bool,
     /// The folder in front and since when (it counts as visited after a moment).
@@ -783,13 +810,32 @@ enum GlobalAct {
     Close,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    #[default]
+    General,
+    Keys,
+    Help,
+}
+
+/// Choices on the General page, copied in and applied after drawing.
+struct General {
+    sort_global: bool,
+    list_thumbs: bool,
+    thumb_size: f32,
+    show_hidden: bool,
+    git: bool,
+    search_new_tab: bool,
+    term_follow: bool,
+}
+
 /// The Settings window.
 #[derive(Default)]
 struct Settings {
     /// Waiting for a key press to bind to this command.
     capture: Option<keymap::Command>,
     filter: String,
-    help: bool,
+    page: SettingsPage,
     /// Whether CircleBack is the default file manager (Windows), once checked.
     default_fm: Option<bool>,
 }
@@ -904,6 +950,13 @@ impl App {
             show_term: false,
             term_focus: false,
             term_follow: persisted.term_follow,
+            sort_global: persisted.sort_global,
+            thumbs: crate::thumbs::Thumbs::new(&ctx),
+            thumb_size: if persisted.thumb_size > 0.0 { persisted.thumb_size.clamp(MIN_THUMB, MAX_THUMB) } else { 128.0 },
+            list_thumbs: persisted.list_thumbs,
+            grid_cols: 1,
+            grid_rows: 1,
+            sort_picker: None,
             term_error: None,
             term_input: Vec::new(),
             term_rect: None,
@@ -1122,7 +1175,7 @@ impl App {
     fn activate(&mut self, col: usize, path: PathBuf, is_dir: bool) {
         if is_dir {
             self.select(col, path, true);
-            if self.view == ViewMode::Details {
+            if self.view != ViewMode::Columns {
                 self.back.push(self.columns[col].dir.clone());
                 self.forward.clear();
             }
@@ -1166,7 +1219,7 @@ impl App {
 
     fn go_up(&mut self) {
         if self.active > 0 {
-            if self.view == ViewMode::Details {
+            if self.view != ViewMode::Columns {
                 self.back.push(self.current_dir());
                 self.forward.clear();
             }
@@ -1326,6 +1379,9 @@ impl App {
     }
 
     fn page_rows(&self) -> usize {
+        if self.view == ViewMode::Grid {
+            return (self.grid_rows.saturating_sub(1).max(1)) * self.grid_cols.max(1);
+        }
         ((self.columns[self.active].last_view_h / ROW_H) as usize)
             .saturating_sub(1)
             .max(1)
@@ -1562,6 +1618,22 @@ impl App {
                 self.ring = None;
                 self.side_focus = None;
             }
+            Action::SortPicker => {
+                self.sort_picker = if self.sort_picker.is_some() { None } else { Some(0) };
+            }
+            Action::SetSortGlobal(g) => {
+                self.sort_global = g;
+                if g {
+                    // Start from the order of the folder in front.
+                    let d = self.current_dir();
+                    self.sort = self.sort_for(&d);
+                    self.folder_sorts.clear();
+                }
+                self.status = Some((
+                    if g { "Sorting now applies to all folders".to_owned() } else { "Sorting now applies to the folder in front only".to_owned() },
+                    false,
+                ));
+            }
             Action::ToggleInfo => {
                 if !self.show_preview {
                     self.show_preview = true;
@@ -1644,6 +1716,14 @@ impl App {
                 self.counts.clear();
                 self.status = Some(("Refreshed".to_owned(), false));
             }
+            Action::ThumbSize(f) => {
+                self.thumb_size = (self.thumb_size * f).clamp(MIN_THUMB, MAX_THUMB).round();
+                self.columns[self.active].scroll_to_sel = true;
+                if self.view != ViewMode::Grid {
+                    self.view = ViewMode::Grid;
+                }
+            }
+            Action::ToggleListThumbs => self.list_thumbs = !self.list_thumbs,
             Action::SetView(v) => {
                 self.view = v;
                 self.scroll_columns_to_active = true;
@@ -1666,6 +1746,13 @@ impl App {
                     }
                     _ => unreachable!(),
                 };
+                if self.sort_global {
+                    // Setting: sorting changes every folder.
+                    self.sort = new;
+                    self.folder_sorts.clear();
+                    self.status = Some((format!("All folders sorted by {}", new.describe()), false));
+                    return;
+                }
                 // Sorting applies to one folder only, and is remembered for it.
                 self.status = Some((format!("Sorted by {}", new.describe()), false));
                 self.folder_sorts.retain(|(p, _)| p != &dir);
@@ -2498,7 +2585,7 @@ impl App {
     fn fields_for_view(&mut self) -> &mut Vec<Field> {
         match self.view {
             ViewMode::Columns => &mut self.miller_fields,
-            ViewMode::Details => &mut self.details_fields,
+            ViewMode::Details | ViewMode::Grid => &mut self.details_fields,
         }
     }
 
@@ -2799,6 +2886,10 @@ impl App {
             self.global_bar_keys(ctx);
             return;
         }
+        if self.sort_picker.is_some() {
+            self.sort_picker_keys(ctx);
+            return;
+        }
         if !text_focused && self.conflict_keys(ctx) {
             return;
         }
@@ -2850,6 +2941,7 @@ impl App {
                     C::ToggleSplit => Action::ToggleSplit,
                     C::ColumnsView => Action::SetView(ViewMode::Columns),
                     C::DetailsView => Action::SetView(ViewMode::Details),
+                    C::GridView => Action::SetView(ViewMode::Grid),
                     C::TogglePreview => Action::TogglePreview,
                     C::InfoPanel => Action::ToggleInfo,
                     C::Terminal => Action::ToggleTerminal,
@@ -2892,6 +2984,7 @@ impl App {
                     C::Forward => Action::Forward,
                     C::Up => Action::Up,
                     C::ToggleStar => Action::ToggleStar,
+                    C::SortMenu => Action::SortPicker,
                     C::ToggleMark => Action::MarkCursor { advance: false },
                     C::MarkAndDown => Action::MarkCursor { advance: true },
                     C::SelectionMode => Action::ToggleSelectionMode,
@@ -2920,6 +3013,14 @@ impl App {
         }
 
         let page = self.page_rows();
+        // Thumbnails layout: Up/Down move a whole row, Left/Right one tile.
+        let grid = self.view == ViewMode::Grid && self.search.is_none();
+        let gcols = if grid { self.grid_cols.max(1) as isize } else { 1 };
+        let row_start = !grid
+            || self
+                .column_view(self.active)
+                .and_then(|v| v.sel_pos)
+                .is_none_or(|p| p % gcols as usize == 0);
         let mut acts = Vec::new();
         let mut moves: Vec<isize> = Vec::new();
         let mut range_moves: Vec<isize> = Vec::new();
@@ -2940,9 +3041,28 @@ impl App {
             copy |= i.consume_key(Modifiers::COMMAND, Key::C);
             cut |= i.consume_key(Modifiers::COMMAND, Key::X);
             paste |= i.consume_key(Modifiers::COMMAND, Key::V);
+            if grid {
+                for (key, f) in [(Key::Plus, 1.25), (Key::Equals, 1.25), (Key::Minus, 0.8)] {
+                    if i.consume_key(Modifiers::COMMAND, key) {
+                        acts.push(Action::ThumbSize(f));
+                    }
+                }
+                if i.consume_key(Modifiers::SHIFT, Key::ArrowRight) {
+                    range_moves.push(1);
+                }
+                if i.consume_key(Modifiers::SHIFT, Key::ArrowLeft) {
+                    range_moves.push(-1);
+                }
+                if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                    moves.push(1);
+                }
+                if !row_start && i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                    moves.push(-1);
+                }
+            }
             for (key, step) in [
-                (Key::ArrowDown, 1),
-                (Key::ArrowUp, -1),
+                (Key::ArrowDown, gcols),
+                (Key::ArrowUp, -gcols),
                 (Key::PageDown, page as isize),
                 (Key::PageUp, -(page as isize)),
                 (Key::Home, isize::MIN),
@@ -2953,10 +3073,10 @@ impl App {
                 }
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                moves.push(1);
+                moves.push(gcols);
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                moves.push(-1);
+                moves.push(-gcols);
             }
             if i.consume_key(Modifiers::NONE, Key::PageDown) {
                 moves.push(page as isize);
@@ -3134,6 +3254,7 @@ impl App {
                     for (g, v, tip) in [
                         (Glyph::Columns, ViewMode::Columns, "Columns (Ctrl+1)"),
                         (Glyph::Details, ViewMode::Details, "Details (Ctrl+2)"),
+                        (Glyph::Grid, ViewMode::Grid, "Thumbnails (Ctrl+3)"),
                     ] {
                         let on = self.view == v;
                         let r = small_toggle(ui, &pal, g, on).on_hover_text(tip);
@@ -3143,6 +3264,30 @@ impl App {
                         }
                     }
                 });
+            ui.add_space(4.0);
+            // Sort: always visible, shows the current order.
+            let cur = self.sort_for(&dir);
+            let sort_txt = match cur.key {
+                SortKey::Name => "Name",
+                SortKey::Modified => "Modified",
+                SortKey::Created => "Created",
+                SortKey::Kind => "Type",
+                SortKey::Size => "Size",
+            };
+            let more_levels = if cur.then.iter().any(|t| t.is_some()) { " +" } else { "" };
+            let r = ui
+                .add(
+                    egui::Button::new(RichText::new(format!("Sort: {sort_txt}{more_levels}")).size(12.0).color(pal.text))
+                        .fill(pal.field)
+                        .stroke(Stroke::new(1.0, pal.border))
+                        .corner_radius(6.0)
+                        .min_size(vec2(64.0, 28.0)),
+                )
+                .on_hover_text(format!("{} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
+            self.ring_reg(Zone::Top, r.rect, Action::SortPicker);
+            if r.clicked() {
+                self.actions.push(Action::SortPicker);
+            }
             ui.add_space(4.0);
             let r = icon_button(ui, &pal, Glyph::Split, true, self.split)
                 .on_hover_text(format!("Split view ({})", self.keymap.label(keymap::Command::ToggleSplit)));
@@ -3175,7 +3320,7 @@ impl App {
         ui.menu_button("Fields", |ui| {
             let fields = match self.view {
                 ViewMode::Columns => self.miller_fields.clone(),
-                ViewMode::Details => self.details_fields.clone(),
+                ViewMode::Details | ViewMode::Grid => self.details_fields.clone(),
             };
             ui.label(RichText::new("Shown in this layout").small().weak());
             for f in Field::ALL {
@@ -4035,6 +4180,8 @@ impl App {
         add("Go to", "Type a path".into(), k(C::EditPath), vec![Action::EditPath]);
         add("Go to", "Sidebar".into(), k(C::FocusSidebar), vec![Action::FocusSidebar]);
         add("View", if self.info_mode { "Info panel off (big preview)".into() } else { "Info panel: photo and audio details".into() }, k(C::InfoPanel), vec![Action::ToggleInfo]);
+        add("Sort", "Sort menu…".into(), k(C::SortMenu), vec![Action::SortPicker]);
+        add("Sort", if self.sort_global { "Sort only the folder in front".into() } else { "Sort all folders the same way".into() }, String::new(), vec![Action::SetSortGlobal(!self.sort_global)]);
         add("View", if self.show_term { "Hide the terminal".into() } else { "Terminal panel".into() }, k(C::Terminal), vec![Action::ToggleTerminal]);
         add("Go to", "Recent files and folders".into(), String::new(), vec![Action::ShowRecent]);
         add("Go to", "Starred".into(), String::new(), vec![Action::ShowStarred]);
@@ -4045,12 +4192,16 @@ impl App {
         // Layout and look.
         add("View", "Columns layout".into(), k(C::ColumnsView), vec![Action::SetView(ViewMode::Columns)]);
         add("View", "Details layout".into(), k(C::DetailsView), vec![Action::SetView(ViewMode::Details)]);
+        add("View", "Thumbnails layout".into(), k(C::GridView), vec![Action::SetView(ViewMode::Grid)]);
+        add("View", "Larger thumbnails".into(), "Ctrl+Plus".into(), vec![Action::ThumbSize(1.25)]);
+        add("View", "Smaller thumbnails".into(), "Ctrl+Minus".into(), vec![Action::ThumbSize(0.8)]);
+        add("View", if self.list_thumbs { "Hide small thumbnails in lists".into() } else { "Show small thumbnails in lists".into() }, String::new(), vec![Action::ToggleListThumbs]);
         add("View", if self.show_preview { "Hide preview pane".into() } else { "Show preview pane".into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
         add("View", if self.split { "Close split view".into() } else { "Split view".into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
         add("View", if self.show_hidden { "Hide hidden files".into() } else { "Show hidden files".into() }, k(C::ToggleHidden), vec![Action::ToggleHidden]);
         let fields = match self.view {
             ViewMode::Columns => self.miller_fields.clone(),
-            ViewMode::Details => self.details_fields.clone(),
+            ViewMode::Details | ViewMode::Grid => self.details_fields.clone(),
         };
         for f in Field::ALL {
             let verb = if fields.contains(&f) { "Hide" } else { "Show" };
@@ -4142,6 +4293,137 @@ impl App {
                 for a in items.into_iter().nth(sel).map(|i| i.acts).unwrap_or_default() {
                     self.apply(a);
                 }
+            }
+        }
+    }
+
+    /// The rows of the sort menu: (key letter, label, actions, keeps the menu open).
+    fn sort_picker_rows(&self) -> Vec<(char, String, Vec<Action>, bool)> {
+        let dir = self.current_dir();
+        let cur = self.sort_for(&dir);
+        let mut v = Vec::new();
+        for (k, c) in SortKey::ALL.into_iter().zip(['n', 'd', 'c', 't', 's']) {
+            let label = if cur.key == k {
+                format!("{}  ({}; again: {})", k.label(), k.direction(cur.ascending), k.direction(!cur.ascending))
+            } else {
+                format!("{}  ({})", k.label(), k.direction(k.natural_ascending()))
+            };
+            v.push((c, label, vec![Action::SortIn(dir.clone(), k)], false));
+        }
+        for (k, c) in SortKey::ALL.into_iter().zip(['N', 'D', 'C', 'T', 'S']) {
+            if k == cur.key {
+                continue;
+            }
+            let label = match cur.level_of(k) {
+                Some((n, asc)) => format!("Then by {}  (level {n}, {}; again: flip)", k.label(), k.direction(asc)),
+                None => format!("Then by {}", k.label()),
+            };
+            v.push((c, label, vec![Action::SortThen(dir.clone(), k)], true));
+        }
+        if cur.then.iter().any(|t| t.is_some()) {
+            v.push(('x', "Remove the then-by levels".into(), SortKey::ALL.iter().map(|k| Action::SortDrop(dir.clone(), *k)).collect(), true));
+        }
+        if !self.sort_global {
+            v.push(('a', "Use this order for all folders".into(), vec![Action::SortAll(dir.clone())], false));
+        }
+        v.push((
+            'g',
+            if self.sort_global { "Setting: sort each folder on its own".into() } else { "Setting: always sort all folders together".into() },
+            vec![Action::SetSortGlobal(!self.sort_global)],
+            true,
+        ));
+        v
+    }
+
+    fn sort_picker_keys(&mut self, ctx: &egui::Context) {
+        let rows = self.sort_picker_rows();
+        let n = rows.len();
+        let Some(sel) = self.sort_picker else { return };
+        let keys = self.keymap.clone();
+        let (mut step, mut go, mut close) = (0isize, None::<usize>, false);
+        ctx.input_mut(|i| {
+            for (k, d) in [(Key::ArrowDown, 1), (Key::ArrowUp, -1), (Key::Tab, 1)] {
+                if i.consume_key(Modifiers::NONE, k) {
+                    step += d;
+                }
+            }
+            if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Space) {
+                go = Some(sel);
+            }
+            close = i.consume_key(Modifiers::NONE, Key::Escape) || keys.pressed(i, keymap::Command::SortMenu);
+            for e in &i.events {
+                if let egui::Event::Text(t) = e {
+                    if let Some(c) = t.chars().next() {
+                        if let Some(k) = rows.iter().position(|r| r.0 == c) {
+                            go = Some(k);
+                        }
+                    }
+                }
+            }
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        });
+        if close {
+            self.sort_picker = None;
+            return;
+        }
+        if step != 0 && n > 0 {
+            self.sort_picker = Some((sel as isize + step).rem_euclid(n as isize) as usize);
+        }
+        if let Some(k) = go {
+            let (_, _, acts, stay) = rows[k].clone();
+            self.sort_picker = if stay { Some(k) } else { None };
+            for a in acts {
+                self.apply(a);
+            }
+        }
+    }
+
+    fn sort_picker_window(&mut self, ctx: &egui::Context) {
+        let Some(sel) = self.sort_picker else { return };
+        let pal = self.pal;
+        let rows = self.sort_picker_rows();
+        let dir = self.current_dir();
+        let cur = self.sort_for(&dir);
+        let global = self.sort_global;
+        let mut clicked = None;
+        let modal = egui::Modal::new(Id::unique("sort_picker"))
+            .frame(egui::Frame::new().fill(pal.chrome).stroke(Stroke::new(1.0, pal.border)).corner_radius(10.0).inner_margin(egui::Margin::same(12)))
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.label(RichText::new(if global { "Sort all folders".to_owned() } else { format!("Sort “{}”", fs::display_name(&dir)) }).size(15.0).strong());
+                ui.label(RichText::new(format!("Now: {}", cur.describe())).size(12.0).color(pal.muted));
+                ui.add_space(8.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (k, (c, label, _, _)) in rows.iter().enumerate() {
+                    if k > 0 && (rows[k - 1].0.is_lowercase() != c.is_lowercase() || (*c == 'x' || *c == 'a' || *c == 'g') && !matches!(rows[k - 1].0, 'x' | 'a' | 'g')) {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                    }
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+                    if k == sel {
+                        ui.painter().rect_filled(r, 5.0, pal.sel_fill());
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 5.0, pal.hover);
+                    }
+                    let key = if c.is_uppercase() { format!("Shift+{c}") } else { c.to_uppercase().to_string() };
+                    ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, key, FontId::monospace(12.0), pal.accent);
+                    ui.painter().text(r.left_center() + vec2(70.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if k == sel { pal.sel_text } else { pal.text });
+                    if resp.clicked() {
+                        clicked = Some(k);
+                    }
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("Press a letter, or Up/Down and Enter. Esc closes.").size(11.0).color(pal.muted));
+            });
+        if modal.should_close() {
+            self.sort_picker = None;
+        }
+        if let Some(k) = clicked {
+            let (_, _, acts, stay) = rows[k].clone();
+            self.sort_picker = if stay { Some(k) } else { None };
+            for a in acts {
+                self.apply(a);
             }
         }
     }
@@ -5012,6 +5294,7 @@ impl App {
                     match self.view {
                         ViewMode::Columns => "Columns",
                         ViewMode::Details => "Details",
+                        ViewMode::Grid => "Thumbnails",
                     }
                     .to_owned(),
                     pal.muted,
@@ -5179,6 +5462,15 @@ impl App {
         let mut acts: Vec<Box<dyn FnOnce(&mut Keymap)>> = Vec::new();
         let mut msg: Option<(String, bool)> = None;
         let screen = ctx.content_rect();
+        let mut g = General {
+            sort_global: self.sort_global,
+            list_thumbs: self.list_thumbs,
+            thumb_size: self.thumb_size,
+            show_hidden: self.show_hidden,
+            git: self.git.enabled,
+            search_new_tab: self.search_new_tab,
+            term_follow: self.term_follow,
+        };
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
@@ -5187,16 +5479,31 @@ impl App {
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.selectable_label(!st.help, "Keyboard shortcuts").clicked() {
-                        st.help = false;
+                    for (p, label) in [
+                        (SettingsPage::General, "General"),
+                        (SettingsPage::Keys, "Keyboard shortcuts"),
+                        (SettingsPage::Help, "Help and guide"),
+                    ] {
+                        if ui.selectable_label(st.page == p, label).clicked() {
+                            st.page = p;
+                            st.capture = None;
+                        }
                     }
-                    if ui.selectable_label(st.help, "Help and guide").clicked() {
-                        st.help = true;
-                        st.capture = None;
-                    }
+                    ui.label(RichText::new("Ctrl+Tab switches").small().color(pal.muted));
                 });
+                if st.capture.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
+                    st.page = match st.page {
+                        SettingsPage::General => SettingsPage::Keys,
+                        SettingsPage::Keys => SettingsPage::Help,
+                        SettingsPage::Help => SettingsPage::General,
+                    };
+                }
                 ui.separator();
-                if st.help {
+                if st.page == SettingsPage::General {
+                    general_page(ui, &pal, &mut g);
+                    return;
+                }
+                if st.page == SettingsPage::Help {
                     if cfg!(windows) {
                         ui.add_space(6.0);
                         ui.label(RichText::new("Default file manager").size(15.0).strong());
@@ -5357,6 +5664,15 @@ impl App {
         for a in acts {
             a(&mut self.keymap);
         }
+        if g.sort_global != self.sort_global {
+            self.apply(Action::SetSortGlobal(g.sort_global));
+        }
+        self.list_thumbs = g.list_thumbs;
+        self.thumb_size = g.thumb_size.clamp(MIN_THUMB, MAX_THUMB).round();
+        self.show_hidden = g.show_hidden;
+        self.git.enabled = g.git;
+        self.search_new_tab = g.search_new_tab;
+        self.term_follow = g.term_follow;
         if let Some(m) = msg {
             self.status = Some(m);
         }
@@ -5568,6 +5884,7 @@ impl App {
         match self.view {
             ViewMode::Columns => self.columns_view(ui),
             ViewMode::Details => self.details_view(ui),
+            ViewMode::Grid => self.grid_view(ui),
         }
     }
 
@@ -6181,7 +6498,19 @@ impl App {
         };
         let icon_rect =
             Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(16.0, 16.0));
-        match native_icon {
+        // A small picture of the file itself, where there is one.
+        let thumb = if self.list_thumbs && !e.is_dir {
+            let px = 22.0 * ui.ctx().pixels_per_point();
+            self.thumbs.get(e, px)
+        } else {
+            None
+        };
+        let painter = ui.painter();
+        if let Some((tex, sz)) = thumb {
+            let r = crate::thumbs::fit(icon_rect.expand(3.0), sz);
+            let tint = if e.hidden || cut { Color32::from_white_alpha(128) } else { Color32::WHITE };
+            painter.image(tex, r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
+        } else { match native_icon {
             Some(tex) => {
                 let tint = if e.hidden || cut {
                     Color32::from_white_alpha(128)
@@ -6199,7 +6528,7 @@ impl App {
                 Some((c, g)) => theme::paint_folder(painter, icon_rect.shrink(0.5), c, g, e.hidden || cut),
                 None => paint_icon(painter, icon_rect.shrink(1.0), kind, e.hidden || cut),
             },
-        }
+        } }
         let dir_of_row = self.columns[col].dir.clone();
         if let Some(m) = self.git.mark(&self.ctx, &dir_of_row, &e.path) {
             use crate::git::Mark;
@@ -6273,6 +6602,11 @@ impl App {
             );
         }
 
+        self.item_input(ui, &resp, col, e, selected);
+    }
+
+    /// Clicks, drags and the right-click menu of one item (row or tile).
+    fn item_input(&mut self, ui: &Ui, resp: &egui::Response, col: usize, e: &Entry, selected: bool) {
         if resp.middle_clicked() && e.is_dir {
             self.actions.push(Action::NewTab(e.path.clone()));
         }
@@ -6765,6 +7099,228 @@ impl App {
         self.columns[a].last_view_h = out.inner_rect.height();
     }
 
+    /// The Thumbnails layout: the folder in front as a grid of big previews.
+    fn grid_view(&mut self, ui: &mut Ui) {
+        let a = self.active;
+        let pal = self.pal;
+        let full = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(full, 0.0, pal.bg);
+
+        // Header: item count and the size slider.
+        let header = Rect::from_min_size(full.min, vec2(full.width(), 30.0));
+        ui.painter().hline(header.x_range(), header.bottom() - 0.5, Stroke::new(1.0, pal.divider));
+        let mut hui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(header.shrink2(vec2(12.0, 0.0)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let mut size = self.thumb_size;
+        hui.spacing_mut().slider_width = 140.0;
+        let r = hui
+            .add(egui::Slider::new(&mut size, MIN_THUMB..=MAX_THUMB).show_value(false))
+            .on_hover_text("Thumbnail size: Ctrl+mouse wheel, or Ctrl+Plus and Ctrl+Minus");
+        self.ring_reg(Zone::Top, r.rect, Action::ThumbSize(1.25));
+        hui.label(RichText::new("Size").size(11.5).color(pal.muted));
+        if size != self.thumb_size {
+            self.thumb_size = size.round();
+        }
+        ui.advance_cursor_after_rect(header);
+
+        let body = Rect::from_min_max(header.left_bottom(), full.max);
+        let mut body_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        body_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        self.col_zones.push((body, self.columns[a].dir.clone()));
+        let bg = body_ui.interact(body, body_ui.scope_id().with("grid_bg"), Sense::click());
+        let dir = self.columns[a].dir.clone();
+        bg.context_menu(|ui| self.background_menu(ui, &dir));
+
+        // Ctrl+wheel resizes.
+        if body_ui.rect_contains_pointer(body) {
+            let z = body_ui.input(|i| i.zoom_delta());
+            if z != 1.0 {
+                self.thumb_size = (self.thumb_size * z).clamp(MIN_THUMB, MAX_THUMB);
+            }
+        }
+
+        let Some(view) = self.column_view(a) else {
+            body_ui.spinner();
+            return;
+        };
+        if let Some(err) = &view.error {
+            body_ui.label(RichText::new(format!("⚠ {err}")).color(body_ui.visuals().error_fg_color));
+            return;
+        }
+        if view.len() == 0 {
+            body_ui.add_space(12.0);
+            body_ui.label(
+                RichText::new(if self.columns[a].filter.is_empty() {
+                    "      Empty folder"
+                } else {
+                    "      No matches here. Press Enter to search subfolders."
+                })
+                .color(pal.muted),
+            );
+            return;
+        }
+        let size = self.thumb_size.round();
+        let tile_h = size + 48.0;
+        let avail = (body.width() - 16.0).max(size);
+        let cols = ((avail / (size + 22.0)).floor() as usize).max(1);
+        let tile_w = avail / cols as f32;
+        let rows = view.len().div_ceil(cols);
+        if self.drawing_focused {
+            self.grid_cols = cols;
+            self.grid_rows = ((body.height() / tile_h).floor() as usize).max(1);
+        }
+
+        let mut sa = egui::ScrollArea::vertical()
+            .id_salt(("grid_scroll", dir.clone()))
+            .auto_shrink([false, false]);
+        {
+            let c = &mut self.columns[a];
+            if std::mem::take(&mut c.scroll_to_sel) {
+                if let Some(pos) = view.sel_pos {
+                    let top = (pos / cols) as f32 * tile_h + 6.0;
+                    let (off, h) = (c.last_offset, c.last_view_h);
+                    if top < off {
+                        sa = sa.vertical_scroll_offset(top - 6.0);
+                    } else if top + tile_h > off + h {
+                        sa = sa.vertical_scroll_offset(top + tile_h - h);
+                    }
+                }
+            }
+        }
+        let out = sa.show_rows(&mut body_ui, tile_h, rows + 1, |ui, range| {
+            if range.start == 0 {
+                ui.add_space(6.0);
+            }
+            for r in range {
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), tile_h), Sense::hover());
+                if r >= rows {
+                    continue;
+                }
+                for c in 0..cols {
+                    let pos = r * cols + c;
+                    if pos >= view.len() {
+                        break;
+                    }
+                    let e = view.get(pos);
+                    let marked = self.columns[a].marked.contains(&e.path);
+                    let cursor = view.sel_pos == Some(pos);
+                    let outline = cursor && self.selection_mode;
+                    let selected = marked || (cursor && !outline);
+                    let tile = Rect::from_min_size(
+                        row.min + vec2(8.0 + c as f32 * tile_w, 0.0),
+                        vec2(tile_w, tile_h),
+                    )
+                    .shrink(4.0);
+                    self.draw_tile(ui, a, e, selected, outline, tile, size);
+                }
+            }
+        });
+        self.columns[a].last_offset = out.state.clamped_offset().y;
+        self.columns[a].last_view_h = out.inner_rect.height();
+    }
+
+    /// One tile of the Thumbnails layout.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tile(&mut self, ui: &mut Ui, col: usize, e: &Entry, selected: bool, outline: bool, rect: Rect, size: f32) {
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let resp = ui.interact(rect, ui.scope_id().with(("tile", &e.path)), Sense::click_and_drag());
+        if e.is_dir {
+            self.row_zones.push((rect, e.path.clone()));
+        }
+        let pal = self.pal;
+        let strong_sel = selected && self.drawing_focused;
+        let painter = ui.painter().clone();
+        if strong_sel {
+            painter.rect_filled(rect, 8.0, pal.sel_fill());
+        } else if selected {
+            painter.rect_filled(rect, 8.0, pal.path_fill());
+        } else if resp.hovered() {
+            painter.rect_filled(rect, 8.0, pal.hover);
+        }
+        if outline || self.drop_hover.as_ref() == Some(&e.path) {
+            painter.rect_stroke(rect, 8.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
+        }
+        let cut = matches!(&self.clipboard, Some((ps, true)) if ps.contains(&e.path));
+        let dim = e.hidden || cut;
+        let pic = Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.top() + 6.0 + size / 2.0),
+            vec2((rect.width() - 12.0).min(size), size),
+        );
+        let px = pic.width().max(pic.height()) * ui.ctx().pixels_per_point();
+        let tint = if dim { Color32::from_white_alpha(128) } else { Color32::WHITE };
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        if let Some((tex, sz)) = self.thumbs.get(e, px) {
+            let r = crate::thumbs::fit(pic, sz);
+            painter.rect_filled(r.expand(1.0), 2.0, pal.border);
+            painter.image(tex, r, uv, tint);
+        } else {
+            let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
+            let icon = Rect::from_center_size(pic.center(), Vec2::splat((size * 0.55).min(96.0)));
+            if e.is_dir && !is_drive {
+                let (c, g) = self.folder_look(&e.path);
+                theme::paint_folder(&painter, icon, c, g, dim);
+            } else {
+                let native = self.icons.get(&e.path, &e.name, e.is_dir, is_drive);
+                match native {
+                    Some(tex) => {
+                        let s = icon.width().min(48.0);
+                        painter.image(tex, Rect::from_center_size(icon.center(), Vec2::splat(s)), uv, tint);
+                    }
+                    None => {
+                        let kind = if is_drive { IconKind::Drive } else { file_kind(&e.name) };
+                        paint_icon(&painter, icon.shrink(icon.width() * 0.1), kind, dim);
+                    }
+                }
+            }
+        }
+        if self.starred.contains(&e.path) {
+            let sr = Rect::from_center_size(pic.right_top() + vec2(-8.0, 8.0), vec2(12.0, 12.0));
+            painter.circle_filled(sr.center(), 7.0, pal.bg);
+            paint_glyph(&painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
+        }
+        let mut color = if strong_sel { pal.sel_text } else { pal.text };
+        if dim {
+            color = color.gamma_multiply(0.5);
+        }
+        let mut job = egui::text::LayoutJob::single_section(
+            e.name.clone(),
+            egui::TextFormat {
+                font_id: FontId::proportional(12.5),
+                color,
+                ..Default::default()
+            },
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: rect.width() - 10.0,
+            max_rows: 2,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        job.halign = egui::Align::Center;
+        let galley = painter.layout_job(job);
+        painter.galley(egui::pos2(rect.center().x, pic.bottom() + 6.0), galley, color);
+        let resp = if resp.hovered() {
+            let tip = if e.is_dir {
+                e.name.clone()
+            } else {
+                format!("{}\n{}", e.name, fs::format_size(e.size))
+            };
+            resp.on_hover_text(tip)
+        } else {
+            resp
+        };
+        self.item_input(ui, &resp, col, e, selected);
+    }
+
     fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(dialog) = self.dialog.as_mut() else {
             return;
@@ -7196,6 +7752,33 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
 }
 
 /// Segment of the view switcher.
+/// The General page of Settings.
+fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
+    let note = |ui: &mut Ui, t: &str| {
+        ui.label(RichText::new(t).small().color(pal.muted));
+    };
+    ui.add_space(6.0);
+    ui.label(RichText::new("Sorting").size(15.0).strong());
+    ui.label("When you change the sort order, it applies to:");
+    ui.radio_value(&mut g.sort_global, false, "Only the folder you are in (each folder remembers its own)");
+    ui.radio_value(&mut g.sort_global, true, "All folders");
+    note(ui, "Ctrl+Shift+S opens the sort menu; G there switches this too.");
+    ui.add_space(12.0);
+    ui.label(RichText::new("Thumbnails").size(15.0).strong());
+    ui.checkbox(&mut g.list_thumbs, "Show small pictures of images and PDFs in the lists");
+    ui.horizontal(|ui| {
+        ui.label("Size in the Thumbnails layout");
+        ui.add(egui::Slider::new(&mut g.thumb_size, MIN_THUMB..=MAX_THUMB).suffix(" px"));
+    });
+    note(ui, "Ctrl+3 shows the Thumbnails layout. There, Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change the size.");
+    ui.add_space(12.0);
+    ui.label(RichText::new("Browsing").size(15.0).strong());
+    ui.checkbox(&mut g.show_hidden, "Show hidden files");
+    ui.checkbox(&mut g.git, "Show git status on icons");
+    ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
+    ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+}
+
 fn small_toggle(ui: &mut Ui, pal: &Palette, g: Glyph, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
     if on {
@@ -7384,6 +7967,7 @@ impl eframe::App for App {
             self.hwnd = native_hwnd(frame);
         }
         self.icons.poll(&ctx);
+        self.thumbs.poll(&ctx);
         self.handle_drops(&ctx);
         self.row_zones.clear();
         self.col_zones.clear();
@@ -7495,6 +8079,7 @@ impl eframe::App for App {
         self.quick_look_overlay(&ctx);
         self.palette_window(&ctx);
         self.global_bar_window(&ctx);
+        self.sort_picker_window(&ctx);
         self.ring_items = std::mem::take(&mut self.ring_items_next);
         if let Some((z, k)) = self.ring {
             if self.ring_items.get(k).is_none_or(|i| i.0 != z) {
@@ -7665,6 +8250,9 @@ impl eframe::App for App {
             starred: self.starred.iter().cloned().collect(),
             git_status: self.git.enabled,
             term_follow: self.term_follow,
+            sort_global: self.sort_global,
+            thumb_size: self.thumb_size,
+            list_thumbs: self.list_thumbs,
             custom_titlebar: self.custom_titlebar,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),

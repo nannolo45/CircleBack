@@ -21,6 +21,7 @@ mod search;
 mod shell;
 mod terminal;
 mod theme;
+mod thumbs;
 
 fn main() -> eframe::Result {
     // Opened by Windows as the default file manager with something that is

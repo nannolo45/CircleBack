@@ -231,6 +231,7 @@ pub enum Glyph {
     Delete,
     Columns,
     Details,
+    Grid,
     Split,
     Preview,
     Search,
@@ -328,6 +329,12 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
             for y in [4.0, 8.0, 12.0] {
                 line(&[(2.0, y), (14.0, y)]);
             }
+        }
+        Glyph::Grid => {
+            rect_at(2.0, 2.5, 7.0, 7.5, 1.0);
+            rect_at(9.0, 2.5, 14.0, 7.5, 1.0);
+            rect_at(2.0, 9.0, 7.0, 14.0, 1.0);
+            rect_at(9.0, 9.0, 14.0, 14.0, 1.0);
         }
         Glyph::Split => {
             rect_at(1.5, 3.0, 14.5, 13.0, 1.5);
