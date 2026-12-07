@@ -405,6 +405,8 @@ struct Column {
     select_first: bool,
     last_offset: f32,
     last_view_h: f32,
+    /// Width of the longest name, and what it was measured for.
+    name_w: Option<(u64, f32)>,
 }
 
 impl Column {
@@ -421,6 +423,7 @@ impl Column {
             select_first: false,
             last_offset: 0.0,
             last_view_h: 400.0,
+            name_w: None,
         }
     }
 }
@@ -681,6 +684,8 @@ pub struct App {
     list_thumbs: bool,
     /// Row height in Columns and Details (taller rows show bigger pictures).
     row_h: f32,
+    /// Widest name of the Miller column being drawn (rows pack to it).
+    packed_name_w: Option<f32>,
     /// Miller column width for all columns (0: automatic) and per column.
     miller_w: f32,
     /// Widths of single Miller columns, by the folder they show.
@@ -1159,6 +1164,7 @@ impl App {
             col_w: persisted.col_w.iter().cloned().collect(),
             field_w: persisted.field_w.iter().copied().collect(),
             col_drag: None,
+            packed_name_w: None,
             grid_cols: 1,
             grid_rows: 1,
             sort_picker: None,
@@ -7185,6 +7191,31 @@ impl App {
 
         let offset = self.scroll_offset_for(i, view.sel_pos);
         let fields = self.column_fields();
+        // Widest name in this folder: the row packs name, fields and chevron
+        // together and leaves any extra width empty at the end.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            view.len().hash(&mut h);
+            for k in [0, view.len() / 2, view.len().saturating_sub(1)] {
+                view.get(k).name.hash(&mut h);
+            }
+            h.finish()
+        };
+        let name_w = match self.columns[i].name_w {
+            Some((k, w)) if k == key => w,
+            _ => {
+                let font = FontId::proportional(theme::TEXT_M);
+                let w = body_ui.fonts_mut(|f| {
+                    (0..view.len().min(3000))
+                        .map(|k| f.layout_no_wrap(view.get(k).name.clone(), font.clone(), Color32::WHITE).size().x)
+                        .fold(0.0f32, f32::max)
+                });
+                self.columns[i].name_w = Some((key, w));
+                w
+            }
+        };
+        self.packed_name_w = Some(name_w);
         let mut sa = egui::ScrollArea::vertical()
             .id_salt(("col_scroll", i))
             .auto_shrink([false, false]);
@@ -7208,6 +7239,7 @@ impl App {
                 self.draw_row(ui, i, e, selected, is_active, true, &fields);
             }
         });
+        self.packed_name_w = None;
         self.columns[i].last_offset = out.state.clamped_offset().y;
         self.columns[i].last_view_h = out.inner_rect.height();
         if focused {
@@ -7385,13 +7417,20 @@ impl App {
             painter.circle_filled(sr.center(), 5.5, pal.bg);
             paint_glyph(painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
         }
-        // Fields and the chevron hug the right edge of the column, so a wider
-        // column gives all the extra room to the name.
-        let fields_right = if chevron {
+        // Miller rows pack name, fields and chevron together: the name grows
+        // only until the longest name fits, extra width stays empty at the end.
+        let mut fields_right = if chevron {
             rect.right() - ROW_INSET - 10.0
         } else {
             rect.right() - 6.0
         };
+        if chevron {
+            // Packed: right after the longest name, never past the edge.
+            if let Some(nw) = self.packed_name_w {
+                let fw: f32 = fields.iter().map(|f| f.width(true)).sum();
+                fields_right = fields_right.min(rect.left() + name_x + nw + theme::SP_M + fw);
+            }
+        }
         let slots = field_slots(fields_right, fields, chevron, &self.field_w);
         let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
         let weak = if strong_sel {
@@ -7430,7 +7469,7 @@ impl App {
         if chevron && e.is_dir {
             paint_glyph(
                 painter,
-                Rect::from_center_size(rect.right_center() - vec2(ROW_INSET + 4.0, 0.0), vec2(9.0, 9.0)),
+                Rect::from_center_size(egui::pos2(fields_right + 6.0, rect.center().y), vec2(9.0, 9.0)),
                 Glyph::Chevron,
                 if strong_sel { weak } else { pal.faint },
             );
