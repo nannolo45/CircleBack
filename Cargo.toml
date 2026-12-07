@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.1.0"
+version = "0.6.0"
 description = "A fast, lightweight file manager for Windows with Miller columns"
 edition = "2024"
 
@@ -17,6 +17,7 @@ open = "5.4.5"
 raw-window-handle = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 trash = "5.4.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5"

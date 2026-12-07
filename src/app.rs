@@ -6,7 +6,7 @@
 //! The details view simply shows the active column, so switching views never
 //! loses your place.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,6 +26,10 @@ use crate::shell;
 use crate::theme::{self, Glyph, Palette, ThemeChoice, paint_glyph};
 
 const ROW_H: f32 = 26.0;
+/// Horizontal inset of a row's highlight and click area.
+const ROW_INSET: f32 = 8.0;
+/// Empty rows below the last item, so there is always blank space to click.
+const BLANK_ROWS: usize = 3;
 const COL_W: f32 = 176.0;
 const TAB_STRIP_H: f32 = 38.0;
 
@@ -177,6 +181,10 @@ struct Persisted {
     pins: Vec<PathBuf>,
     custom_titlebar: bool,
     collapsed: Vec<String>,
+    /// Folder color choices (index into `theme::FOLDER_COLORS`).
+    folder_colors: Vec<(PathBuf, u8)>,
+    /// Sort order chosen for a single folder, most recent last.
+    folder_sorts: Vec<(PathBuf, Sort)>,
 }
 
 impl Default for Persisted {
@@ -200,6 +208,8 @@ impl Default for Persisted {
             pins: Vec::new(),
             custom_titlebar: true,
             collapsed: Vec::new(),
+            folder_colors: Vec::new(),
+            folder_sorts: Vec::new(),
         }
     }
 }
@@ -338,6 +348,18 @@ enum Action {
     SetView(ViewMode),
     ToggleHidden,
     SortBy(SortKey),
+    OpenWith(PathBuf),
+    Properties(PathBuf),
+    OpenTerminal(PathBuf),
+    /// Zip the selection into a new archive next to it.
+    Compress,
+    Extract(PathBuf),
+    NewTextFile(PathBuf),
+    /// Color the selected folders (None clears).
+    FolderColor(Option<u8>),
+    /// Make the active folder's sort the default and drop per-folder sorts.
+    SortAll(PathBuf),
+    SortIn(PathBuf, SortKey),
     Copy,
     Cut,
     Paste(PathBuf),
@@ -444,6 +466,11 @@ pub struct App {
     search: Option<Search>,
     /// The query changed while results are showing: search again soon.
     search_restart: Option<std::time::Instant>,
+    /// Known folders (Desktop, Downloads...) by path, for their icons.
+    specials: HashMap<PathBuf, shell::Special>,
+    folder_colors: HashMap<PathBuf, u8>,
+    /// Per-folder sort; folders without one use `sort`.
+    folder_sorts: Vec<(PathBuf, Sort)>,
 }
 
 impl App {
@@ -479,21 +506,22 @@ impl App {
             .unwrap_or_else(fs::root);
 
         let mut places = Vec::new();
-        if let Some(h) = &home {
-            places.push(("Home".to_owned(), h.clone()));
-            for sub in [
-                "Desktop",
-                "Documents",
-                "Downloads",
-                "Pictures",
-                "Music",
-                "Videos",
-            ] {
-                let p = h.join(sub);
-                if p.is_dir() {
-                    places.push((sub.to_owned(), p));
-                }
+        let mut specials = HashMap::new();
+        for k in shell::Special::ALL {
+            let p = if k == shell::Special::Home {
+                home.clone()
+            } else {
+                shell::known_folder(k)
+            };
+            let Some(p) = p.filter(|p| p.is_dir()) else {
+                continue;
+            };
+            // Skip folders that fall back to home itself (unset XDG dirs).
+            if k != shell::Special::Home && Some(&p) == home.as_ref() {
+                continue;
             }
+            specials.insert(p.clone(), k);
+            places.push((k.label().to_owned(), p));
         }
 
         let mut app = Self {
@@ -547,6 +575,9 @@ impl App {
             focus_search: false,
             search: None,
             search_restart: None,
+            specials,
+            folder_colors: persisted.folder_colors.into_iter().collect(),
+            folder_sorts: persisted.folder_sorts,
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -749,8 +780,41 @@ impl App {
         }
     }
 
+    /// The color a folder is painted in: the user's choice or the default yellow.
+    fn folder_tint(&self, p: &Path) -> Color32 {
+        theme::folder_color(self.folder_colors.get(p).copied())
+    }
+
+    /// Color and emblem of a painted folder icon.
+    fn folder_look(&self, p: &Path) -> (Color32, Option<Glyph>) {
+        match self.specials.get(p) {
+            Some(&k) => {
+                let (g, c) = theme::special_glyph(k);
+                let c = self.folder_colors.get(p).map_or(c, |&i| theme::folder_color(Some(i)));
+                (c, Some(g))
+            }
+            None => (self.folder_tint(p), None),
+        }
+    }
+
+    /// Whether a folder gets a painted icon instead of the system one.
+    fn custom_folder(&self, p: &Path) -> bool {
+        self.specials.contains_key(p) || self.folder_colors.contains_key(p)
+    }
+
+    /// The sort order of `dir`: its own if one was picked, else the default.
+    fn sort_for(&self, dir: &Path) -> Sort {
+        self.folder_sorts
+            .iter()
+            .rev()
+            .find(|(p, _)| p == dir)
+            .map(|(_, s)| *s)
+            .unwrap_or(self.sort)
+    }
+
     fn column_view(&mut self, i: usize) -> Option<ColView> {
-        let (show_hidden, sort) = (self.show_hidden, self.sort);
+        let show_hidden = self.show_hidden;
+        let sort = self.sort_for(&self.columns[i].dir);
         let col = &mut self.columns[i];
         let listing = self.loader.get(&col.dir)?;
         let generation = listing.generation;
@@ -939,6 +1003,71 @@ impl App {
                     }
                 }
             }
+            Action::OpenWith(p) => {
+                if let Err(e) = shell::open_with(self.hwnd.unwrap_or(0), &p) {
+                    self.status = Some((format!("Open with failed: {e}"), true));
+                }
+            }
+            Action::Properties(p) => {
+                if let Err(e) = shell::properties(self.hwnd.unwrap_or(0), &p) {
+                    self.status = Some((format!("Properties failed: {e}"), true));
+                }
+            }
+            Action::OpenTerminal(dir) => {
+                if let Err(e) = shell::open_terminal(&dir) {
+                    self.status = Some((format!("Could not open a terminal: {e}"), true));
+                }
+            }
+            Action::Compress => {
+                let sources = self.selection();
+                let dir = self.current_dir();
+                if sources.is_empty() || fs::is_root(&dir) && cfg!(windows) {
+                    return;
+                }
+                let base = if sources.len() == 1 {
+                    let p = &sources[0];
+                    if p.is_dir() {
+                        fs::display_name(p)
+                    } else {
+                        p.file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| fs::display_name(p))
+                    }
+                } else {
+                    "Archive".to_owned()
+                };
+                let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
+                self.ops.submit(Op::Compress { sources, dest });
+            }
+            Action::Extract(archive) => {
+                let Some(dir) = archive.parent().map(Path::to_path_buf) else {
+                    return;
+                };
+                let stem = archive
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Extracted".to_owned());
+                let dest_dir = fs::unique_dest(&dir, &stem);
+                self.ops.submit(Op::Extract { archive, dest_dir });
+            }
+            Action::NewTextFile(dir) => {
+                if !(fs::is_root(&dir) && cfg!(windows)) {
+                    let path = fs::unique_dest(&dir, "New Text Document.txt");
+                    self.ops.submit(Op::NewFile { path });
+                }
+            }
+            Action::FolderColor(c) => {
+                for p in self.selection().into_iter().filter(|p| p.is_dir()) {
+                    match c {
+                        Some(c) => {
+                            self.folder_colors.insert(p, c);
+                        }
+                        None => {
+                            self.folder_colors.remove(&p);
+                        }
+                    }
+                }
+            }
             Action::CloseTab(k) => self.close_tab(k),
             Action::SwitchTab(k) => self.switch_tab(k),
             Action::Activate { col, path, is_dir } => self.activate(col, path, is_dir),
@@ -975,15 +1104,33 @@ impl App {
                 self.columns[self.active].scroll_to_sel = true;
             }
             Action::ToggleHidden => self.show_hidden = !self.show_hidden,
-            Action::SortBy(k) => {
-                if self.sort.key == k {
-                    self.sort.ascending = !self.sort.ascending;
+            Action::SortBy(k) => self.apply(Action::SortIn(self.current_dir(), k)),
+            Action::SortIn(dir, k) => {
+                // Sorting applies to one folder only, and is remembered for it.
+                let cur = self.sort_for(&dir);
+                let new = if cur.key == k {
+                    Sort {
+                        key: k,
+                        ascending: !cur.ascending,
+                    }
                 } else {
-                    self.sort = Sort {
+                    Sort {
                         key: k,
                         ascending: true,
-                    };
+                    }
+                };
+                self.folder_sorts.retain(|(p, _)| p != &dir);
+                if new != self.sort {
+                    self.folder_sorts.push((dir, new));
+                    if self.folder_sorts.len() > 500 {
+                        self.folder_sorts.remove(0);
+                    }
                 }
+            }
+            Action::SortAll(dir) => {
+                self.sort = self.sort_for(&dir);
+                self.folder_sorts.clear();
+                self.status = Some(("Sort order applied to all folders".to_owned(), false));
             }
             Action::Copy | Action::Cut => {
                 let cut = matches!(action, Action::Cut);
@@ -1470,7 +1617,8 @@ impl App {
             }
             let dir = self.tab_dir(k);
             let icon = Rect::from_center_size(r.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
-            paint_icon(&painter, icon, IconKind::Folder, false);
+            let (fc, fe) = self.folder_look(&dir);
+            theme::paint_folder(&painter, icon, fc, fe, false);
             let show_close = n > 1 && (current || resp.hovered());
             let text_right = r.right() - if show_close { 28.0 } else { 10.0 };
             painter
@@ -2134,27 +2282,8 @@ impl App {
                 }
             }
         });
-        ui.menu_button("Sort by", |ui| {
-            for (k, label) in [
-                (SortKey::Name, "Name"),
-                (SortKey::Modified, "Date modified"),
-                (SortKey::Created, "Date created"),
-                (SortKey::Kind, "Type"),
-                (SortKey::Size, "Size"),
-            ] {
-                let arrow = match (self.sort.key == k, self.sort.ascending) {
-                    (true, true) => "  (A to Z)",
-                    (true, false) => "  (Z to A)",
-                    _ => "",
-                };
-                if ui
-                    .selectable_label(self.sort.key == k, format!("{label}{arrow}"))
-                    .clicked()
-                {
-                    self.actions.push(Action::SortBy(k));
-                }
-            }
-        });
+        let dir = self.current_dir();
+        self.sort_menu(ui, &dir);
         let mut hidden = self.show_hidden;
         if ui.checkbox(&mut hidden, "Show hidden files   Ctrl+H").changed() {
             self.actions.push(Action::ToggleHidden);
@@ -2425,7 +2554,11 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let home = self.places.first().map(|p| p.1.clone());
+                let home = self
+                    .places
+                    .first()
+                    .filter(|p| self.specials.get(&p.1) == Some(&shell::Special::Home))
+                    .map(|p| p.1.clone());
                 if let Some(h) = home.clone() {
                     if side_item(ui, &pal, SideIcon::Glyph(Glyph::Home), "Home", "", cur == h)
                         .clicked()
@@ -2435,16 +2568,29 @@ impl App {
                 }
 
                 if self.section(ui, "Favorites") {
-                    let places: Vec<(String, PathBuf)> = self.places.iter().skip(1).cloned().collect();
+                    let places: Vec<(String, PathBuf)> = self
+                        .places
+                        .iter()
+                        .filter(|p| Some(&p.1) != home.as_ref())
+                        .cloned()
+                        .collect();
                     for (name, p) in places {
-                        let r = side_item(ui, &pal, SideIcon::Folder, &name, "", cur == p);
+                        let icon = match self.specials.get(&p) {
+                            Some(&k) => {
+                                let (g, c) = theme::special_glyph(k);
+                                SideIcon::Tinted(g, self.folder_colors.get(&p).map_or(c, |&i| theme::folder_color(Some(i))))
+                            }
+                            None => SideIcon::Folder(self.folder_tint(&p), None),
+                        };
+                        let r = side_item(ui, &pal, icon, &name, "", cur == p);
                         self.folder_item_actions(&r, &p, false);
                     }
                     for p in self.pins.clone() {
+                        let (c, e) = self.folder_look(&p);
                         let r = side_item(
                             ui,
                             &pal,
-                            SideIcon::Folder,
+                            SideIcon::Folder(c, e),
                             &fs::display_name(&p),
                             "",
                             cur == p,
@@ -2807,7 +2953,9 @@ impl App {
             } else {
                 file_kind(&e.name)
             };
-            match self.icons.get(&e.path, &e.name, e.is_dir, at_drives) {
+            let custom = e.is_dir && !at_drives && self.custom_folder(&e.path);
+            let tex = if custom { None } else { self.icons.get(&e.path, &e.name, e.is_dir, at_drives) };
+            match tex {
                 Some(tex) => {
                     ui.painter().image(
                         tex,
@@ -2815,6 +2963,10 @@ impl App {
                         Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
+                }
+                None if custom => {
+                    let (c, g) = self.folder_look(&e.path);
+                    theme::paint_folder(ui.painter(), r.shrink(1.0), c, g, false);
                 }
                 None => paint_icon(ui.painter(), r.shrink(2.0), kind, false),
             }
@@ -3358,8 +3510,12 @@ impl App {
         if let Some(o) = offset {
             sa = sa.vertical_scroll_offset(o);
         }
-        let out = sa.show_rows(&mut body_ui, ROW_H, view.len(), |ui, range| {
+        // A few blank rows at the end leave room to right-click the folder itself.
+        let out = sa.show_rows(&mut body_ui, ROW_H, view.len() + BLANK_ROWS, |ui, range| {
             for pos in range {
+                if pos >= view.len() {
+                    break;
+                }
                 let e = view.get(pos);
                 let selected =
                     view.sel_pos == Some(pos) || self.columns[i].marked.contains(&e.path);
@@ -3407,16 +3563,26 @@ impl App {
         chevron: bool,
         fields: &[Field],
     ) {
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click_and_drag());
+        let (rect, slot) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
         if !ui.is_rect_visible(rect) {
             return;
         }
+        // The row only reacts inside its rounded shape: the margins on both
+        // sides belong to the column, so right-clicking there gives the
+        // folder's own menu.
+        let row = rect.shrink2(vec2(ROW_INSET, 1.0));
+        let resp = ui.interact(row, slot.id.with("row"), Sense::click_and_drag());
         if e.is_dir {
             self.row_zones.push((rect, e.path.clone()));
         }
         let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
-        let native_icon = self.icons.get(&e.path, &e.name, e.is_dir, is_drive);
+        let custom = e.is_dir && !is_drive && self.custom_folder(&e.path);
+        let native_icon = if custom {
+            None
+        } else {
+            self.icons.get(&e.path, &e.name, e.is_dir, is_drive)
+        };
+        let look = custom.then(|| self.folder_look(&e.path));
         let drop_target = self.drop_hover.as_ref() == Some(&e.path);
         // What a folder shows in the Size slot: item count, or drive free space.
         let extra = if e.is_dir && fields.contains(&Field::Size) {
@@ -3433,7 +3599,6 @@ impl App {
         let pal = self.pal;
         let strong_sel = selected && active_col && self.drawing_focused;
         let painter = ui.painter();
-        let row = rect.shrink2(vec2(6.0, 1.0));
         if strong_sel {
             painter.rect_filled(row, 5.0, pal.sel_fill());
         } else if selected {
@@ -3485,7 +3650,10 @@ impl App {
                     tint,
                 );
             }
-            None => paint_icon(painter, icon_rect.shrink(1.0), kind, e.hidden || cut),
+            None => match look {
+                Some((c, g)) => theme::paint_folder(painter, icon_rect.shrink(0.5), c, g, e.hidden || cut),
+                None => paint_icon(painter, icon_rect.shrink(1.0), kind, e.hidden || cut),
+            },
         }
         let fields_right = if chevron {
             rect.right() - 22.0
@@ -3619,11 +3787,38 @@ impl App {
                 ui.close();
             }
         }
-        if is_dir && ui.button("Open in system Explorer").clicked() {
+        if !is_dir && shell::NATIVE && ui.button("Open with...").clicked() {
+            self.actions.push(Action::OpenWith(path.to_path_buf()));
+            ui.close();
+        }
+        if is_dir && ui.button(if cfg!(windows) { "Open in system Explorer" } else { "Open in system file manager" }).clicked() {
             let _ = open::that_detached(path);
             ui.close();
         }
+        if ui.button("Open in Terminal").clicked() {
+            let d = if is_dir { path.to_path_buf() } else { dir.clone() };
+            self.actions.push(Action::OpenTerminal(d));
+            ui.close();
+        }
+        if is_dir && !at_root {
+            self.color_menu(ui, path);
+        }
         ui.separator();
+        if !at_root {
+            if ui.button("Compress to ZIP file").clicked() {
+                self.actions.push(Action::Compress);
+                ui.close();
+            }
+            let is_zip = !is_dir
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            if is_zip && ui.button("Extract here").clicked() {
+                self.actions.push(Action::Extract(path.to_path_buf()));
+                ui.close();
+            }
+            ui.separator();
+        }
         if !at_root {
             if ui.button("Cut          Ctrl+X").clicked() {
                 self.actions.push(Action::Cut);
@@ -3668,6 +3863,79 @@ impl App {
                 ui.close();
             }
         }
+        if shell::NATIVE {
+            ui.separator();
+            if ui.button("Properties").clicked() {
+                self.actions.push(Action::Properties(path.to_path_buf()));
+                ui.close();
+            }
+        }
+    }
+
+    /// "Sort by" submenu for `dir`.
+    fn sort_menu(&mut self, ui: &mut Ui, dir: &Path) {
+        let cur_sort = self.sort_for(dir);
+        ui.menu_button("Sort by", |ui| {
+            ui.label(RichText::new("This folder").small().weak());
+            for (k, label) in [
+                (SortKey::Name, "Name"),
+                (SortKey::Modified, "Date modified"),
+                (SortKey::Created, "Date created"),
+                (SortKey::Kind, "Type"),
+                (SortKey::Size, "Size"),
+            ] {
+                let arrow = match (cur_sort.key == k, cur_sort.ascending) {
+                    (true, true) => "  (A to Z)",
+                    (true, false) => "  (Z to A)",
+                    _ => "",
+                };
+                if ui
+                    .selectable_label(cur_sort.key == k, format!("{label}{arrow}"))
+                    .clicked()
+                {
+                    self.actions.push(Action::SortIn(dir.to_path_buf(), k));
+                }
+            }
+            ui.separator();
+            if ui
+                .add_enabled(cur_sort != self.sort || !self.folder_sorts.is_empty(), egui::Button::new("Use for all folders"))
+                .clicked()
+            {
+                self.actions.push(Action::SortAll(dir.to_path_buf()));
+                ui.close();
+            }
+        });
+    }
+
+    /// A "Color" submenu with swatches for the selected folders.
+    fn color_menu(&mut self, ui: &mut Ui, path: &Path) {
+        let current = self.folder_colors.get(path).copied();
+        ui.menu_button("Folder color", |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (k, (name, _)) in theme::FOLDER_COLORS.iter().enumerate() {
+                    let k = k as u8;
+                    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                    let c = theme::folder_color(Some(k));
+                    let p = ui.painter();
+                    if resp.hovered() || current == Some(k) {
+                        p.circle_stroke(r.center(), 10.0, Stroke::new(1.5, ui.visuals().strong_text_color()));
+                    }
+                    p.circle_filled(r.center(), 7.5, c);
+                    if resp.on_hover_text(*name).clicked() {
+                        self.actions.push(Action::FolderColor(Some(k)));
+                        ui.close();
+                    }
+                }
+            });
+            if ui
+                .add_enabled(current.is_some(), egui::Button::new("No color"))
+                .clicked()
+            {
+                self.actions.push(Action::FolderColor(None));
+                ui.close();
+            }
+        });
     }
 
     fn background_menu(&mut self, ui: &mut Ui, dir: &Path) {
@@ -3679,20 +3947,39 @@ impl App {
             self.actions.push(Action::Paste(dir.to_path_buf()));
             ui.close();
         }
-        if ui
-            .add_enabled(!at_root, egui::Button::new("New folder"))
-            .clicked()
-        {
-            self.actions.push(Action::NewFolder(dir.to_path_buf()));
+        ui.add_enabled_ui(!at_root, |ui| {
+            ui.menu_button("New", |ui| {
+                if ui.button("Folder").clicked() {
+                    self.actions.push(Action::NewFolder(dir.to_path_buf()));
+                    ui.close();
+                }
+                if ui.button("Text document").clicked() {
+                    self.actions.push(Action::NewTextFile(dir.to_path_buf()));
+                    ui.close();
+                }
+            });
+        });
+        ui.separator();
+        self.sort_menu(ui, dir);
+        if ui.button("Refresh").clicked() {
+            self.actions.push(Action::Refresh);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Open in Terminal").clicked() {
+            self.actions.push(Action::OpenTerminal(dir.to_path_buf()));
             ui.close();
         }
         if ui.button("Copy path").clicked() {
             self.actions.push(Action::CopyPath(dir.to_path_buf()));
             ui.close();
         }
-        if ui.button("Refresh").clicked() {
-            self.actions.push(Action::Refresh);
-            ui.close();
+        if shell::NATIVE && !at_root {
+            ui.separator();
+            if ui.button("Properties").clicked() {
+                self.actions.push(Action::Properties(dir.to_path_buf()));
+                ui.close();
+            }
         }
     }
 
@@ -3736,7 +4023,8 @@ impl App {
         } else {
             ui.visuals().weak_text_color()
         };
-        let sorted = self.sort.key == key;
+        let cur = self.sort_for(&self.current_dir());
+        let sorted = cur.key == key;
         let (anchor, pos) = if right {
             (
                 Align2::RIGHT_CENTER,
@@ -3754,7 +4042,7 @@ impl App {
         );
         if sorted {
             let c = tr.right_center() + vec2(8.0, 0.0);
-            let pts = if self.sort.ascending {
+            let pts = if cur.ascending {
                 vec![c + vec2(-3.5, 2.0), c + vec2(3.5, 2.0), c + vec2(0.0, -2.5)]
             } else {
                 vec![
@@ -3834,8 +4122,11 @@ impl App {
         if let Some(o) = offset {
             sa = sa.vertical_scroll_offset(o);
         }
-        let out = sa.show_rows(&mut body_ui, ROW_H, view.len(), |ui, range| {
+        let out = sa.show_rows(&mut body_ui, ROW_H, view.len() + BLANK_ROWS, |ui, range| {
             for pos in range {
+                if pos >= view.len() {
+                    break;
+                }
                 let e = view.get(pos);
                 let selected =
                     view.sel_pos == Some(pos) || self.columns[a].marked.contains(&e.path);
@@ -4166,8 +4457,11 @@ fn toolbar_sep(ui: &mut Ui, pal: &Palette) {
 }
 
 enum SideIcon {
-    Folder,
     Glyph(Glyph),
+    /// A glyph in its own color (known folders).
+    Tinted(Glyph, Color32),
+    /// A painted folder in a color, with an optional emblem.
+    Folder(Color32, Option<Glyph>),
 }
 
 fn side_item(
@@ -4187,8 +4481,9 @@ fn side_item(
     }
     let ir = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
     match icon {
-        SideIcon::Folder => paint_icon(p, ir, IconKind::Folder, false),
         SideIcon::Glyph(g) => paint_glyph(p, ir, g, pal.muted),
+        SideIcon::Tinted(g, c) => paint_glyph(p, ir, g, c),
+        SideIcon::Folder(c, e) => theme::paint_folder(p, ir, c, e, false),
     }
     let meta_w = if meta.is_empty() {
         0.0
@@ -4469,6 +4764,8 @@ impl eframe::App for App {
             pins: self.pins.clone(),
             custom_titlebar: self.custom_titlebar,
             collapsed: self.collapsed.iter().cloned().collect(),
+            folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),
+            folder_sorts: self.folder_sorts.clone(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
     }

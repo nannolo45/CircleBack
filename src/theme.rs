@@ -245,6 +245,12 @@ pub enum Glyph {
     Minimize,
     Maximize,
     Restore,
+    Desktop,
+    Download,
+    Document,
+    Picture,
+    Music,
+    Video,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -365,9 +371,90 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
         }
         Glyph::Minimize => line(&[(3.0, 8.0), (13.0, 8.0)]),
         Glyph::Maximize => rect_at(3.5, 3.5, 12.5, 12.5, 0.5),
+        Glyph::Desktop => {
+            rect_at(2.0, 3.0, 14.0, 11.0, 1.0);
+            line(&[(8.0, 11.0), (8.0, 13.5)]);
+            line(&[(5.0, 13.5), (11.0, 13.5)]);
+        }
+        Glyph::Download => {
+            line(&[(8.0, 2.5), (8.0, 10.0)]);
+            line(&[(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)]);
+            line(&[(3.0, 13.0), (13.0, 13.0)]);
+        }
+        Glyph::Document => {
+            line(&[(4.0, 2.0), (10.0, 2.0), (12.5, 4.5), (12.5, 14.0), (4.0, 14.0), (4.0, 2.0)]);
+            line(&[(6.0, 7.5), (10.5, 7.5)]);
+            line(&[(6.0, 10.5), (10.5, 10.5)]);
+        }
+        Glyph::Picture => {
+            rect_at(2.0, 3.0, 14.0, 13.0, 1.5);
+            line(&[(2.5, 11.5), (6.0, 8.0), (9.0, 11.0), (11.0, 9.0), (13.5, 11.5)]);
+            p.circle_filled(pt(10.5, 6.0), 1.2 * s, color);
+        }
+        Glyph::Music => {
+            p.circle_stroke(pt(5.5, 12.0), 1.8 * s, stroke);
+            p.circle_stroke(pt(11.0, 10.5), 1.8 * s, stroke);
+            line(&[(7.3, 12.0), (7.3, 3.5), (12.8, 2.3), (12.8, 10.5)]);
+        }
+        Glyph::Video => {
+            rect_at(2.0, 3.5, 14.0, 12.5, 1.5);
+            p.add(egui::Shape::convex_polygon(
+                vec![pt(6.5, 5.5), pt(10.8, 8.0), pt(6.5, 10.5)],
+                color,
+                Stroke::NONE,
+            ));
+        }
         Glyph::Restore => {
             rect_at(3.5, 5.5, 10.5, 12.5, 0.5);
             line(&[(5.5, 5.5), (5.5, 3.5), (12.5, 3.5), (12.5, 10.5), (10.5, 10.5)]);
         }
+    }
+}
+
+/// Colors that can be given to folders: (name, color).
+pub const FOLDER_COLORS: [(&str, [u8; 3]); 8] = [
+    ("Red", [229, 83, 75]),
+    ("Orange", [240, 136, 62]),
+    ("Green", [63, 185, 80]),
+    ("Teal", [46, 196, 182]),
+    ("Blue", [79, 140, 255]),
+    ("Purple", [163, 113, 247]),
+    ("Pink", [247, 120, 186]),
+    ("Gray", [139, 148, 158]),
+];
+
+pub fn folder_color(idx: Option<u8>) -> Color32 {
+    match idx.and_then(|k| FOLDER_COLORS.get(k as usize)) {
+        Some((_, c)) => Color32::from_rgb(c[0], c[1], c[2]),
+        None => Color32::from_rgb(232, 184, 76),
+    }
+}
+
+/// Glyph and color for a special folder in the sidebar.
+pub fn special_glyph(s: crate::shell::Special) -> (Glyph, Color32) {
+    use crate::shell::Special as S;
+    match s {
+        S::Home => (Glyph::Home, Color32::from_rgb(139, 148, 158)),
+        S::Desktop => (Glyph::Desktop, Color32::from_rgb(79, 140, 255)),
+        S::Documents => (Glyph::Document, Color32::from_rgb(86, 164, 224)),
+        S::Downloads => (Glyph::Download, Color32::from_rgb(63, 185, 80)),
+        S::Pictures => (Glyph::Picture, Color32::from_rgb(229, 115, 159)),
+        S::Music => (Glyph::Music, Color32::from_rgb(240, 136, 62)),
+        S::Videos => (Glyph::Video, Color32::from_rgb(163, 113, 247)),
+    }
+}
+
+/// A folder shape in `color`, optionally with a small glyph on it.
+pub fn paint_folder(p: &egui::Painter, r: Rect, color: Color32, emblem: Option<Glyph>, dim: bool) {
+    let a = if dim { 0.5 } else { 1.0 };
+    let col = color.gamma_multiply(a);
+    let s = r.width() / 14.0;
+    let tab = Rect::from_min_size(r.min + vec2(0.0, 1.5 * s), vec2(6.0 * s, 3.0 * s));
+    p.rect_filled(tab, 1.5 * s, col);
+    let body = Rect::from_min_max(r.min + vec2(0.0, 3.0 * s), r.max - vec2(0.0, 1.0 * s));
+    p.rect_filled(body, 1.5 * s, col);
+    if let Some(g) = emblem {
+        let e = Rect::from_center_size(body.center() + vec2(0.0, 0.5 * s), vec2(body.height() * 0.78, body.height() * 0.78));
+        paint_glyph(p, e, g, Color32::from_black_alpha((150.0 * a) as u8));
     }
 }

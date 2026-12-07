@@ -330,6 +330,56 @@ mod imp {
         }
         Some((pt.x as f32, pt.y as f32))
     }
+
+    /// Windows' own "Open with" chooser.
+    pub fn open_with(hwnd: isize, path: &Path) -> Result<(), String> {
+        use windows::Win32::UI::Shell::{OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
+        let w = wide(path.as_os_str());
+        let info = OPENASINFO {
+            pcszFile: PCWSTR(w.as_ptr()),
+            pcszClass: PCWSTR::null(),
+            oaifInFlags: OAIF_EXEC | OAIF_ALLOW_REGISTRATION,
+        };
+        unsafe { SHOpenWithDialog(Some(HWND(hwnd as *mut c_void)), &info) }
+            .map_err(|e| e.message().to_string())
+    }
+
+    /// The Explorer Properties dialog.
+    pub fn properties(hwnd: isize, path: &Path) -> Result<(), String> {
+        use windows::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
+        let w = wide(path.as_os_str());
+        let ok = unsafe {
+            SHObjectProperties(
+                Some(HWND(hwnd as *mut c_void)),
+                SHOP_FILEPATH,
+                PCWSTR(w.as_ptr()),
+                PCWSTR::null(),
+            )
+        };
+        if ok.as_bool() { Ok(()) } else { Err("could not open Properties".into()) }
+    }
+
+    /// Where Windows really keeps Desktop, Downloads and friends (they can be
+    /// moved, e.g. into OneDrive).
+    pub fn known_folder(kind: super::Special) -> Option<PathBuf> {
+        use super::Special as S;
+        use windows::Win32::UI::Shell::*;
+        let id = match kind {
+            S::Home => FOLDERID_Profile,
+            S::Desktop => FOLDERID_Desktop,
+            S::Documents => FOLDERID_Documents,
+            S::Downloads => FOLDERID_Downloads,
+            S::Pictures => FOLDERID_Pictures,
+            S::Music => FOLDERID_Music,
+            S::Videos => FOLDERID_Videos,
+        };
+        unsafe {
+            let p = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            s.map(PathBuf::from)
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -350,12 +400,121 @@ mod imp {
     pub fn cursor_in_window(_hwnd: isize) -> Option<(f32, f32)> {
         None
     }
+    pub fn open_with(_hwnd: isize, _path: &Path) -> Result<(), String> {
+        Err("not available on this platform".into())
+    }
+    pub fn properties(_hwnd: isize, _path: &Path) -> Result<(), String> {
+        Err("not available on this platform".into())
+    }
+
+    /// XDG user directories (~/.config/user-dirs.dirs), else ~/Name.
+    pub fn known_folder(kind: super::Special) -> Option<PathBuf> {
+        use super::Special as S;
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let (key, fallback) = match kind {
+            S::Home => return Some(home),
+            S::Desktop => ("XDG_DESKTOP_DIR", "Desktop"),
+            S::Documents => ("XDG_DOCUMENTS_DIR", "Documents"),
+            S::Downloads => ("XDG_DOWNLOAD_DIR", "Downloads"),
+            S::Pictures => ("XDG_PICTURES_DIR", "Pictures"),
+            S::Music => ("XDG_MUSIC_DIR", "Music"),
+            S::Videos => ("XDG_VIDEOS_DIR", "Videos"),
+        };
+        let conf = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("user-dirs.dirs");
+        let from_conf = std::fs::read_to_string(conf).ok().and_then(|text| {
+            text.lines().find_map(|l| {
+                let v = l.trim().strip_prefix(key)?.trim_start().strip_prefix('=')?;
+                let v = v.trim().trim_matches('"');
+                let v = v.replace("$HOME", &home.to_string_lossy());
+                Some(PathBuf::from(v))
+            })
+        });
+        from_conf.or_else(|| Some(home.join(fallback)))
+    }
 }
 
 /// Whether the native shell features exist on this platform.
 pub const NATIVE: bool = cfg!(windows);
 
-pub use imp::{context_menu, cursor_in_window, drag_out, icon, init_thread};
+pub use imp::{
+    context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with,
+    properties,
+};
+
+/// Folders that get their own icon.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Special {
+    Home,
+    Desktop,
+    Documents,
+    Downloads,
+    Pictures,
+    Music,
+    Videos,
+}
+
+impl Special {
+    pub const ALL: [Special; 7] = [
+        Special::Home,
+        Special::Desktop,
+        Special::Documents,
+        Special::Downloads,
+        Special::Pictures,
+        Special::Music,
+        Special::Videos,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Special::Home => "Home",
+            Special::Desktop => "Desktop",
+            Special::Documents => "Documents",
+            Special::Downloads => "Downloads",
+            Special::Pictures => "Pictures",
+            Special::Music => "Music",
+            Special::Videos => "Videos",
+        }
+    }
+}
+
+/// Open a terminal in `dir`: Windows Terminal (else PowerShell) on Windows;
+/// on Linux the desktop's terminal (Ptyxis on Fedora, GNOME Console, ...).
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    use std::process::Command;
+    let tries: Vec<(&str, Vec<String>)> = if cfg!(windows) {
+        vec![
+            ("wt.exe", vec!["-d".into(), dir.display().to_string()]),
+            ("powershell.exe", vec!["-NoExit".into()]),
+        ]
+    } else {
+        let d = dir.display().to_string();
+        vec![
+            ("ptyxis", vec!["--new-window".into(), "--working-directory".into(), d.clone()]),
+            ("kgx", vec![format!("--working-directory={d}")]),
+            ("gnome-terminal", vec![format!("--working-directory={d}")]),
+            ("konsole", vec!["--workdir".into(), d.clone()]),
+            ("x-terminal-emulator", vec![]),
+            ("xterm", vec![]),
+        ]
+    };
+    for (prog, args) in tries {
+        let mut c = Command::new(prog);
+        c.args(&args).current_dir(dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NEW_CONSOLE, so PowerShell gets a window of its own.
+            c.creation_flags(0x0000_0010);
+        }
+        if c.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    Err("no terminal found".into())
+}
 
 /// Extensions whose icon depends on the file itself, not just its type.
 pub fn icon_is_per_file(name: &str) -> bool {

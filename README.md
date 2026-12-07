@@ -61,7 +61,8 @@ title bar (it keeps Snap Layouts).
 
 **Fields:** Miller columns can show Date modified, Date created, Type and Size next to
 names (⋯ → Fields); the Details layout has its own set. Click a field label in the
-Details view to sort.
+Details view to sort. Sorting applies to the folder you are in and is remembered for
+it; "Sort by → Use for all folders" makes it the default everywhere.
 
 **Views:** save the layout, fields, sort order, hidden-files setting and open tabs as a
 named view in the sidebar. Right-click a view to make it open at startup. Without a
@@ -70,9 +71,15 @@ startup view, CircleBack reopens the tabs you had last time.
 The preview pane on the right shows images and the start of text files, with the
 item's details underneath.
 
-Right-click an item or the empty area of a column for a context menu. On Windows,
-"Show more options" (or Shift+right-click) opens the full Explorer menu (Open with,
-Send to, 7-Zip, ...).
+Right-click an item or the empty area of a column (there is always some below the
+last item and at the sides of each row) for a context menu: Open with, Open in
+Terminal, Folder color, Compress to ZIP, Extract here, Properties, New folder or text
+document, Sort by. On Windows, "Show more options" (or Shift+right-click) opens the
+full Explorer menu (Send to, 7-Zip, ...).
+
+Desktop, Documents, Downloads, Pictures, Music and Videos get their own icons (found
+where Windows really keeps them, OneDrive included), and any folder can be given one
+of eight colors.
 
 **Drag and drop:** drag files onto a folder or a column to move them (copy when the
 target is on another drive; hold Ctrl to copy, Shift to move). On Windows you can also

@@ -105,6 +105,16 @@ pub fn read_text_prefix(path: &Path) -> Option<String> {
     Some(text)
 }
 
+/// A `file://` uri the egui file loader resolves on every platform. On Windows
+/// it needs a third slash before the drive letter, or `C:` is read as a host.
+fn file_uri(path: &Path) -> String {
+    if cfg!(windows) {
+        format!("file:///{}", path.display())
+    } else {
+        format!("file://{}", path.display())
+    }
+}
+
 impl Preview {
     fn reset(&mut self, ctx: &egui::Context, e: &Entry) {
         if let Some(uri) = self.image_uri.take() {
@@ -114,7 +124,7 @@ impl Preview {
         self.key = Some((e.path.clone(), e.modified));
         if is_image(&e.name) {
             if e.size <= MAX_IMAGE_BYTES {
-                self.image_uri = Some(format!("file://{}", e.path.display()));
+                self.image_uri = Some(file_uri(&e.path));
             }
         } else if !is_known_binary(&e.name) && e.size > 0 {
             let (tx, rx) = bounded(1);
