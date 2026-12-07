@@ -145,13 +145,19 @@ and Size. Pick them in **⋯ → Fields**. Columns and Details remember their ow
 
 Images and PDFs show a picture of themselves without pressing Space:
 
-- In **Columns** and **Details**, a small picture replaces the icon of every image and
-  PDF. Turn this off in **Settings (F1) → General → Thumbnails**.
+- In **Columns** and **Details**, a picture replaces the icon of every image and
+  PDF. Make the rows taller to make the pictures bigger: **Ctrl+mouse wheel** or
+  **Ctrl+Plus / Ctrl+Minus** over the files, or **Row height** in **Settings (F1) →
+  General → Thumbnails**. Turn the pictures off there too.
+
+![Columns with taller rows](img/26-big-rows.png)
+
 - The **Thumbnails** layout (Ctrl+3, or the grid button in the toolbar) shows big
   ones. On Windows, videos, Office files and RAW photos get thumbnails too, when
   Windows can make them.
 - **Change the size** with **Ctrl+mouse wheel**, **Ctrl+Plus / Ctrl+Minus**, or the
-  **Size** slider above the grid (also in Settings).
+  **Size** slider above the grid (also in Settings). The same keys change the row
+  height in Columns and Details.
 - Arrows move through the grid: Left/Right one item, Up/Down one row. Enter opens,
   Backspace goes to the parent folder. Everything else (selecting, copying, the
   right-click menu, drag and drop) works as in the other layouts.
@@ -163,18 +169,32 @@ screen, and kept for as long as you scroll around, so big folders stay quick.
 
 ![The sort menu (Ctrl+Shift+S)](img/23-sort-menu.png)
 
-The **Sort** button in the toolbar always shows the current order (**Sort: Name**;
-a **+** means there are further levels). Click it, or press **Ctrl+Shift+S** from
-anywhere, to open the sort menu. Every line has a letter:
+The **Sort** button in the top bar always shows the current order and its
+direction (**Sort: Name ↑**; **+1** or **+2** means there are further levels).
+Click it, or press **Ctrl+Shift+S** from anywhere, to open the sort menu.
+
+**Order** at the top is the chain of levels, built like a sentence: *Date created,
+newest first, then Type, A to Z*. Each level is a pill:
+
+- **Click a pill** to flip its direction (the arrow shows which way it goes).
+- **×** on a pill removes that level.
+- **Drag a pill** left or right to change which level comes first.
+- **+ then by** adds another level (up to three).
+
+**Sort by** below lists the fields. The current one is ticked and shows its
+direction. Every line has a letter:
 
 | Key in the sort menu | Does |
 |---|---|
 | N / D / C / T / S | Sort by Name / Date modified / Date created / Type / Size (again: reverse) |
-| Shift+D / C / T / S | Add "then by" that field (the menu stays open) |
-| X | Drop the extra levels |
+| Shift+N / D / C / T / S | Add that field as the next level ("then by") |
+| Left / Right | Pick a pill in the chain |
+| Space or Enter | Flip the picked pill |
+| Shift+Left / Shift+Right | Move the picked pill earlier or later |
+| Delete or Backspace | Remove the picked pill |
 | A | Use this order for all folders |
 | G | Switch the setting below |
-| Up/Down, Enter, Esc | Move, choose, close |
+| Up/Down, Esc | Move through the list, close |
 
 The toolbar button is also reachable from the keyboard: **Alt+Up** goes to the top
 bar, then Left/Right to the button and Enter.
@@ -193,8 +213,8 @@ folder.
   column title. Clicking the same title again
   flips the direction. Names and types start A to Z, dates newest first, sizes
   largest first.
-- **Sort within a sort:** in **Sort by → Then by**, pick a second (and third) level,
-  or **Shift+click** another column title in Details. Example: *Date modified, then
+- **Sort within a sort:** the chain in the sort menu, as above; or in **Sort by →
+  Then by**; or **Shift+click** another column title in Details. Example: *Date modified, then
   Type* groups files by the day they changed and orders each day by type. When a
   date is followed by another level it is compared by day, so the next level has
   something to work with. Column titles show small numbers (1, 2, 3) for the levels.
@@ -442,11 +462,19 @@ knows it (open it once in Explorer or with `net use`).
 
 ![Settings: keyboard shortcuts](img/08-settings.png)
 
-Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
+Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bottom of the sidebar, or **⋯ → Settings and shortcuts**. Esc or the **×** closes it.
 
 - **General:** on Windows, CircleBack as the default file manager (see below); whether sorting applies to one folder or all folders, thumbnails
   (small pictures in the lists, size in the Thumbnails layout), hidden files, git
   status, searches in a new tab, and whether the terminal follows the folder.
+- **Top bar:** choose what the top bar shows and in what order. Tick or untick
+  each item (Back/Forward/Parent, path, file buttons, layouts, Sort, Split, Preview,
+  and extras such as Info panel, Terminal, Star, Hidden files and Settings). Drag a
+  row by its handle, or use **Up/Down** (Alt+Up/Down moves the picked row).
+  **Reset the top bar** goes back to the default. Right-clicking an empty part of
+  the top bar opens this page.
+
+  ![Settings, Top bar page](img/25-top-bar.png)
 - **Keyboard shortcuts:** every command and its keys. Click **+** and press the new
   key combination to add one (Esc cancels). Click a key to remove it. **Reset**
   restores one command; **Reset all** restores everything. If a key already belongs
@@ -456,7 +484,7 @@ Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
   Esc, Backspace, Tab, typing, and Ctrl+C/X/V).
 - **Help and guide:** a link to this guide and some quick tips.
 
-Ctrl+Tab moves between the three pages.
+Ctrl+Tab moves between the pages.
 
 **Default file manager (Windows):** at the top of the **General** page of Settings, tick
 **Open folders in CircleBack instead of File Explorer**. Folders you open from the
@@ -489,7 +517,7 @@ to get the standard Windows title bar with Snap Layouts).
 | Split view on/off | Ctrl+Shift+E |
 | Copy / Move to other pane | F5 / F6 (split view) |
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
-| Bigger / smaller thumbnails | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel (Thumbnails layout) |
+| Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |
 | Preview pane on/off | Alt+P |
 | Show hidden files | Ctrl+H |
 | Select all | Ctrl+A |

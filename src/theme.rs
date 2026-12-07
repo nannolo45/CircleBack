@@ -255,6 +255,13 @@ pub enum Glyph {
     Clock,
     Star,
     StarFilled,
+    Check,
+    Gear,
+    ArrowUp,
+    ArrowDown,
+    Terminal,
+    Info,
+    Eye,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -351,6 +358,41 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
         Glyph::More => {
             for x in [3.5, 8.0, 12.5] {
                 p.circle_filled(pt(x, 8.0), 1.3 * s, color);
+            }
+        }
+        Glyph::Terminal => {
+            rect_at(1.5, 2.5, 14.5, 13.5, 1.5);
+            line(&[(4.0, 6.0), (6.5, 8.0), (4.0, 10.0)]);
+            line(&[(8.0, 10.5), (11.5, 10.5)]);
+        }
+        Glyph::Info => {
+            p.circle_stroke(pt(8.0, 8.0), 6.2 * s, stroke);
+            line(&[(8.0, 7.0), (8.0, 11.5)]);
+            p.circle_filled(pt(8.0, 4.8), 0.9 * s, color);
+        }
+        Glyph::Eye => {
+            line(&[(1.5, 8.0), (4.0, 5.0), (8.0, 3.8), (12.0, 5.0), (14.5, 8.0), (12.0, 11.0), (8.0, 12.2), (4.0, 11.0), (1.5, 8.0)]);
+            p.circle_stroke(pt(8.0, 8.0), 2.2 * s, stroke);
+        }
+        Glyph::Check => line(&[(3.0, 8.5), (6.5, 12.0), (13.0, 4.5)]),
+        Glyph::ArrowUp => {
+            line(&[(8.0, 13.5), (8.0, 2.5)]);
+            line(&[(4.0, 6.5), (8.0, 2.5), (12.0, 6.5)]);
+        }
+        Glyph::ArrowDown => {
+            line(&[(8.0, 2.5), (8.0, 13.5)]);
+            line(&[(4.0, 9.5), (8.0, 13.5), (12.0, 9.5)]);
+        }
+        Glyph::Gear => {
+            p.circle_stroke(pt(8.0, 8.0), 2.2 * s, stroke);
+            p.circle_stroke(pt(8.0, 8.0), 4.6 * s, stroke);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (sx, sy) = (a.cos(), a.sin());
+                p.line_segment(
+                    [pt(8.0 + sx * 4.6, 8.0 + sy * 4.6), pt(8.0 + sx * 6.8, 8.0 + sy * 6.8)],
+                    Stroke::new(stroke.width * 1.6, color),
+                );
             }
         }
         Glyph::Close => {

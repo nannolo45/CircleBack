@@ -29,6 +29,7 @@ use crate::theme::{self, Glyph, Palette, ThemeChoice, paint_glyph};
 
 const ROW_H: f32 = 26.0;
 const MIN_THUMB: f32 = 56.0;
+const MAX_ROW_H: f32 = 96.0;
 const MAX_THUMB: f32 = 400.0;
 /// Horizontal inset of a row's highlight and click area.
 const ROW_INSET: f32 = 8.0;
@@ -297,10 +298,13 @@ struct Persisted {
     term_follow: bool,
     /// Sorting changes every folder instead of only the one in front.
     sort_global: bool,
+    /// Top bar items in order, and whether each is shown.
+    toolbar: Vec<(ToolItem, bool)>,
     /// Thumbnail size in the Thumbnails layout, in points.
     thumb_size: f32,
     /// Small thumbnails in place of icons in the lists.
     list_thumbs: bool,
+    row_h: f32,
     last_active_tab: usize,
     theme: ThemeChoice,
     accent: usize,
@@ -347,8 +351,10 @@ impl Default for Persisted {
             git_status: true,
             term_follow: true,
             sort_global: false,
+            toolbar: Vec::new(),
             thumb_size: 128.0,
             list_thumbs: true,
+            row_h: ROW_H,
             collapsed: Vec::new(),
             folder_colors: Vec::new(),
             folder_sorts: Vec::new(),
@@ -501,6 +507,10 @@ enum Action {
     Up,
     Refresh,
     SetView(ViewMode),
+    /// Replace a folder's whole sort order.
+    SetSort(PathBuf, Sort),
+    OpenSettingsAt(SettingsPage),
+    CloseSettings,
     /// Multiply the thumbnail size.
     ThumbSize(f32),
     ToggleListThumbs,
@@ -640,14 +650,17 @@ pub struct App {
     term_input: Vec<egui::Event>,
     term_rect: Option<Rect>,
     thumbs: crate::thumbs::Thumbs,
+    toolbar: Vec<(ToolItem, bool)>,
     thumb_size: f32,
     list_thumbs: bool,
+    /// Row height in Columns and Details (taller rows show bigger pictures).
+    row_h: f32,
     /// Tiles per row in the Thumbnails layout, and rows on screen (last frame).
     grid_cols: usize,
     grid_rows: usize,
     sort_global: bool,
     /// The sort menu (Ctrl+Shift+S): highlighted row.
-    sort_picker: Option<usize>,
+    sort_picker: Option<SortPick>,
     /// The right pane shows all details (F11) instead of a big preview.
     info_mode: bool,
     /// The folder in front and since when (it counts as visited after a moment).
@@ -814,6 +827,7 @@ enum GlobalAct {
 enum SettingsPage {
     #[default]
     General,
+    Toolbar,
     Keys,
     Help,
 }
@@ -823,10 +837,138 @@ struct General {
     sort_global: bool,
     list_thumbs: bool,
     thumb_size: f32,
+    row_h: f32,
     show_hidden: bool,
     git: bool,
     search_new_tab: bool,
     term_follow: bool,
+}
+
+/// Things the top bar can show, in the order the user chose.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToolItem {
+    Nav,
+    Path,
+    NewFolder,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Delete,
+    Views,
+    Sort,
+    Split,
+    Preview,
+    Info,
+    Terminal,
+    Star,
+    Hidden,
+    Settings,
+    More,
+    Search,
+}
+
+impl ToolItem {
+    /// Default order; the bool says whether it is shown.
+    const DEFAULT: [(ToolItem, bool); 19] = [
+        (ToolItem::Nav, true),
+        (ToolItem::Path, true),
+        (ToolItem::NewFolder, true),
+        (ToolItem::Cut, true),
+        (ToolItem::Copy, true),
+        (ToolItem::Paste, true),
+        (ToolItem::Rename, true),
+        (ToolItem::Delete, true),
+        (ToolItem::Views, true),
+        (ToolItem::Sort, true),
+        (ToolItem::Split, true),
+        (ToolItem::Preview, true),
+        (ToolItem::Info, false),
+        (ToolItem::Terminal, false),
+        (ToolItem::Star, false),
+        (ToolItem::Hidden, false),
+        (ToolItem::Settings, false),
+        (ToolItem::More, true),
+        (ToolItem::Search, true),
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            ToolItem::Nav => "Back, Forward, Parent",
+            ToolItem::Path => "Path (address bar)",
+            ToolItem::NewFolder => "New folder",
+            ToolItem::Cut => "Cut",
+            ToolItem::Copy => "Copy",
+            ToolItem::Paste => "Paste",
+            ToolItem::Rename => "Rename",
+            ToolItem::Delete => "Delete",
+            ToolItem::Views => "Layouts (Columns, Details, Thumbnails)",
+            ToolItem::Sort => "Sort",
+            ToolItem::Split => "Split view",
+            ToolItem::Preview => "Preview pane",
+            ToolItem::Info => "Info panel",
+            ToolItem::Terminal => "Terminal panel",
+            ToolItem::Star => "Star",
+            ToolItem::Hidden => "Show hidden files",
+            ToolItem::Settings => "Settings",
+            ToolItem::More => "More (⋯ menu)",
+            ToolItem::Search => "Search box",
+        }
+    }
+
+    /// Items next to each other in the same group share a frame of space;
+    /// a separator goes between groups.
+    fn group(self) -> u8 {
+        match self {
+            ToolItem::Nav => 0,
+            ToolItem::Path => 1,
+            ToolItem::NewFolder | ToolItem::Cut | ToolItem::Copy | ToolItem::Paste | ToolItem::Rename | ToolItem::Delete => 2,
+            ToolItem::Views | ToolItem::Sort => 3,
+            ToolItem::Search => 5,
+            _ => 4,
+        }
+    }
+
+    /// Width it takes, to leave room for the stretchy path and search box.
+    fn width(self) -> f32 {
+        match self {
+            ToolItem::Nav => 3.0 * 32.0 + 6.0,
+            ToolItem::Views => 96.0,
+            ToolItem::Sort => 118.0,
+            ToolItem::Path => 160.0,
+            ToolItem::Search => 236.0,
+            _ => 32.0,
+        }
+    }
+}
+
+/// The saved toolbar, completed with items added in later versions (hidden).
+fn normalize_toolbar(saved: &[(ToolItem, bool)]) -> Vec<(ToolItem, bool)> {
+    let mut v: Vec<(ToolItem, bool)> = Vec::new();
+    for &(t, on) in saved {
+        if !v.iter().any(|x| x.0 == t) {
+            v.push((t, on));
+        }
+    }
+    for (t, on) in ToolItem::DEFAULT {
+        if !v.iter().any(|x| x.0 == t) {
+            v.push((t, on && saved.is_empty()));
+        }
+    }
+    // The ⋯ menu holds things found nowhere else.
+    if let Some(m) = v.iter_mut().find(|x| x.0 == ToolItem::More) {
+        m.1 = true;
+    }
+    v
+}
+
+/// The sort menu: highlighted row, the level (pill) picked with Left/Right,
+/// and the pill being dragged.
+#[derive(Clone)]
+struct SortPick {
+    row: usize,
+    pill: Option<usize>,
+    drag: Option<usize>,
 }
 
 /// The Settings window.
@@ -836,6 +978,9 @@ struct Settings {
     capture: Option<keymap::Command>,
     filter: String,
     page: SettingsPage,
+    /// Top bar page: the row being dragged, and the row picked.
+    tb_drag: Option<usize>,
+    tb_sel: Option<usize>,
     /// Whether CircleBack is the default file manager (Windows), once checked.
     default_fm: Option<bool>,
 }
@@ -952,8 +1097,10 @@ impl App {
             term_follow: persisted.term_follow,
             sort_global: persisted.sort_global,
             thumbs: crate::thumbs::Thumbs::new(&ctx),
+            toolbar: normalize_toolbar(&persisted.toolbar),
             thumb_size: if persisted.thumb_size > 0.0 { persisted.thumb_size.clamp(MIN_THUMB, MAX_THUMB) } else { 128.0 },
             list_thumbs: persisted.list_thumbs,
+            row_h: persisted.row_h.clamp(ROW_H, MAX_ROW_H),
             grid_cols: 1,
             grid_rows: 1,
             sort_picker: None,
@@ -1382,7 +1529,7 @@ impl App {
         if self.view == ViewMode::Grid {
             return (self.grid_rows.saturating_sub(1).max(1)) * self.grid_cols.max(1);
         }
-        ((self.columns[self.active].last_view_h / ROW_H) as usize)
+        ((self.columns[self.active].last_view_h / self.row_h) as usize)
             .saturating_sub(1)
             .max(1)
     }
@@ -1619,7 +1766,11 @@ impl App {
                 self.side_focus = None;
             }
             Action::SortPicker => {
-                self.sort_picker = if self.sort_picker.is_some() { None } else { Some(0) };
+                if self.sort_picker.is_some() {
+                    self.sort_picker = None;
+                } else {
+                    self.open_sort_picker();
+                }
             }
             Action::SetSortGlobal(g) => {
                 self.sort_global = g;
@@ -1717,10 +1868,15 @@ impl App {
                 self.status = Some(("Refreshed".to_owned(), false));
             }
             Action::ThumbSize(f) => {
-                self.thumb_size = (self.thumb_size * f).clamp(MIN_THUMB, MAX_THUMB).round();
-                self.columns[self.active].scroll_to_sel = true;
-                if self.view != ViewMode::Grid {
-                    self.view = ViewMode::Grid;
+                if self.view == ViewMode::Grid {
+                    self.thumb_size = (self.thumb_size * f).clamp(MIN_THUMB, MAX_THUMB).round();
+                } else {
+                    // Lists: rows grow in steps, from plain to big pictures.
+                    let next = if f > 1.0 { (self.row_h * 1.35).max(ROW_H + 10.0) } else { self.row_h / 1.35 };
+                    self.row_h = if next < ROW_H + 6.0 { ROW_H } else { next.clamp(ROW_H, MAX_ROW_H).round() };
+                }
+                for c in &mut self.columns {
+                    c.scroll_to_sel = true;
                 }
             }
             Action::ToggleListThumbs => self.list_thumbs = !self.list_thumbs,
@@ -1746,23 +1902,9 @@ impl App {
                     }
                     _ => unreachable!(),
                 };
-                if self.sort_global {
-                    // Setting: sorting changes every folder.
-                    self.sort = new;
-                    self.folder_sorts.clear();
-                    self.status = Some((format!("All folders sorted by {}", new.describe()), false));
-                    return;
-                }
-                // Sorting applies to one folder only, and is remembered for it.
-                self.status = Some((format!("Sorted by {}", new.describe()), false));
-                self.folder_sorts.retain(|(p, _)| p != &dir);
-                if new != self.sort {
-                    self.folder_sorts.push((dir, new));
-                    if self.folder_sorts.len() > 500 {
-                        self.folder_sorts.remove(0);
-                    }
-                }
+                self.store_sort(dir, new);
             }
+            Action::SetSort(dir, new) => self.store_sort(dir, new),
             Action::SortAll(dir) => {
                 self.sort = self.sort_for(&dir);
                 self.folder_sorts.clear();
@@ -2049,6 +2191,10 @@ impl App {
             }
             Action::OpenSettings => {
                 self.settings = Some(Settings::default());
+            }
+            Action::CloseSettings => self.settings = None,
+            Action::OpenSettingsAt(page) => {
+                self.settings = Some(Settings { page, ..Settings::default() });
             }
             Action::QuickLook => {
                 if self.quick_look.is_some() {
@@ -2399,6 +2545,9 @@ impl App {
         // Logo: the folder-and-chevron mark, same as the .exe icon.
         let lc = egui::pos2(full.left() + 20.0, cy);
         crate::theme::paint_logo(&painter, Rect::from_center_size(lc, vec2(18.0, 18.0)));
+        let _ = ui
+            .interact(Rect::from_center_size(lc, vec2(22.0, 22.0)), ui.scope_id().with("logo"), Sense::hover())
+            .on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
         let mut x = full.left() + 38.0;
 
         let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
@@ -3037,12 +3186,12 @@ impl App {
             copy |= i.consume_key(Modifiers::COMMAND, Key::C);
             cut |= i.consume_key(Modifiers::COMMAND, Key::X);
             paste |= i.consume_key(Modifiers::COMMAND, Key::V);
-            if grid {
-                for (key, f) in [(Key::Plus, 1.25), (Key::Equals, 1.25), (Key::Minus, 0.8)] {
-                    if i.consume_key(Modifiers::COMMAND, key) {
-                        acts.push(Action::ThumbSize(f));
-                    }
+            for (key, f) in [(Key::Plus, 1.25), (Key::Equals, 1.25), (Key::Minus, 0.8)] {
+                if i.consume_key(Modifiers::COMMAND, key) {
+                    acts.push(Action::ThumbSize(f));
                 }
+            }
+            if grid {
                 if i.consume_key(Modifiers::SHIFT, Key::ArrowRight) {
                     range_moves.push(1);
                 }
@@ -3183,132 +3332,175 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
+        let items: Vec<ToolItem> = self.toolbar.iter().filter(|x| x.1).map(|x| x.0).collect();
+        let bar = ui.max_rect();
         ui.horizontal(|ui| {
             ui.set_height(30.0);
             ui.spacing_mut().item_spacing.x = 2.0;
             let km = self.keymap.clone();
-            for (g, enabled, tip, act) in [
-                (Glyph::Back, !self.back.is_empty(), format!("Back ({})", km.label(keymap::Command::Back)), Action::Back),
-                (Glyph::Forward, !self.forward.is_empty(), format!("Forward ({})", km.label(keymap::Command::Forward)), Action::Forward),
-                (Glyph::Up, self.active > 0, format!("Parent folder ({})", km.label(keymap::Command::Up)), Action::Up),
-            ] {
-                let r = icon_button(ui, &pal, g, enabled, false).on_hover_text(tip);
-                self.ring_reg(Zone::Top, r.rect, act.clone());
-                if r.clicked() {
-                    self.actions.push(act);
-                }
-            }
-            ui.add_space(6.0);
-
-            let right_w = 6.0 * 32.0 + 2.0 * 14.0 + 64.0 + 3.0 * 32.0 + 236.0;
-            let path_w = (ui.available_width() - right_w).max(160.0);
-            let at = ui.cursor().min;
-            self.breadcrumb(ui, path_w);
-            self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), Action::EditPath);
-
-            toolbar_sep(ui, &pal);
             let dir = self.current_dir();
             let at_root = fs::is_root(&dir) && cfg!(windows);
             let has_sel = self.columns[self.active].selected.is_some() && !at_root;
             let can_paste = !at_root && self.can_paste();
-            for (g, tip, enabled, act) in [
-                (
-                    Glyph::NewFolder,
-                    "New folder",
-                    !at_root,
-                    Action::NewFolder(dir.clone()),
-                ),
-                (Glyph::Cut, "Cut (Ctrl+X)", has_sel, Action::Cut),
-                (Glyph::Copy, "Copy (Ctrl+C)", has_sel, Action::Copy),
-                (Glyph::Paste, "Paste (Ctrl+V)", can_paste, Action::Paste(dir.clone())),
-                (Glyph::Rename, "Rename", has_sel, Action::Rename),
-                (
-                    Glyph::Delete,
-                    "Delete",
-                    has_sel,
-                    Action::Delete { permanent: false },
-                ),
-            ] {
-                let r = icon_button(ui, &pal, g, enabled, false).on_hover_text(tip);
-                if enabled {
-                    self.ring_reg(Zone::Top, r.rect, act.clone());
+            let gap = |a: ToolItem, b: ToolItem| -> f32 {
+                if a.group() == b.group() {
+                    0.0
+                } else if (1..=4).contains(&a.group()) && (2..=4).contains(&b.group()) {
+                    14.0
+                } else {
+                    6.0
                 }
-                if r.clicked() {
-                    self.actions.push(act);
+            };
+            for (n, &item) in items.iter().enumerate() {
+                if n > 0 {
+                    let prev = items[n - 1];
+                    match gap(prev, item) {
+                        g if g > 10.0 => toolbar_sep(ui, &pal),
+                        g if g > 0.0 => ui.add_space(g),
+                        _ => {}
+                    }
                 }
-            }
-            toolbar_sep(ui, &pal);
-
-            // View switcher: one framed group.
-            egui::Frame::new()
-                .fill(pal.field)
-                .stroke(Stroke::new(1.0, pal.border))
-                .corner_radius(6.0)
-                .inner_margin(2.0)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (g, v, tip) in [
-                        (Glyph::Columns, ViewMode::Columns, "Columns (Ctrl+1)"),
-                        (Glyph::Details, ViewMode::Details, "Details (Ctrl+2)"),
-                        (Glyph::Grid, ViewMode::Grid, "Thumbnails (Ctrl+3)"),
-                    ] {
-                        let on = self.view == v;
-                        let r = small_toggle(ui, &pal, g, on).on_hover_text(tip);
-                        self.ring_reg(Zone::Top, r.rect, Action::SetView(v));
-                        if r.clicked() {
-                            self.actions.push(Action::SetView(v));
+                // Room the items after this one need.
+                let rest = |from: usize| -> f32 {
+                    let mut w = 0.0;
+                    for k in from..items.len() {
+                        w += items[k].width() + 2.0 + if k > 0 { gap(items[k - 1], items[k]) } else { 0.0 };
+                    }
+                    w
+                };
+                match item {
+                    ToolItem::Nav => {
+                        for (g, enabled, tip, act) in [
+                            (Glyph::Back, !self.back.is_empty(), format!("Back ({})", km.label(keymap::Command::Back)), Action::Back),
+                            (Glyph::Forward, !self.forward.is_empty(), format!("Forward ({})", km.label(keymap::Command::Forward)), Action::Forward),
+                            (Glyph::Up, self.active > 0, format!("Parent folder ({})", km.label(keymap::Command::Up)), Action::Up),
+                        ] {
+                            let r = icon_button(ui, &pal, g, enabled, false).on_hover_text(tip);
+                            self.ring_reg(Zone::Top, r.rect, act.clone());
+                            if r.clicked() {
+                                self.actions.push(act);
+                            }
                         }
                     }
-                });
-            ui.add_space(4.0);
-            // Sort: always visible, shows the current order.
-            let cur = self.sort_for(&dir);
-            let sort_txt = match cur.key {
-                SortKey::Name => "Name",
-                SortKey::Modified => "Modified",
-                SortKey::Created => "Created",
-                SortKey::Kind => "Type",
-                SortKey::Size => "Size",
-            };
-            let more_levels = if cur.then.iter().any(|t| t.is_some()) { " +" } else { "" };
-            let r = ui
-                .add(
-                    egui::Button::new(RichText::new(format!("Sort: {sort_txt}{more_levels}")).size(12.0).color(pal.text))
-                        .fill(pal.field)
-                        .stroke(Stroke::new(1.0, pal.border))
-                        .corner_radius(6.0)
-                        .min_size(vec2(64.0, 28.0)),
-                )
-                .on_hover_text(format!("{} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
-            self.ring_reg(Zone::Top, r.rect, Action::SortPicker);
-            if r.clicked() {
-                self.actions.push(Action::SortPicker);
+                    ToolItem::Path => {
+                        let path_w = (ui.available_width() - rest(n + 1)).max(160.0);
+                        let at = ui.cursor().min;
+                        self.breadcrumb(ui, path_w);
+                        self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), Action::EditPath);
+                    }
+                    ToolItem::NewFolder | ToolItem::Cut | ToolItem::Copy | ToolItem::Paste | ToolItem::Rename | ToolItem::Delete => {
+                        let (g, tip, enabled, act) = match item {
+                            ToolItem::NewFolder => (Glyph::NewFolder, format!("New folder ({})", km.label(keymap::Command::NewFolder)), !at_root, Action::NewFolder(dir.clone())),
+                            ToolItem::Cut => (Glyph::Cut, "Cut (Ctrl+X)".to_owned(), has_sel, Action::Cut),
+                            ToolItem::Copy => (Glyph::Copy, "Copy (Ctrl+C)".to_owned(), has_sel, Action::Copy),
+                            ToolItem::Paste => (Glyph::Paste, "Paste (Ctrl+V)".to_owned(), can_paste, Action::Paste(dir.clone())),
+                            ToolItem::Rename => (Glyph::Rename, format!("Rename ({})", km.label(keymap::Command::Rename)), has_sel, Action::Rename),
+                            _ => (Glyph::Delete, format!("Delete ({})", km.label(keymap::Command::Delete)), has_sel, Action::Delete { permanent: false }),
+                        };
+                        let r = icon_button(ui, &pal, g, enabled, false).on_hover_text(tip);
+                        if enabled {
+                            self.ring_reg(Zone::Top, r.rect, act.clone());
+                        }
+                        if r.clicked() {
+                            self.actions.push(act);
+                        }
+                    }
+                    ToolItem::Views => {
+                        egui::Frame::new()
+                            .fill(pal.field)
+                            .stroke(Stroke::new(1.0, pal.border))
+                            .corner_radius(6.0)
+                            .inner_margin(2.0)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (g, v, c) in [
+                                    (Glyph::Columns, ViewMode::Columns, keymap::Command::ColumnsView),
+                                    (Glyph::Details, ViewMode::Details, keymap::Command::DetailsView),
+                                    (Glyph::Grid, ViewMode::Grid, keymap::Command::GridView),
+                                ] {
+                                    let on = self.view == v;
+                                    let r = small_toggle(ui, &pal, g, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
+                                    self.ring_reg(Zone::Top, r.rect, Action::SetView(v));
+                                    if r.clicked() {
+                                        self.actions.push(Action::SetView(v));
+                                    }
+                                }
+                            });
+                    }
+                    ToolItem::Sort => self.sort_button(ui, &dir),
+                    ToolItem::Split | ToolItem::Preview | ToolItem::Info | ToolItem::Terminal | ToolItem::Star | ToolItem::Hidden | ToolItem::Settings => {
+                        let starred = self.focused_entry().is_some_and(|e| self.starred.contains(&e.path));
+                        let (g, on, c, act) = match item {
+                            ToolItem::Split => (Glyph::Split, self.split, keymap::Command::ToggleSplit, Action::ToggleSplit),
+                            ToolItem::Preview => (Glyph::Preview, self.show_preview, keymap::Command::TogglePreview, Action::TogglePreview),
+                            ToolItem::Info => (Glyph::Info, self.info_mode, keymap::Command::InfoPanel, Action::ToggleInfo),
+                            ToolItem::Terminal => (Glyph::Terminal, self.show_term, keymap::Command::Terminal, Action::ToggleTerminal),
+                            ToolItem::Star => (if starred { Glyph::StarFilled } else { Glyph::Star }, starred, keymap::Command::ToggleStar, Action::ToggleStar),
+                            ToolItem::Hidden => (Glyph::Eye, self.show_hidden, keymap::Command::ToggleHidden, Action::ToggleHidden),
+                            _ => (Glyph::Gear, false, keymap::Command::Settings, Action::OpenSettings),
+                        };
+                        let r = icon_button(ui, &pal, g, true, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
+                        self.ring_reg(Zone::Top, r.rect, act.clone());
+                        if r.clicked() {
+                            self.actions.push(act);
+                        }
+                    }
+                    ToolItem::More => {
+                        let more = icon_button(ui, &pal, Glyph::More, true, false).on_hover_text("More");
+                        self.ring_reg(Zone::Top, more.rect, Action::OpenMore);
+                        if std::mem::take(&mut self.open_more) {
+                            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more));
+                        }
+                        egui::Popup::menu(&more).show(|ui| self.more_menu(ui));
+                    }
+                    ToolItem::Search => {
+                        let at = ui.cursor().min;
+                        let path_after = items[n + 1..].contains(&ToolItem::Path);
+                        let w = if path_after { 236.0 } else { (ui.available_width() - rest(n + 1)).max(140.0) };
+                        self.search_box(ui, w);
+                        self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(w.max(140.0), 30.0)), Action::FocusSearch);
+                    }
+                }
             }
-            ui.add_space(4.0);
-            let r = icon_button(ui, &pal, Glyph::Split, true, self.split)
-                .on_hover_text(format!("Split view ({})", self.keymap.label(keymap::Command::ToggleSplit)));
-            self.ring_reg(Zone::Top, r.rect, Action::ToggleSplit);
-            if r.clicked() {
-                self.actions.push(Action::ToggleSplit);
-            }
-            let r = icon_button(ui, &pal, Glyph::Preview, true, self.show_preview)
-                .on_hover_text(format!("Preview pane ({})", self.keymap.label(keymap::Command::TogglePreview)));
-            self.ring_reg(Zone::Top, r.rect, Action::TogglePreview);
-            if r.clicked() {
-                self.actions.push(Action::TogglePreview);
-            }
-            let more = icon_button(ui, &pal, Glyph::More, true, false).on_hover_text("More");
-            self.ring_reg(Zone::Top, more.rect, Action::OpenMore);
-            if std::mem::take(&mut self.open_more) {
-                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more));
-            }
-            egui::Popup::menu(&more).show(|ui| self.more_menu(ui));
-            ui.add_space(6.0);
-            let at = ui.cursor().min;
-            let w = ui.available_width();
-            self.search_box(ui, w);
-            self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(w.max(140.0), 30.0)), Action::FocusSearch);
         });
+        // Right-click on an empty part of the bar: customize it.
+        let bg = ui.interact(bar, ui.scope_id().with("toolbar_bg"), Sense::click());
+        bg.context_menu(|ui| {
+            if ui.button("Customize the top bar…").clicked() {
+                self.actions.push(Action::OpenSettingsAt(SettingsPage::Toolbar));
+                ui.close();
+            }
+        });
+    }
+
+    /// The Sort button: current order and direction; opens the sort menu.
+    fn sort_button(&mut self, ui: &mut Ui, dir: &Path) {
+        let pal = self.pal;
+        let cur = self.sort_for(dir);
+        let sort_txt = match cur.key {
+            SortKey::Name => "Name",
+            SortKey::Modified => "Modified",
+            SortKey::Created => "Created",
+            SortKey::Kind => "Type",
+            SortKey::Size => "Size",
+        };
+        let extra = cur.then.iter().flatten().count();
+        let label = format!("Sort: {sort_txt}");
+        let font = FontId::proportional(12.0);
+        let tw = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), pal.text).size().x);
+        let (br, r) = ui.allocate_exact_size(vec2(tw + 32.0 + if extra > 0 { 18.0 } else { 0.0 }, 28.0), Sense::click());
+        let hovered = r.hovered();
+        ui.painter().rect(br, 6.0, if hovered { pal.hover_solid() } else { pal.field }, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        ui.painter().text(br.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, font, pal.text);
+        paint_arrow(ui.painter(), Rect::from_center_size(br.left_center() + vec2(tw + 18.0, 0.0), vec2(11.0, 13.0)), cur.ascending, pal.accent);
+        if extra > 0 {
+            ui.painter().text(br.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("+{extra}"), FontId::proportional(10.5), pal.muted);
+        }
+        let r = r.on_hover_text(format!("Sorted by {} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
+        self.ring_reg(Zone::Top, r.rect, Action::SortPicker);
+        if r.clicked() {
+            self.actions.push(Action::SortPicker);
+        }
     }
 
     fn more_menu(&mut self, ui: &mut Ui) {
@@ -3850,6 +4042,19 @@ impl App {
         let pal = self.pal;
         let cur = self.current_dir();
         self.side_items_next.clear();
+        // Settings, always at the bottom left.
+        egui::Panel::bottom("side_settings")
+            .frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 2 }))
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                let label = format!("Settings   {}", self.keymap.label(keymap::Command::Settings));
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Gear), "Settings", &self.keymap.label(keymap::Command::Settings), self.settings.is_some());
+                let r = r.on_hover_text(label);
+                self.ring_reg(Zone::Bottom, r.rect, Action::OpenSettings);
+                if r.clicked() {
+                    self.actions.push(if self.settings.is_some() { Action::CloseSettings } else { Action::OpenSettings });
+                }
+            });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -4189,8 +4394,8 @@ impl App {
         add("View", "Columns layout".into(), k(C::ColumnsView), vec![Action::SetView(ViewMode::Columns)]);
         add("View", "Details layout".into(), k(C::DetailsView), vec![Action::SetView(ViewMode::Details)]);
         add("View", "Thumbnails layout".into(), k(C::GridView), vec![Action::SetView(ViewMode::Grid)]);
-        add("View", "Larger thumbnails".into(), "Ctrl+Plus".into(), vec![Action::ThumbSize(1.25)]);
-        add("View", "Smaller thumbnails".into(), "Ctrl+Minus".into(), vec![Action::ThumbSize(0.8)]);
+        add("View", "Bigger pictures (thumbnails, rows)".into(), "Ctrl+Plus".into(), vec![Action::ThumbSize(1.25)]);
+        add("View", "Smaller pictures (thumbnails, rows)".into(), "Ctrl+Minus".into(), vec![Action::ThumbSize(0.8)]);
         add("View", if self.list_thumbs { "Hide small thumbnails in lists".into() } else { "Show small thumbnails in lists".into() }, String::new(), vec![Action::ToggleListThumbs]);
         add("View", if self.show_preview { "Hide preview pane".into() } else { "Show preview pane".into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
         add("View", if self.split { "Close split view".into() } else { "Split view".into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
@@ -4294,63 +4499,116 @@ impl App {
     }
 
     /// The rows of the sort menu: (key letter, label, actions, keeps the menu open).
-    fn sort_picker_rows(&self) -> Vec<(char, String, Vec<Action>, bool)> {
+    /// Lines of the sort menu: (key, label, note, actions, stays open, is the current main order).
+    fn sort_picker_rows(&self) -> Vec<(char, String, String, Vec<Action>, bool, bool)> {
         let dir = self.current_dir();
         let cur = self.sort_for(&dir);
         let mut v = Vec::new();
         for (k, c) in SortKey::ALL.into_iter().zip(['n', 'd', 'c', 't', 's']) {
-            let label = if cur.key == k {
-                format!("{}  ({}; again: {})", k.label(), k.direction(cur.ascending), k.direction(!cur.ascending))
+            let (note, active) = if cur.key == k {
+                (format!("{}  ·  again: {}", k.direction(cur.ascending), k.direction(!cur.ascending)), true)
+            } else if let Some((n, asc)) = cur.level_of(k) {
+                (format!("level {n} now ({})", k.direction(asc)), false)
             } else {
-                format!("{}  ({})", k.label(), k.direction(k.natural_ascending()))
+                (k.direction(k.natural_ascending()).to_owned(), false)
             };
-            v.push((c, label, vec![Action::SortIn(dir.clone(), k)], false));
-        }
-        for (k, c) in SortKey::ALL.into_iter().zip(['N', 'D', 'C', 'T', 'S']) {
-            if k == cur.key {
-                continue;
-            }
-            let label = match cur.level_of(k) {
-                Some((n, asc)) => format!("Then by {}  (level {n}, {}; again: flip)", k.label(), k.direction(asc)),
-                None => format!("Then by {}", k.label()),
-            };
-            v.push((c, label, vec![Action::SortThen(dir.clone(), k)], true));
-        }
-        if cur.then.iter().any(|t| t.is_some()) {
-            v.push(('x', "Remove the then-by levels".into(), SortKey::ALL.iter().map(|k| Action::SortDrop(dir.clone(), *k)).collect(), true));
+            v.push((c, k.label().to_owned(), note, vec![Action::SortIn(dir.clone(), k)], true, active));
         }
         if !self.sort_global {
-            v.push(('a', "Use this order for all folders".into(), vec![Action::SortAll(dir.clone())], false));
+            v.push(('a', "Use this order for all folders".into(), String::new(), vec![Action::SortAll(dir.clone())], false, false));
         }
         v.push((
             'g',
             if self.sort_global { "Setting: sort each folder on its own".into() } else { "Setting: always sort all folders together".into() },
+            String::new(),
             vec![Action::SetSortGlobal(!self.sort_global)],
             true,
+            false,
         ));
         v
+    }
+
+    fn store_sort(&mut self, dir: PathBuf, new: Sort) {
+        if self.sort_global {
+            // Setting: sorting changes every folder.
+            self.sort = new;
+            self.folder_sorts.clear();
+            self.status = Some((format!("All folders sorted by {}", new.describe()), false));
+            return;
+        }
+        // Sorting applies to one folder only, and is remembered for it.
+        self.status = Some((format!("Sorted by {}", new.describe()), false));
+        self.folder_sorts.retain(|(p, _)| p != &dir);
+        if new != self.sort {
+            self.folder_sorts.push((dir, new));
+            if self.folder_sorts.len() > 500 {
+                self.folder_sorts.remove(0);
+            }
+        }
+    }
+
+    fn open_sort_picker(&mut self) {
+        let cur = self.sort_for(&self.current_dir());
+        let row = SortKey::ALL.iter().position(|k| *k == cur.key).unwrap_or(0);
+        self.sort_picker = Some(SortPick { row, pill: None, drag: None });
+    }
+
+    /// Change the sort of the folder in front to `levels`.
+    fn set_sort_levels(&mut self, levels: &[(SortKey, bool)]) {
+        if levels.is_empty() {
+            return;
+        }
+        let dir = self.current_dir();
+        let mut s = self.sort_for(&dir);
+        s.key = levels[0].0;
+        s.ascending = levels[0].1;
+        s.set_then(&levels[1..]);
+        self.apply(Action::SetSort(dir, s));
     }
 
     fn sort_picker_keys(&mut self, ctx: &egui::Context) {
         let rows = self.sort_picker_rows();
         let n = rows.len();
-        let Some(sel) = self.sort_picker else { return };
+        let Some(mut p) = self.sort_picker.clone() else { return };
         let keys = self.keymap.clone();
+        let levels = self.sort_for(&self.current_dir()).levels();
         let (mut step, mut go, mut close) = (0isize, None::<usize>, false);
+        let (mut pill_step, mut pill_move, mut flip, mut remove) = (0isize, 0isize, false, false);
+        let mut then_key = None;
         ctx.input_mut(|i| {
             for (k, d) in [(Key::ArrowDown, 1), (Key::ArrowUp, -1), (Key::Tab, 1)] {
                 if i.consume_key(Modifiers::NONE, k) {
                     step += d;
                 }
             }
+            if i.consume_key(Modifiers::SHIFT, Key::ArrowRight) {
+                pill_move = 1;
+            }
+            if i.consume_key(Modifiers::SHIFT, Key::ArrowLeft) {
+                pill_move = -1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                pill_step = 1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                pill_step = -1;
+            }
+            remove = i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace);
             if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Space) {
-                go = Some(sel);
+                if p.pill.is_some() {
+                    flip = true;
+                } else {
+                    go = Some(p.row);
+                }
             }
             close = i.consume_key(Modifiers::NONE, Key::Escape) || keys.pressed(i, keymap::Command::SortMenu);
             for e in &i.events {
                 if let egui::Event::Text(t) = e {
                     if let Some(c) = t.chars().next() {
-                        if let Some(k) = rows.iter().position(|r| r.0 == c) {
+                        if c.is_uppercase() {
+                            let lc = c.to_ascii_lowercase();
+                            then_key = ['n', 'd', 'c', 't', 's'].iter().position(|x| *x == lc).map(|k| SortKey::ALL[k]);
+                        } else if let Some(k) = rows.iter().position(|r| r.0 == c) {
                             go = Some(k);
                         }
                     }
@@ -4363,11 +4621,52 @@ impl App {
             return;
         }
         if step != 0 && n > 0 {
-            self.sort_picker = Some((sel as isize + step).rem_euclid(n as isize) as usize);
+            p.pill = None;
+            p.row = (p.row as isize + step).rem_euclid(n as isize) as usize;
+        }
+        if pill_step != 0 {
+            let last = levels.len() as isize - 1;
+            p.pill = Some(match p.pill {
+                None if pill_step > 0 => 0,
+                None => last as usize,
+                Some(x) => (x as isize + pill_step).clamp(0, last) as usize,
+            });
+        }
+        let mut lv = levels.clone();
+        let mut changed = false;
+        if let Some(x) = p.pill.filter(|x| *x < lv.len()) {
+            if flip {
+                lv[x].1 = !lv[x].1;
+                changed = true;
+            }
+            if pill_move != 0 {
+                let to = (x as isize + pill_move).clamp(0, lv.len() as isize - 1) as usize;
+                if to != x {
+                    lv.swap(x, to);
+                    p.pill = Some(to);
+                    changed = true;
+                }
+            }
+            if remove && lv.len() > 1 {
+                lv.remove(x);
+                p.pill = Some(x.min(lv.len() - 1));
+                changed = true;
+            }
+        }
+        if let Some(k) = then_key {
+            let s = self.sort_for(&self.current_dir()).with_then(k);
+            lv = s.levels();
+            changed = true;
+        }
+        self.sort_picker = Some(p.clone());
+        if changed {
+            self.set_sort_levels(&lv);
         }
         if let Some(k) = go {
-            let (_, _, acts, stay) = rows[k].clone();
-            self.sort_picker = if stay { Some(k) } else { None };
+            let (_, _, _, acts, stay, _) = rows[k].clone();
+            p.row = k;
+            p.pill = None;
+            self.sort_picker = if stay { Some(p) } else { None };
             for a in acts {
                 self.apply(a);
             }
@@ -4375,49 +4674,180 @@ impl App {
     }
 
     fn sort_picker_window(&mut self, ctx: &egui::Context) {
-        let Some(sel) = self.sort_picker else { return };
+        let Some(mut p) = self.sort_picker.clone() else { return };
         let pal = self.pal;
         let rows = self.sort_picker_rows();
         let dir = self.current_dir();
         let cur = self.sort_for(&dir);
+        let levels = cur.levels();
         let global = self.sort_global;
         let mut clicked = None;
+        let mut new_levels: Option<Vec<(SortKey, bool)>> = None;
         let modal = egui::Modal::new(Id::unique("sort_picker"))
-            .frame(egui::Frame::new().fill(pal.chrome).stroke(Stroke::new(1.0, pal.border)).corner_radius(10.0).inner_margin(egui::Margin::same(12)))
+            .frame(egui::Frame::new().fill(pal.chrome).stroke(Stroke::new(1.0, pal.border)).corner_radius(10.0).inner_margin(egui::Margin::same(14)))
             .show(ctx, |ui| {
-                ui.set_width(460.0);
+                ui.set_width(520.0);
                 ui.label(RichText::new(if global { "Sort all folders".to_owned() } else { format!("Sort “{}”", fs::display_name(&dir)) }).size(15.0).strong());
-                ui.label(RichText::new(format!("Now: {}", cur.describe())).size(12.0).color(pal.muted));
                 ui.add_space(8.0);
+
+                // The chain: one pill per level, in order.
+                ui.label(RichText::new("ORDER").size(10.5).color(pal.muted));
+                ui.add_space(2.0);
+                let mut pill_rects: Vec<Rect> = Vec::new();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for (x, (k, asc)) in levels.iter().enumerate() {
+                        if x > 0 {
+                            ui.label(RichText::new("then").size(11.5).color(pal.muted));
+                        }
+                        let focused = p.pill == Some(x);
+                        let text = format!("{}  {}", k.label(), k.direction(*asc));
+                        let font = FontId::proportional(12.5);
+                        let tw = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), pal.text).size().x);
+                        let removable = levels.len() > 1;
+                        let w = 22.0 + tw + 18.0 + if removable { 20.0 } else { 4.0 };
+                        let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click_and_drag());
+                        pill_rects.push(r);
+                        let painter = ui.painter();
+                        let fill = if x == 0 { pal.tint(0.35) } else { pal.tint(0.18) };
+                        painter.rect_filled(r, 14.0, if resp.hovered() { pal.tint(0.45) } else { fill });
+                        if focused || p.drag == Some(x) {
+                            painter.rect_stroke(r, 14.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
+                        }
+                        painter.circle_filled(r.left_center() + vec2(13.0, 0.0), 8.0, pal.accent);
+                        painter.text(r.left_center() + vec2(13.0, 0.0), Align2::CENTER_CENTER, (x + 1).to_string(), FontId::proportional(10.5), pal.sel_text);
+                        painter.text(r.left_center() + vec2(26.0, 0.0), Align2::LEFT_CENTER, &text, font, pal.text);
+                        let ar = Rect::from_center_size(r.left_center() + vec2(26.0 + tw + 10.0, 0.0), vec2(10.0, 12.0));
+                        paint_arrow(painter, ar, *asc, pal.text);
+                        let mut on_x = false;
+                        if removable {
+                            let xr = Rect::from_center_size(r.right_center() - vec2(13.0, 0.0), vec2(16.0, 16.0));
+                            on_x = resp.hover_pos().is_some_and(|h| xr.contains(h));
+                            if on_x {
+                                painter.circle_filled(xr.center(), 8.0, pal.hover);
+                            }
+                            paint_glyph(painter, xr.shrink(4.0), Glyph::Close, if on_x { pal.text } else { pal.muted });
+                        }
+                        let resp = resp.on_hover_text("Click: flip the direction. Drag: change the order. Keys: Left/Right pick, Space flips, Shift+Left/Right moves, Delete removes.");
+                        if resp.drag_started() {
+                            p.drag = Some(x);
+                        }
+                        if resp.clicked() {
+                            let mut lv = levels.clone();
+                            if on_x {
+                                lv.remove(x);
+                            } else {
+                                lv[x].1 = !lv[x].1;
+                            }
+                            p.pill = None;
+                            new_levels = Some(lv);
+                        }
+                    }
+                    if levels.len() < 3 {
+                        let rest: Vec<SortKey> = SortKey::ALL.into_iter().filter(|k| !levels.iter().any(|l| l.0 == *k)).collect();
+                        let resp = ui.add(
+                            egui::Button::new(RichText::new("+ then by").size(12.5).color(pal.accent))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0, pal.accent))
+                                .corner_radius(14.0)
+                                .min_size(vec2(0.0, 28.0)),
+                        );
+                        egui::Popup::menu(&resp).show(|ui| {
+                            for k in rest {
+                                if ui.button(format!("{}   ({})", k.label(), k.direction(k.natural_ascending()))).clicked() {
+                                    let mut lv = levels.clone();
+                                    lv.push((k, k.natural_ascending()));
+                                    new_levels = Some(lv);
+                                }
+                            }
+                        });
+                    }
+                });
+                // Dragging a pill: drop it where the pointer is.
+                if let Some(from) = p.drag {
+                    let pos = ui.ctx().pointer_latest_pos();
+                    let released = ui.input(|i| i.pointer.any_released());
+                    if let Some(pos) = pos {
+                        // Where it goes once taken out of the list.
+                        let to = pill_rects.iter().enumerate().filter(|(i, r)| *i != from && r.center().x < pos.x).count();
+                        if to != from {
+                            let others: Vec<&Rect> = pill_rects.iter().enumerate().filter(|(i, _)| *i != from).map(|(_, r)| r).collect();
+                            let x = match (to.checked_sub(1).and_then(|i| others.get(i)), others.get(to)) {
+                                (_, Some(r)) => r.left() - 4.0,
+                                (Some(r), None) => r.right() + 4.0,
+                                _ => pos.x,
+                            };
+                            if let Some(r) = pill_rects.first() {
+                                ui.painter().vline(x, r.y_range(), Stroke::new(2.0, pal.accent));
+                            }
+                        }
+                        if released {
+                            if to != from && to < levels.len() {
+                                let mut lv = levels.clone();
+                                let item = lv.remove(from);
+                                lv.insert(to, item);
+                                new_levels = Some(lv);
+                            }
+                            p.drag = None;
+                        }
+                    } else if released {
+                        p.drag = None;
+                    }
+                }
+
+                ui.add_space(12.0);
+                ui.label(RichText::new("SORT BY").size(10.5).color(pal.muted));
+                ui.add_space(2.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for (k, (c, label, _, _)) in rows.iter().enumerate() {
-                    if k > 0 && (rows[k - 1].0.is_lowercase() != c.is_lowercase() || (*c == 'x' || *c == 'a' || *c == 'g') && !matches!(rows[k - 1].0, 'x' | 'a' | 'g')) {
+                for (k, (c, label, note, _, _, active)) in rows.iter().enumerate() {
+                    if k > 0 && *c == rows.iter().find(|r| matches!(r.0, 'a' | 'g')).map(|r| r.0).unwrap_or('?') {
                         ui.add_space(4.0);
                         ui.separator();
                         ui.add_space(4.0);
                     }
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
-                    if k == sel {
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+                    let sel = k == p.row && p.pill.is_none();
+                    if sel {
                         ui.painter().rect_filled(r, 5.0, pal.sel_fill());
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 5.0, pal.hover);
                     }
-                    let key = if c.is_uppercase() { format!("Shift+{c}") } else { c.to_uppercase().to_string() };
-                    ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, key, FontId::monospace(12.0), pal.accent);
-                    ui.painter().text(r.left_center() + vec2(70.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if k == sel { pal.sel_text } else { pal.text });
+                    let text_c = if sel { pal.sel_text } else { pal.text };
+                    let key = c.to_uppercase().to_string();
+                    ui.painter().text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, key, FontId::monospace(12.0), pal.accent);
+                    if *active {
+                        // The current main order: a check and its direction.
+                        let cr = Rect::from_center_size(r.left_center() + vec2(40.0, 0.0), vec2(12.0, 12.0));
+                        paint_glyph(ui.painter(), cr, Glyph::Check, pal.accent);
+                        paint_arrow(ui.painter(), Rect::from_center_size(r.right_center() - vec2(16.0, 0.0), vec2(10.0, 12.0)), cur.ascending, pal.accent);
+                    }
+                    let font = if *active { FontId::new(13.0, egui::FontFamily::Proportional) } else { FontId::proportional(13.0) };
+                    let g = ui.painter().layout_no_wrap(label.clone(), font, if *active { pal.accent } else { text_c });
+                    let lw = g.size().x;
+                    ui.painter().galley(r.left_center() + vec2(56.0, -g.size().y / 2.0), g, text_c);
+                    if !note.is_empty() {
+                        ui.painter().text(r.left_center() + vec2(56.0 + lw + 12.0, 0.0), Align2::LEFT_CENTER, note, FontId::proportional(11.5), if sel { pal.sel_text } else { pal.muted });
+                    }
                     if resp.clicked() {
                         clicked = Some(k);
                     }
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new("Press a letter, or Up/Down and Enter. Esc closes.").size(11.0).color(pal.muted));
+                ui.label(RichText::new("Letter: sort by it (again: reverse) · Shift+letter: add it as a level · Left/Right: pick a level, Space flips, Shift+Left/Right moves, Delete removes · Esc closes").size(11.0).color(pal.muted));
             });
-        if modal.should_close() {
+        if modal.should_close() && p.drag.is_none() {
             self.sort_picker = None;
+            return;
+        }
+        self.sort_picker = Some(p.clone());
+        if let Some(lv) = new_levels {
+            self.set_sort_levels(&lv);
         }
         if let Some(k) = clicked {
-            let (_, _, acts, stay) = rows[k].clone();
-            self.sort_picker = if stay { Some(k) } else { None };
+            let (_, _, _, acts, stay, _) = rows[k].clone();
+            p.row = k;
+            p.pill = None;
+            self.sort_picker = if stay { Some(p) } else { None };
             for a in acts {
                 self.apply(a);
             }
@@ -5462,11 +5892,13 @@ impl App {
             sort_global: self.sort_global,
             list_thumbs: self.list_thumbs,
             thumb_size: self.thumb_size,
+            row_h: self.row_h,
             show_hidden: self.show_hidden,
             git: self.git.enabled,
             search_new_tab: self.search_new_tab,
             term_follow: self.term_follow,
         };
+        let mut tb = self.toolbar.clone();
         egui::Window::new("Settings")
             .title_bar(false)
             .collapsible(false)
@@ -5487,6 +5919,7 @@ impl App {
                 ui.horizontal(|ui| {
                     for (p, label) in [
                         (SettingsPage::General, "General"),
+                        (SettingsPage::Toolbar, "Top bar"),
                         (SettingsPage::Keys, "Keyboard shortcuts"),
                         (SettingsPage::Help, "Help and guide"),
                     ] {
@@ -5499,12 +5932,17 @@ impl App {
                 });
                 if st.capture.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                     st.page = match st.page {
-                        SettingsPage::General => SettingsPage::Keys,
+                        SettingsPage::General => SettingsPage::Toolbar,
+                        SettingsPage::Toolbar => SettingsPage::Keys,
                         SettingsPage::Keys => SettingsPage::Help,
                         SettingsPage::Help => SettingsPage::General,
                     };
                 }
                 ui.separator();
+                if st.page == SettingsPage::Toolbar {
+                    toolbar_page(ui, &pal, &mut tb, &mut st.tb_drag, &mut st.tb_sel);
+                    return;
+                }
                 if st.page == SettingsPage::General {
                     if cfg!(windows) {
                         default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
@@ -5642,11 +6080,13 @@ impl App {
         for a in acts {
             a(&mut self.keymap);
         }
+        self.toolbar = normalize_toolbar(&tb);
         if g.sort_global != self.sort_global {
             self.apply(Action::SetSortGlobal(g.sort_global));
         }
         self.list_thumbs = g.list_thumbs;
         self.thumb_size = g.thumb_size.clamp(MIN_THUMB, MAX_THUMB).round();
+        self.row_h = g.row_h.clamp(ROW_H, MAX_ROW_H).round();
         self.show_hidden = g.show_hidden;
         self.git.enabled = g.git;
         self.search_new_tab = g.search_new_tab;
@@ -5747,7 +6187,13 @@ impl App {
                     egui::Label::new(RichText::new(&e.name).size(14.0).color(pal.text).strong())
                         .truncate(),
                 );
-                let sub = if e.is_dir {
+                let drive = if at_drives { self.drives.get(&e.path).map(|d| (d.free, d.total)) } else { None };
+                let sub = if at_drives {
+                    match drive {
+                        Some((free, total)) => format!("Drive · {} free of {}", fs::format_size(free), fs::format_size(total)),
+                        None => "Drive".to_owned(),
+                    }
+                } else if e.is_dir {
                     match count {
                         Some(n) => format!("Folder · {n} items"),
                         None => "Folder".to_owned(),
@@ -5764,11 +6210,26 @@ impl App {
 
         // Details at the bottom, preview content fills the middle. In info
         // mode (F11) the preview is small and the details get the room.
-        let mut rows: Vec<(&'static str, String)> = vec![
-            ("Modified", fs::format_time(e.modified)),
-            ("Created", fs::format_time(e.created)),
-            ("Location", e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
-        ];
+        let mut rows: Vec<(&'static str, String)> = if at_drives {
+            // A drive: how full it is, not dates.
+            let mut v = vec![("Path", e.path.display().to_string())];
+            if let Some(d) = self.drives.get(&e.path) {
+                let used = d.total.saturating_sub(d.free);
+                let pct = if d.total > 0 { used as f64 * 100.0 / d.total as f64 } else { 0.0 };
+                v.push(("Capacity", fs::format_size(d.total)));
+                v.push(("Used", format!("{} ({pct:.0}%)", fs::format_size(used))));
+                v.push(("Free", fs::format_size(d.free)));
+            }
+            v
+        } else {
+            vec![
+                ("Modified", fs::format_time(e.modified)),
+                ("Created", fs::format_time(e.created)),
+                ("Location", e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
+            ]
+        };
+        // Empty values (no date known) are left out.
+        rows.retain(|r| !r.1.is_empty() && r.1 != "—");
         let mut loading = false;
         if !e.is_dir {
             match self.meta.get(&self.ctx, &e.path, e.modified) {
@@ -5858,6 +6319,13 @@ impl App {
         if self.search.is_some() && self.drawing_focused {
             self.search_view(ui);
             return;
+        }
+        if self.view != ViewMode::Grid && ui.rect_contains_pointer(ui.max_rect()) {
+            let z = ui.input(|i| i.zoom_delta());
+            if z != 1.0 {
+                let h = (self.row_h * z).clamp(ROW_H, MAX_ROW_H);
+                self.row_h = if h < ROW_H + 3.0 { ROW_H } else { h };
+            }
         }
         match self.view {
             ViewMode::Columns => self.columns_view(ui),
@@ -6346,7 +6814,7 @@ impl App {
             sa = sa.vertical_scroll_offset(o);
         }
         // A few blank rows at the end leave room to right-click the folder itself.
-        let out = sa.show_rows(&mut body_ui, ROW_H, view.len() + BLANK_ROWS, |ui, range| {
+        let out = sa.show_rows(&mut body_ui, self.row_h, view.len() + BLANK_ROWS, |ui, range| {
             for pos in range {
                 if pos >= view.len() {
                     break;
@@ -6376,18 +6844,18 @@ impl App {
 
     /// If the column asked to scroll its selection into view, compute the offset.
     fn scroll_offset_for(&mut self, i: usize, sel_pos: Option<usize>) -> Option<f32> {
+        let rh = self.row_h;
         let c = &mut self.columns[i];
         if !std::mem::take(&mut c.scroll_to_sel) {
             return None;
         }
         let pos = sel_pos?;
-        let spacing = 0.0;
-        let top = pos as f32 * (ROW_H + spacing);
+        let top = pos as f32 * rh;
         let (off, h) = (c.last_offset, c.last_view_h);
         if top < off {
             Some(top)
-        } else if top + ROW_H > off + h {
-            Some(top + ROW_H - h)
+        } else if top + rh > off + h {
+            Some(top + rh - h)
         } else {
             None
         }
@@ -6403,7 +6871,7 @@ impl App {
         chevron: bool,
         fields: &[Field],
     ) {
-        let (rect, slot) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+        let (rect, slot) = ui.allocate_exact_size(vec2(ui.available_width(), self.row_h), Sense::hover());
         if !ui.is_rect_visible(rect) {
             return;
         }
@@ -6477,18 +6945,23 @@ impl App {
         } else {
             file_kind(&e.name)
         };
-        let icon_rect =
-            Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(16.0, 16.0));
+        // Rows can be made taller (Ctrl+wheel) to show bigger pictures.
+        let big = self.row_h > ROW_H + 2.0;
+        let pic = if big { self.row_h - 8.0 } else { 22.0 };
+        let pic_rect = Rect::from_center_size(rect.left_center() + vec2(16.0 + pic / 2.0, 0.0), vec2(pic, pic));
+        let icon_s = if big { (pic * 0.7).min(32.0) } else { 16.0 };
+        let icon_rect = Rect::from_center_size(pic_rect.center(), vec2(icon_s, icon_s));
+        let name_x = if big { 16.0 + pic + 10.0 } else { 40.0 };
         // A small picture of the file itself, where there is one.
         let thumb = if self.list_thumbs && !e.is_dir {
-            let px = 22.0 * ui.ctx().pixels_per_point();
+            let px = pic * ui.ctx().pixels_per_point();
             self.thumbs.get(e, px)
         } else {
             None
         };
         let painter = ui.painter();
         if let Some((tex, sz)) = thumb {
-            let r = crate::thumbs::fit(icon_rect.expand(3.0), sz);
+            let r = crate::thumbs::fit(pic_rect, sz);
             let tint = if e.hidden || cut { Color32::from_white_alpha(128) } else { Color32::WHITE };
             painter.image(tex, r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
         } else { match native_icon {
@@ -6568,7 +7041,7 @@ impl App {
         painter
             .with_clip_rect(clip.intersect(painter.clip_rect()))
             .text(
-                rect.left_center() + vec2(40.0, 0.0),
+                rect.left_center() + vec2(name_x, 0.0),
                 Align2::LEFT_CENTER,
                 &e.name,
                 FontId::proportional(13.0),
@@ -7060,7 +7533,7 @@ impl App {
         if let Some(o) = offset {
             sa = sa.vertical_scroll_offset(o);
         }
-        let out = sa.show_rows(&mut body_ui, ROW_H, view.len() + BLANK_ROWS, |ui, range| {
+        let out = sa.show_rows(&mut body_ui, self.row_h, view.len() + BLANK_ROWS, |ui, range| {
             for pos in range {
                 if pos >= view.len() {
                     break;
@@ -7733,6 +8206,106 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
 }
 
 /// Segment of the view switcher.
+/// The Top bar page of Settings: show, hide and reorder the toolbar items.
+fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag: &mut Option<usize>, sel: &mut Option<usize>) {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Top bar").size(15.0).strong());
+    ui.label(RichText::new("Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here.").small().color(pal.muted));
+    ui.add_space(6.0);
+    let mut moved: Option<(usize, usize)> = None;
+    if let Some(k) = *sel {
+        let (up, down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
+        if up && k > 0 {
+            moved = Some((k, k - 1));
+        } else if down && k + 1 < tb.len() {
+            moved = Some((k, k + 1));
+        }
+    }
+    let mut rows: Vec<Rect> = Vec::new();
+    egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for k in 0..tb.len() {
+            let (item, mut on) = tb[k];
+            let row = ui.horizontal(|ui| {
+                ui.set_min_height(28.0);
+                let (h, hr) = ui.allocate_exact_size(vec2(18.0, 24.0), Sense::drag());
+                let hc = if hr.hovered() || *drag == Some(k) { pal.text } else { pal.faint };
+                for dy in [-4.0, 0.0, 4.0] {
+                    for dx in [-3.0, 3.0] {
+                        ui.painter().circle_filled(h.center() + vec2(dx, dy), 1.3, hc);
+                    }
+                }
+                if hr.drag_started() {
+                    *drag = Some(k);
+                    *sel = Some(k);
+                }
+                let fixed = item == ToolItem::More;
+                let cb = ui.add_enabled(!fixed, egui::Checkbox::new(&mut on, item.label()));
+                if cb.changed() {
+                    tb[k].1 = on;
+                }
+                if cb.has_focus() || cb.clicked() {
+                    *sel = Some(k);
+                }
+                if fixed {
+                    ui.label(RichText::new("always shown").small().color(pal.muted));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let d = ui.add_enabled(k + 1 < tb.len(), egui::Button::new("Down").small()).on_hover_text("Move down (Alt+Down)");
+                    let u = ui.add_enabled(k > 0, egui::Button::new("Up").small()).on_hover_text("Move up (Alt+Up)");
+                    if u.clicked() {
+                        moved = Some((k, k - 1));
+                    }
+                    if d.clicked() {
+                        moved = Some((k, k + 1));
+                    }
+                    if u.has_focus() || d.has_focus() {
+                        *sel = Some(k);
+                    }
+                });
+            });
+            let r = row.response.rect;
+            if *sel == Some(k) {
+                ui.painter().rect_stroke(r.expand(1.0), 5.0, Stroke::new(1.0, pal.tint(0.6)), egui::StrokeKind::Inside);
+            }
+            rows.push(r);
+        }
+    });
+    if let Some(from) = *drag {
+        if let Some(pos) = ui.ctx().pointer_latest_pos() {
+            let to = rows.iter().enumerate().filter(|(i, r)| *i != from && r.center().y < pos.y).count();
+            let others: Vec<&Rect> = rows.iter().enumerate().filter(|(i, _)| *i != from).map(|(_, r)| r).collect();
+            let y = match (to.checked_sub(1).and_then(|i| others.get(i)), others.get(to)) {
+                (_, Some(r)) => r.top() - 1.0,
+                (Some(r), None) => r.bottom() + 1.0,
+                _ => pos.y,
+            };
+            if let Some(r) = rows.first() {
+                ui.painter().hline(r.x_range(), y, Stroke::new(2.0, pal.accent));
+            }
+            if ui.input(|i| i.pointer.any_released()) {
+                if to != from {
+                    let it = tb.remove(from);
+                    tb.insert(to, it);
+                    *sel = Some(to);
+                }
+                *drag = None;
+            }
+        } else {
+            *drag = None;
+        }
+    }
+    if let Some((a, b)) = moved {
+        tb.swap(a, b);
+        *sel = Some(b);
+    }
+    ui.add_space(8.0);
+    if ui.button("Reset the top bar").clicked() {
+        *tb = ToolItem::DEFAULT.to_vec();
+        *sel = None;
+    }
+}
+
 /// A close button (X) that lights up under the mouse.
 fn close_x(ui: &mut Ui, pal: &Palette) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
@@ -7792,18 +8365,27 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     note(ui, "Ctrl+Shift+S opens the sort menu; G there switches this too.");
     ui.add_space(12.0);
     ui.label(RichText::new("Thumbnails").size(15.0).strong());
-    ui.checkbox(&mut g.list_thumbs, "Show small pictures of images and PDFs in the lists");
+    ui.checkbox(&mut g.list_thumbs, "Show pictures of images and PDFs in Columns and Details");
+    ui.horizontal(|ui| {
+        ui.label("Row height in Columns and Details");
+        ui.add(egui::Slider::new(&mut g.row_h, ROW_H..=MAX_ROW_H).suffix(" px"));
+    });
     ui.horizontal(|ui| {
         ui.label("Size in the Thumbnails layout");
         ui.add(egui::Slider::new(&mut g.thumb_size, MIN_THUMB..=MAX_THUMB).suffix(" px"));
     });
-    note(ui, "Ctrl+3 shows the Thumbnails layout. There, Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change the size.");
+    note(ui, "Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change these sizes in the layout you are in. Ctrl+3 shows the Thumbnails layout.");
     ui.add_space(12.0);
     ui.label(RichText::new("Browsing").size(15.0).strong());
     ui.checkbox(&mut g.show_hidden, "Show hidden files");
     ui.checkbox(&mut g.git, "Show git status on icons");
     ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
     ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+}
+
+/// A small arrow showing a sort direction: up for ascending.
+fn paint_arrow(p: &egui::Painter, r: Rect, ascending: bool, color: Color32) {
+    paint_glyph(p, r, if ascending { Glyph::ArrowUp } else { Glyph::ArrowDown }, color);
 }
 
 fn small_toggle(ui: &mut Ui, pal: &Palette, g: Glyph, on: bool) -> egui::Response {
@@ -8280,6 +8862,8 @@ impl eframe::App for App {
             sort_global: self.sort_global,
             thumb_size: self.thumb_size,
             list_thumbs: self.list_thumbs,
+            row_h: self.row_h,
+            toolbar: self.toolbar.clone(),
             custom_titlebar: self.custom_titlebar,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),

@@ -34,12 +34,12 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | ← in the first column, or Alt+← | Sidebar: ↑ ↓ pick a place or view, Enter opens, Esc returns |
 | Alt+↑ / Alt+↓ / Alt+→ | Top bar (tabs, buttons, path, search) / bottom bar / back to the files |
 | Ctrl+K or Shift+F10 | Command palette: every action, sort, filter, place and setting |
-| Ctrl+Shift+S | Sort menu: one letter per order, Shift+letter adds "then by", G switches this-folder / all-folders |
+| Ctrl+Shift+S | Sort menu: the order as a chain of pills (click flips, drag reorders, × removes); one letter per field, Shift+letter adds a level |
 | Ctrl+Shift+1 / 2 / 3 / 4 | Sort by name / date / type / size (again: reverse) |
 | Type letters | Filter the current folder (Esc clears) |
 | Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** (in a new tab, best matches first) |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | Columns / Details / Thumbnails view |
-| Ctrl+wheel, Ctrl+Plus / Minus | Thumbnail size (Thumbnails view) |
+| Ctrl+wheel, Ctrl+Plus / Minus | Bigger pictures: thumbnail size, or row height in Columns/Details |
 | Space | Full-screen preview (images, PDFs, text); ↑ ↓ flip through files |
 | Ctrl+Shift+F | Search everywhere: big search bar with live results and filter chips |
 | Alt+P | Show / hide the preview pane |
