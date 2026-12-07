@@ -2396,13 +2396,9 @@ impl App {
         painter.rect_filled(full, 0.0, pal.tabbar);
         let cy = full.center().y;
 
-        // Logo: a ring with a gap (the "circle back").
+        // Logo: the folder-and-chevron mark, same as the .exe icon.
         let lc = egui::pos2(full.left() + 20.0, cy);
-        painter.circle_stroke(lc, 6.5, Stroke::new(2.2, pal.accent));
-        painter.line_segment(
-            [lc + vec2(0.0, -8.5), lc + vec2(0.0, -3.5)],
-            Stroke::new(3.0, pal.tabbar),
-        );
+        crate::theme::paint_logo(&painter, Rect::from_center_size(lc, vec2(18.0, 18.0)));
         let mut x = full.left() + 38.0;
 
         let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
