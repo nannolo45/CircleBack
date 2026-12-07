@@ -3,12 +3,16 @@
 
 mod app;
 mod clipboard;
+mod filter;
 mod fs;
 mod icons;
+mod info;
 mod loader;
 mod ops;
 mod preview;
+mod search;
 mod shell;
+mod theme;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

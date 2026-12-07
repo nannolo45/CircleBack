@@ -236,6 +236,28 @@ pub fn format_time(t: Option<SystemTime>) -> String {
         .to_string()
 }
 
+/// Compact date for the Miller columns: a time today, "Yesterday",
+/// "Dec 6" this year, "Mar 2024" before.
+pub fn format_short_time(t: Option<SystemTime>) -> String {
+    let Some(t) = t else { return String::new() };
+    let Ok(ts) = jiff::Timestamp::try_from(t) else {
+        return String::new();
+    };
+    let tz = jiff::tz::TimeZone::system();
+    let z = ts.to_zoned_datetime(tz.clone());
+    let today = jiff::ZonedDateTime::now().with_time_zone(tz).date();
+    let d = z.date();
+    if d == today {
+        z.strftime("%H:%M").to_string()
+    } else if today.yesterday().ok() == Some(d) {
+        "Yesterday".to_owned()
+    } else if d.year() == today.year() {
+        z.strftime("%b %-d").to_string()
+    } else {
+        z.strftime("%b %Y").to_string()
+    }
+}
+
 pub fn kind_label(e: &Entry) -> String {
     if e.is_dir {
         return "Folder".to_owned();

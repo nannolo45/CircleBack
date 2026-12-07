@@ -24,7 +24,13 @@ no runtime to install, instant startup.
 | → or Enter | Open folder (next column) or open file |
 | ← or Backspace | Back to the parent column |
 | Type letters | Filter the current folder (Esc clears) |
+| Ctrl+F | Search box: filters as you type, **Enter searches all subfolders** |
 | Ctrl+1 / Ctrl+2 | Columns view / Details view |
+| Space | Show / hide the preview pane |
+| Ctrl+Shift+E | Split view (two panes) |
+| Tab | Switch pane (split view) |
+| F5 / F6 | Copy / move the selection to the other pane (split view) |
+| F7 / F8 | New folder / Delete |
 | Ctrl+L or F4 | Edit the path |
 | Alt+← / Alt+→ / Alt+↑ | Back / Forward / Up |
 | Ctrl+click / Shift+click / Shift+arrows / Ctrl+A | Select several items |
@@ -33,18 +39,36 @@ no runtime to install, instant startup.
 | Delete / Shift+Delete | Recycle Bin / Delete permanently |
 | Ctrl+Shift+N | New folder |
 | Ctrl+H | Show hidden files |
-| F5 | Refresh |
+| Ctrl+R (F5 outside split view) | Refresh |
 | Ctrl+T / Ctrl+W | New tab / Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 
+**Search:** the search box (Ctrl+F) filters the focused column instantly. Besides
+words it understands `ext:rs,toml`, `type:image|video|audio|doc|code|archive|program|folder`,
+`size:>10MB` (also `<`, `>=`, `<=`) and `date:today|yesterday|week|month|year|2026-11`.
+Press Enter to search every subfolder: results stream in while the search runs,
+↑ ↓ move through them (the preview follows), Enter jumps to the item in its folder,
+Ctrl+Enter opens it, Esc goes back. Typing more refines the search. If you type in a
+column and nothing matches, Enter searches the subfolders too.
+
+**Look:** tabs sit in the title bar, one toolbar row holds navigation, the path,
+file actions, view switches and search. The folders along the open path stay lit in
+the accent color; folders show how many items they hold. The sidebar has Home,
+Favorites (right-click a folder: Add to Favorites), saved views and drives with
+free space. Dark, light or "match Windows" theme and four accent colors are in the
+⋯ menu, which also turns the title-bar tabs off if you prefer the standard Windows
+title bar (it keeps Snap Layouts).
+
 **Fields:** Miller columns can show Date modified, Date created, Type and Size next to
-names (the Fields menu); the Details layout has its own set. Click a field label to sort.
+names (⋯ → Fields); the Details layout has its own set. Click a field label in the
+Details view to sort.
 
 **Views:** save the layout, fields, sort order, hidden-files setting and open tabs as a
 named view in the sidebar. Right-click a view to make it open at startup. Without a
 startup view, CircleBack reopens the tabs you had last time.
 
-The preview pane on the right shows images and the start of text files.
+The preview pane on the right shows images and the start of text files, with the
+item's details underneath.
 
 Right-click an item or the empty area of a column for a context menu. On Windows,
 "Show more options" (or Shift+right-click) opens the full Explorer menu (Open with,

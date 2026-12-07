@@ -14,16 +14,20 @@ use egui::{Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, S
 use serde::{Deserialize, Serialize};
 
 use crate::clipboard;
+use crate::filter::{self, Filter};
 use crate::fs::{self, Entry};
 use crate::icons::Icons;
+use crate::info::{Counts, Drives};
 use crate::loader::Loader;
 use crate::ops::{Op, Ops};
 use crate::preview::Preview;
+use crate::search::Search;
 use crate::shell;
+use crate::theme::{self, Glyph, Palette, ThemeChoice, paint_glyph};
 
-const ROW_H: f32 = 22.0;
-const COL_W: f32 = 240.0;
-const PREVIEW_W: f32 = 280.0;
+const ROW_H: f32 = 26.0;
+const COL_W: f32 = 176.0;
+const TAB_STRIP_H: f32 = 38.0;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum ViewMode {
@@ -63,11 +67,13 @@ impl Field {
         }
     }
 
-    fn width(self) -> f32 {
-        match self {
-            Field::Modified | Field::Created => 122.0,
-            Field::Kind => 92.0,
-            Field::Size => 72.0,
+    fn width(self, miller: bool) -> f32 {
+        match (self, miller) {
+            (Field::Modified | Field::Created, true) => 70.0,
+            (Field::Modified | Field::Created, false) => 132.0,
+            (Field::Kind, _) => 92.0,
+            (Field::Size, true) => 62.0,
+            (Field::Size, false) => 80.0,
         }
     }
 
@@ -84,26 +90,30 @@ impl Field {
         self == Field::Size
     }
 
-    fn text(self, e: &Entry) -> String {
+    /// `extra` is what a folder shows under Size: its item count, or the
+    /// free space of a drive.
+    fn text(self, e: &Entry, miller: bool, extra: Option<&str>) -> String {
         match self {
+            Field::Modified if miller => fs::format_short_time(e.modified),
+            Field::Created if miller => fs::format_short_time(e.created),
             Field::Modified => fs::format_time(e.modified),
             Field::Created => fs::format_time(e.created),
             Field::Kind => fs::kind_label(e),
-            Field::Size if e.is_dir => String::new(),
+            Field::Size if e.is_dir => extra.unwrap_or_default().to_owned(),
             Field::Size => fs::format_size(e.size),
         }
     }
 }
 
 /// Splits the space left of `right` into slots for `fields` (left, right edges).
-fn field_slots(right: f32, fields: &[Field]) -> Vec<(Field, f32, f32)> {
+fn field_slots(right: f32, fields: &[Field], miller: bool) -> Vec<(Field, f32, f32)> {
     let mut x = right;
     let mut out: Vec<(Field, f32, f32)> = fields
         .iter()
         .rev()
         .map(|f| {
             let r = x;
-            x -= f.width();
+            x -= f.width(miller);
             (*f, x, r)
         })
         .collect();
@@ -159,6 +169,14 @@ struct Persisted {
     default_view: Option<String>,
     last_tabs: Vec<PathBuf>,
     last_active_tab: usize,
+    theme: ThemeChoice,
+    accent: usize,
+    show_preview: bool,
+    split: bool,
+    split_dir: Option<PathBuf>,
+    pins: Vec<PathBuf>,
+    custom_titlebar: bool,
+    collapsed: Vec<String>,
 }
 
 impl Default for Persisted {
@@ -174,6 +192,14 @@ impl Default for Persisted {
             default_view: None,
             last_tabs: Vec::new(),
             last_active_tab: 0,
+            theme: ThemeChoice::System,
+            accent: 0,
+            show_preview: true,
+            split: false,
+            split_dir: None,
+            pins: Vec::new(),
+            custom_titlebar: true,
+            collapsed: Vec::new(),
         }
     }
 }
@@ -322,6 +348,28 @@ enum Action {
     NewFolder(PathBuf),
     CopyPath(PathBuf),
     EditPath,
+    TogglePreview,
+    ToggleSplit,
+    /// Give keyboard focus to pane 0 (left) or 1 (right) of the split view.
+    FocusPane(usize),
+    /// F5 / F6 in the split view: copy or move the selection to the other pane.
+    CopyToOther {
+        mv: bool,
+    },
+    SetTheme(ThemeChoice),
+    SetAccent(usize),
+    Pin(PathBuf),
+    Unpin(PathBuf),
+    ToggleTitlebar,
+    ToggleSection(&'static str),
+    FocusSearch,
+    ClearFilter,
+    /// Search the subfolders for what is typed in the search box.
+    StartSearch,
+    CloseSearch,
+    /// Go to a search result: open its folder with it selected.
+    RevealResult(usize),
+    OpenResult(usize),
 }
 
 /// Navigation state of a tab that is not in front. The tab in front keeps its
@@ -332,6 +380,8 @@ struct TabState {
     active: usize,
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
+    /// Scroll the columns to the active one when next drawn.
+    scroll: bool,
 }
 
 pub struct App {
@@ -347,6 +397,7 @@ pub struct App {
     drop_hover: Option<PathBuf>,
     tabs: Vec<TabState>,
     tab: usize,
+    ctx: egui::Context,
     loader: Loader,
     ops: Ops,
     columns: Vec<Column>,
@@ -371,6 +422,28 @@ pub struct App {
     details_fields: Vec<Field>,
     views: Vec<SavedView>,
     default_view: Option<String>,
+    counts: Counts,
+    drives: Drives,
+    theme: ThemeChoice,
+    accent: usize,
+    /// Colors for this frame (follows the system theme when set to).
+    pal: Palette,
+    show_preview: bool,
+    split: bool,
+    /// Which pane of the split view has focus. The focused pane's navigation
+    /// lives in `columns`/`active`/`back`/`forward`; the other one in `other`.
+    pane: usize,
+    other: Option<TabState>,
+    /// Whether the pane being drawn right now is the focused one.
+    drawing_focused: bool,
+    pins: Vec<PathBuf>,
+    custom_titlebar: bool,
+    applied_titlebar: bool,
+    collapsed: HashSet<String>,
+    focus_search: bool,
+    search: Option<Search>,
+    /// The query changed while results are showing: search again soon.
+    search_restart: Option<std::time::Instant>,
 }
 
 impl App {
@@ -383,6 +456,12 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
+        theme::load_fonts(&ctx);
+        theme::apply(&ctx, persisted.theme, persisted.accent);
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(system_theme(persisted.theme)));
+        if persisted.custom_titlebar {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+        }
 
         let home = home_dir();
         let startup_view = persisted
@@ -418,6 +497,7 @@ impl App {
         }
 
         let mut app = Self {
+            ctx: ctx.clone(),
             loader: Loader::new(ctx.clone()),
             ops: Ops::new(ctx.clone()),
             icons: Icons::new(&ctx),
@@ -450,6 +530,23 @@ impl App {
             details_fields: persisted.details_fields,
             views: persisted.views,
             default_view: persisted.default_view,
+            counts: Counts::new(ctx.clone()),
+            drives: Drives::new(ctx.clone()),
+            theme: persisted.theme,
+            accent: persisted.accent,
+            pal: Palette::new(true, persisted.accent),
+            show_preview: persisted.show_preview,
+            split: false,
+            pane: 0,
+            other: None,
+            drawing_focused: true,
+            pins: persisted.pins,
+            custom_titlebar: persisted.custom_titlebar,
+            applied_titlebar: persisted.custom_titlebar,
+            collapsed: persisted.collapsed.into_iter().collect(),
+            focus_search: false,
+            search: None,
+            search_restart: None,
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -466,6 +563,13 @@ impl App {
             // folder was given on the command line.
             app.apply_view(k, !has_cli_dir);
             app.back.clear();
+        }
+        if persisted.split {
+            let dir = persisted
+                .split_dir
+                .filter(|d| d.is_dir())
+                .unwrap_or_else(|| app.current_dir());
+            app.open_split(&dir);
         }
         app
     }
@@ -576,13 +680,8 @@ impl App {
 
     /// Rebuild the column chain so that `dir` is the active column.
     fn set_chain(&mut self, dir: &Path) {
-        let chain = fs::ancestors_from_root(dir);
-        self.columns = chain.iter().map(|d| Column::new(d.clone())).collect();
-        for i in 0..chain.len().saturating_sub(1) {
-            self.columns[i].selected = Some(chain[i + 1].clone());
-        }
+        self.columns = chain_columns(dir);
         self.active = self.columns.len() - 1;
-        self.columns[self.active].select_first = true;
         self.scroll_columns_to_active = true;
     }
 
@@ -661,14 +760,11 @@ impl App {
         let valid = matches!(&col.cache, Some(c) if c.generation == generation
             && c.filter == col.filter && c.show_hidden == show_hidden && c.sort == sort);
         if !valid {
-            let needle = col.filter.to_lowercase();
+            let f = Filter::parse(&col.filter);
             let mut indices: Vec<usize> = entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| {
-                    (show_hidden || !e.hidden)
-                        && (needle.is_empty() || e.name_lower.contains(&needle))
-                })
+                .filter(|(_, e)| (show_hidden || !e.hidden) && (f.is_empty() || f.matches(e)))
                 .map(|(k, _)| k)
                 .collect();
             sort_indices(&entries, &mut indices, sort);
@@ -717,6 +813,7 @@ impl App {
                 let e = view.get(pos);
                 let is_dir = e.is_dir;
                 self.pending_select = None;
+                self.columns[a].select_first = false;
                 self.select(a, p, is_dir);
                 return;
             }
@@ -850,7 +947,10 @@ impl App {
                     self.active = col;
                 }
             }
-            Action::Navigate(p) => self.navigate(&p, true),
+            Action::Navigate(p) => {
+                self.search = None;
+                self.navigate(&p, true);
+            }
             Action::Back => {
                 if let Some(p) = self.back.pop() {
                     self.forward.push(self.current_dir());
@@ -866,6 +966,7 @@ impl App {
             Action::Up => self.go_up(),
             Action::Refresh => {
                 self.loader.refresh_all();
+                self.counts.clear();
                 self.status = Some(("Refreshed".to_owned(), false));
             }
             Action::SetView(v) => {
@@ -974,6 +1075,182 @@ impl App {
                 self.path_edit = Some(self.current_dir().display().to_string());
                 self.path_edit_focus = true;
             }
+            Action::TogglePreview => self.show_preview = !self.show_preview,
+            Action::ToggleSplit => {
+                if self.split {
+                    self.focus_pane(0);
+                    self.split = false;
+                    self.other = None;
+                } else {
+                    let dir = self.current_dir();
+                    self.open_split(&dir);
+                }
+            }
+            Action::FocusPane(k) => self.focus_pane(k),
+            Action::CopyToOther { mv } => {
+                let Some(dest) = self
+                    .other
+                    .as_ref()
+                    .and_then(|o| o.columns.get(o.active))
+                    .map(|c| c.dir.clone())
+                else {
+                    return;
+                };
+                let paths = self.selection();
+                if dest == self.current_dir() {
+                    self.status = Some(("Both panes show the same folder".to_owned(), true));
+                    return;
+                }
+                if paths.is_empty()
+                    || fs::is_root(&self.current_dir())
+                    || (fs::is_root(&dest) && cfg!(windows))
+                {
+                    return;
+                }
+                self.status = Some((
+                    format!(
+                        "{} {} to {}",
+                        if mv { "Moving" } else { "Copying" },
+                        if paths.len() == 1 {
+                            fs::display_name(&paths[0])
+                        } else {
+                            format!("{} items", paths.len())
+                        },
+                        fs::display_name(&dest)
+                    ),
+                    false,
+                ));
+                self.ops.submit(if mv {
+                    Op::Move {
+                        sources: paths,
+                        dest_dir: dest,
+                    }
+                } else {
+                    Op::Copy {
+                        sources: paths,
+                        dest_dir: dest,
+                    }
+                });
+            }
+            Action::SetTheme(t) => {
+                self.theme = t;
+                theme::apply(&self.ctx, t, self.accent);
+            }
+            Action::SetAccent(k) => {
+                self.accent = k;
+                theme::apply(&self.ctx, self.theme, k);
+            }
+            Action::Pin(p) => {
+                if !self.pins.contains(&p) {
+                    self.pins.push(p);
+                }
+            }
+            Action::Unpin(p) => self.pins.retain(|x| *x != p),
+            Action::ToggleTitlebar => self.custom_titlebar = !self.custom_titlebar,
+            Action::ToggleSection(name) => {
+                if !self.collapsed.remove(name) {
+                    self.collapsed.insert(name.to_owned());
+                }
+            }
+            Action::FocusSearch => self.focus_search = true,
+            Action::ClearFilter => {
+                let a = self.active;
+                self.columns[a].filter.clear();
+                self.columns[a].scroll_to_sel = true;
+            }
+            Action::StartSearch => {
+                let a = self.active;
+                let q = self.columns[a].filter.trim().to_owned();
+                self.search_restart = None;
+                if q.is_empty() {
+                    self.search = None;
+                    return;
+                }
+                let root = self.columns[a].dir.clone();
+                if fs::is_root(&root) && cfg!(windows) {
+                    self.status = Some(("Open a drive or folder to search in".to_owned(), true));
+                    return;
+                }
+                self.search = Some(Search::start(&self.ctx, root, q, self.show_hidden));
+            }
+            Action::CloseSearch => {
+                self.search = None;
+                self.search_restart = None;
+                let a = self.active;
+                self.columns[a].filter.clear();
+                self.columns[a].scroll_to_sel = true;
+            }
+            Action::RevealResult(k) => {
+                let Some(e) = self.search.as_ref().and_then(|s| s.results.get(k)).cloned() else {
+                    return;
+                };
+                self.apply(Action::CloseSearch);
+                if let Some(par) = e.path.parent() {
+                    self.navigate(par, true);
+                    self.pending_select = Some(e.path.clone());
+                }
+            }
+            Action::OpenResult(k) => {
+                if let Some(e) = self.search.as_ref().and_then(|s| s.results.get(k)).cloned() {
+                    if e.is_dir {
+                        self.apply(Action::CloseSearch);
+                        self.navigate(&e.path, true);
+                    } else if let Err(err) = open::that_detached(&e.path) {
+                        self.status = Some((format!("Could not open {}: {err}", e.name), true));
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Split view
+
+    fn open_split(&mut self, dir: &Path) {
+        let columns = chain_columns(dir);
+        self.other = Some(TabState {
+            active: columns.len() - 1,
+            columns,
+            back: Vec::new(),
+            forward: Vec::new(),
+            scroll: true,
+        });
+        self.split = true;
+        self.pane = 0;
+    }
+
+    /// Exchange the navigation of the focused pane with the other pane.
+    fn swap_other(&mut self) {
+        if let Some(o) = self.other.as_mut() {
+            std::mem::swap(&mut self.columns, &mut o.columns);
+            std::mem::swap(&mut self.active, &mut o.active);
+            std::mem::swap(&mut self.back, &mut o.back);
+            std::mem::swap(&mut self.forward, &mut o.forward);
+            std::mem::swap(&mut self.scroll_columns_to_active, &mut o.scroll);
+        }
+    }
+
+    fn focus_pane(&mut self, k: usize) {
+        if !self.split || k == self.pane || self.other.is_none() {
+            return;
+        }
+        self.search = None;
+        self.swap_other();
+        self.pane = k;
+        self.path_edit = None;
+        self.pending_select = None;
+        self.scroll_columns_to_active = true;
+    }
+
+    /// The folder shown in the left (0) or right (1) pane.
+    fn pane_dir(&self, k: usize) -> Option<PathBuf> {
+        if k == self.pane {
+            Some(self.current_dir())
+        } else {
+            self.other
+                .as_ref()
+                .and_then(|o| o.columns.get(o.active))
+                .map(|c| c.dir.clone())
         }
     }
 
@@ -1054,6 +1331,7 @@ impl App {
             active: self.active,
             back: std::mem::take(&mut self.back),
             forward: std::mem::take(&mut self.forward),
+            scroll: true,
         }
     }
 
@@ -1071,6 +1349,7 @@ impl App {
     }
 
     fn switch_tab(&mut self, k: usize) {
+        self.focus_pane(0);
         if k == self.tab || k >= self.tabs.len() {
             return;
         }
@@ -1082,6 +1361,7 @@ impl App {
     }
 
     fn new_tab(&mut self, dir: &Path) {
+        self.focus_pane(0);
         let cur = self.stash();
         self.tabs[self.tab] = cur;
         self.tab += 1;
@@ -1090,6 +1370,7 @@ impl App {
     }
 
     fn close_tab(&mut self, k: usize) {
+        self.focus_pane(0);
         if self.tabs.len() <= 1 || k >= self.tabs.len() {
             return;
         }
@@ -1112,6 +1393,7 @@ impl App {
         if dirs.is_empty() {
             return;
         }
+        self.focus_pane(0);
         self.tabs.clear();
         for d in dirs {
             self.set_chain(d);
@@ -1128,7 +1410,8 @@ impl App {
 
     fn tab_dir(&self, k: usize) -> PathBuf {
         if k == self.tab {
-            self.current_dir()
+            // With the right pane focused, the tab's own folder is the left pane.
+            self.pane_dir(0).unwrap_or_else(|| self.current_dir())
         } else {
             let t = &self.tabs[k];
             t.columns
@@ -1142,39 +1425,187 @@ impl App {
         (0..self.tabs.len()).map(|k| self.tab_dir(k)).collect()
     }
 
-    fn tab_bar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for k in 0..self.tabs.len() {
-                let name = fs::display_name(&self.tab_dir(k));
-                let current = k == self.tab;
-                let resp = ui
-                    .add(egui::Button::selectable(current, name).min_size(vec2(90.0, 22.0)))
-                    .on_hover_text(self.tab_dir(k).display().to_string());
-                if resp.clicked() {
-                    self.actions.push(Action::SwitchTab(k));
-                }
-                if resp.middle_clicked() {
-                    self.actions.push(Action::CloseTab(k));
-                }
-                if self.tabs.len() > 1
-                    && ui
-                        .add(egui::Button::new(RichText::new("x").weak()).frame(false))
-                        .on_hover_text("Close tab (Ctrl+W)")
-                        .clicked()
-                {
-                    self.actions.push(Action::CloseTab(k));
-                }
-                ui.add_space(6.0);
+    /// Browser-style tabs. With the custom title bar it is also the window's
+    /// caption: drag to move, double-click to maximize, and the window buttons.
+    fn tab_strip(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let full = ui.max_rect();
+        let painter = ui.painter().clone();
+        painter.rect_filled(full, 0.0, pal.tabbar);
+        let cy = full.center().y;
+
+        // Logo: a ring with a gap (the "circle back").
+        let lc = egui::pos2(full.left() + 20.0, cy);
+        painter.circle_stroke(lc, 6.5, Stroke::new(2.2, pal.accent));
+        painter.line_segment(
+            [lc + vec2(0.0, -8.5), lc + vec2(0.0, -3.5)],
+            Stroke::new(3.0, pal.tabbar),
+        );
+        let mut x = full.left() + 38.0;
+
+        let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
+        let n = self.tabs.len();
+        let avail = full.right() - caption_w - 48.0 - x;
+        let tab_w = (avail / n as f32).clamp(72.0, 210.0);
+        let top = full.top() + 6.0;
+        for k in 0..n {
+            let r = Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + tab_w - 2.0, full.bottom()));
+            let resp = ui.interact(r, ui.scope_id().with(("tab", k)), Sense::click());
+            let current = k == self.tab;
+            let radius = egui::CornerRadius {
+                nw: 8,
+                ne: 8,
+                sw: 0,
+                se: 0,
+            };
+            if current {
+                painter.rect_filled(r, radius, pal.chrome);
+                painter.rect_filled(
+                    Rect::from_min_size(r.min + vec2(6.0, 0.0), vec2(r.width() - 12.0, 2.0)),
+                    1.0,
+                    pal.accent,
+                );
+            } else if resp.hovered() {
+                painter.rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal.hover);
             }
-            if ui
-                .add(egui::Button::new(" + ").frame(false))
-                .on_hover_text("New tab (Ctrl+T)")
-                .clicked()
-            {
-                self.actions.push(Action::NewTab(self.current_dir()));
+            let dir = self.tab_dir(k);
+            let icon = Rect::from_center_size(r.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
+            paint_icon(&painter, icon, IconKind::Folder, false);
+            let show_close = n > 1 && (current || resp.hovered());
+            let text_right = r.right() - if show_close { 28.0 } else { 10.0 };
+            painter
+                .with_clip_rect(Rect::from_min_max(r.min, egui::pos2(text_right, r.bottom())))
+                .text(
+                    r.left_center() + vec2(32.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    fs::display_name(&dir),
+                    FontId::proportional(12.5),
+                    if current { pal.text } else { pal.muted },
+                );
+            let mut closing = false;
+            if show_close {
+                let cr = Rect::from_center_size(r.right_center() - vec2(15.0, 0.0), vec2(18.0, 18.0));
+                let c = ui.interact(cr, ui.scope_id().with(("tab_close", k)), Sense::click());
+                if c.hovered() {
+                    painter.rect_filled(cr, 4.0, pal.hover);
+                }
+                paint_glyph(&painter, cr.shrink(4.0), Glyph::Close, pal.muted);
+                if c.on_hover_text("Close tab (Ctrl+W)").clicked() {
+                    closing = true;
+                }
             }
-        });
+            let resp = resp.on_hover_text(dir.display().to_string());
+            if closing || resp.middle_clicked() {
+                self.actions.push(Action::CloseTab(k));
+            } else if resp.clicked() {
+                self.actions.push(Action::SwitchTab(k));
+            }
+            x += tab_w;
+        }
+        let pr = Rect::from_center_size(egui::pos2(x + 18.0, cy + 2.0), vec2(28.0, 26.0));
+        let plus = ui.interact(pr, ui.scope_id().with("new_tab"), Sense::click());
+        if plus.hovered() {
+            painter.rect_filled(pr, 6.0, pal.hover);
+        }
+        paint_glyph(&painter, pr.shrink(7.0), Glyph::Plus, pal.muted);
+        if plus.on_hover_text("New tab (Ctrl+T)").clicked() {
+            self.actions.push(Action::NewTab(self.current_dir()));
+        }
+
+        if !self.custom_titlebar {
+            return;
+        }
+        // Empty strip: move the window, double-click to maximize.
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let drag = Rect::from_min_max(
+            egui::pos2(pr.right() + 4.0, full.top()),
+            egui::pos2(full.right() - caption_w, full.bottom()),
+        );
+        let d = ui.interact(drag, ui.scope_id().with("caption_drag"), Sense::click_and_drag());
+        if d.double_clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        } else if d.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        let buttons = [
+            (Glyph::Minimize, "Minimize"),
+            (
+                if maximized {
+                    Glyph::Restore
+                } else {
+                    Glyph::Maximize
+                },
+                if maximized { "Restore" } else { "Maximize" },
+            ),
+            (Glyph::Close, "Close"),
+        ];
+        for (k, (g, tip)) in buttons.into_iter().enumerate() {
+            let r = Rect::from_min_size(
+                egui::pos2(full.right() - caption_w + 46.0 * k as f32, full.top()),
+                vec2(46.0, full.height()),
+            );
+            let b = ui.interact(r, ui.scope_id().with(("caption", k)), Sense::click());
+            let close = g == Glyph::Close;
+            let mut col = pal.text;
+            if b.hovered() {
+                if close {
+                    painter.rect_filled(r, 0.0, Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                    col = Color32::WHITE;
+                } else {
+                    painter.rect_filled(r, 0.0, pal.hover);
+                }
+            }
+            paint_glyph(
+                &painter,
+                Rect::from_center_size(r.center(), vec2(11.0, 11.0)),
+                g,
+                col,
+            );
+            if b.on_hover_text(tip).clicked() {
+                ctx.send_viewport_cmd(match g {
+                    Glyph::Minimize => egui::ViewportCommand::Minimized(true),
+                    Glyph::Close => egui::ViewportCommand::Close,
+                    _ => egui::ViewportCommand::Maximized(!maximized),
+                });
+            }
+        }
+    }
+
+    /// Resize handles along the window edges when the system frame is off.
+    fn resize_edges(&mut self, ctx: &egui::Context) {
+        if !self.custom_titlebar || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
+        let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let r = ctx.content_rect();
+        let m = 5.0;
+        let (l, rt, t, b) = (
+            pos.x < r.left() + m,
+            pos.x > r.right() - m,
+            pos.y < r.top() + m,
+            pos.y > r.bottom() - m,
+        );
+        use egui::{CursorIcon as C, ResizeDirection as D};
+        let dir = match (l, rt, t, b) {
+            (true, _, true, _) => Some((D::NorthWest, C::ResizeNwSe)),
+            (_, true, true, _) => Some((D::NorthEast, C::ResizeNeSw)),
+            (true, _, _, true) => Some((D::SouthWest, C::ResizeNeSw)),
+            (_, true, _, true) => Some((D::SouthEast, C::ResizeNwSe)),
+            (true, ..) => Some((D::West, C::ResizeHorizontal)),
+            (_, true, ..) => Some((D::East, C::ResizeHorizontal)),
+            (_, _, true, _) => Some((D::North, C::ResizeVertical)),
+            (_, _, _, true) => Some((D::South, C::ResizeVertical)),
+            _ => None,
+        };
+        if let Some((d, cursor)) = dir {
+            ctx.set_cursor_icon(cursor);
+            if ctx.input(|i| i.pointer.primary_pressed()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+            }
+        }
     }
 
     fn fields_for_view(&mut self) -> &mut Vec<Field> {
@@ -1360,13 +1791,32 @@ impl App {
         // Shortcuts that work everywhere.
         let mut acts = Vec::new();
         let (dir0, tab, ntabs) = (self.current_dir(), self.tab, self.tabs.len());
+        let split = self.split;
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::COMMAND, Key::L) || i.consume_key(Modifiers::NONE, Key::F4)
             {
                 acts.push(Action::EditPath);
             }
             if i.consume_key(Modifiers::NONE, Key::F5) {
+                // Total Commander style in the split view: F5 copies across.
+                acts.push(if split && !text_focused {
+                    Action::CopyToOther { mv: false }
+                } else {
+                    Action::Refresh
+                });
+            }
+            if split && !text_focused && i.consume_key(Modifiers::NONE, Key::F6) {
+                acts.push(Action::CopyToOther { mv: true });
+            }
+
+            if i.consume_key(Modifiers::COMMAND, Key::R) {
                 acts.push(Action::Refresh);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::F) {
+                acts.push(Action::FocusSearch);
+            }
+            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::E) {
+                acts.push(Action::ToggleSplit);
             }
             if i.consume_key(Modifiers::COMMAND, Key::Num1) {
                 acts.push(Action::SetView(ViewMode::Columns));
@@ -1403,6 +1853,9 @@ impl App {
             self.apply(a);
         }
         if text_focused || self.path_edit.is_some() {
+            return;
+        }
+        if self.search_keys(ctx) {
             return;
         }
 
@@ -1480,8 +1933,13 @@ impl App {
             if i.consume_key(Modifiers::NONE, Key::Delete) {
                 acts.push(Action::Delete { permanent: false });
             }
-            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N) {
+            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::N)
+                || i.consume_key(Modifiers::NONE, Key::F7)
+            {
                 acts.push(Action::NewFolder(dir.clone()));
+            }
+            if i.consume_key(Modifiers::NONE, Key::F8) {
+                acts.push(Action::Delete { permanent: false });
             }
         });
 
@@ -1505,6 +1963,11 @@ impl App {
                     // Right / Enter: enter folder or open file.
                     let a = self.active;
                     if let Some(view) = self.column_view(a) {
+                        // Nothing here matches what was typed: look in subfolders.
+                        if view.len() == 0 && !self.columns[a].filter.is_empty() {
+                            self.apply(Action::StartSearch);
+                            continue;
+                        }
                         if let Some(pos) = view.sel_pos {
                             let e = view.get(pos);
                             let (p, d) = (e.path.clone(), e.is_dir);
@@ -1527,7 +1990,12 @@ impl App {
 
         // Type-to-filter on the active column.
         let a = self.active;
-        let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
+        let mut typed: String = typed.chars().filter(|c| !c.is_control()).collect();
+        // Space with no filter typed toggles the preview, like Quick Look.
+        if typed.starts_with(' ') && self.columns[a].filter.is_empty() {
+            typed.remove(0);
+            self.show_preview = !self.show_preview;
+        }
         if !typed.is_empty() {
             self.columns[a].marked.clear();
             self.columns[a].filter.push_str(&typed);
@@ -1553,255 +2021,612 @@ impl App {
     // Drawing
 
     fn toolbar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if tool_button(ui, Glyph::Back, !self.back.is_empty())
+            ui.set_height(30.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if icon_button(ui, &pal, Glyph::Back, !self.back.is_empty(), false)
                 .on_hover_text("Back (Alt+Left)")
                 .clicked()
             {
                 self.actions.push(Action::Back);
             }
-            if tool_button(ui, Glyph::Forward, !self.forward.is_empty())
+            if icon_button(ui, &pal, Glyph::Forward, !self.forward.is_empty(), false)
                 .on_hover_text("Forward (Alt+Right)")
                 .clicked()
             {
                 self.actions.push(Action::Forward);
             }
-            if tool_button(ui, Glyph::Up, self.active > 0)
+            if icon_button(ui, &pal, Glyph::Up, self.active > 0, false)
                 .on_hover_text("Up (Alt+Up / Backspace)")
                 .clicked()
             {
                 self.actions.push(Action::Up);
             }
-            if tool_button(ui, Glyph::Refresh, true)
-                .on_hover_text("Refresh (F5)")
+            ui.add_space(6.0);
+
+            let right_w = 6.0 * 32.0 + 2.0 * 14.0 + 64.0 + 3.0 * 32.0 + 236.0;
+            let path_w = (ui.available_width() - right_w).max(160.0);
+            self.breadcrumb(ui, path_w);
+
+            toolbar_sep(ui, &pal);
+            let dir = self.current_dir();
+            let at_root = fs::is_root(&dir) && cfg!(windows);
+            let has_sel = self.columns[self.active].selected.is_some() && !at_root;
+            let can_paste = !at_root && self.can_paste();
+            for (g, tip, enabled, act) in [
+                (
+                    Glyph::NewFolder,
+                    "New folder (Ctrl+Shift+N)",
+                    !at_root,
+                    Action::NewFolder(dir.clone()),
+                ),
+                (Glyph::Cut, "Cut (Ctrl+X)", has_sel, Action::Cut),
+                (Glyph::Copy, "Copy (Ctrl+C)", has_sel, Action::Copy),
+                (Glyph::Paste, "Paste (Ctrl+V)", can_paste, Action::Paste(dir.clone())),
+                (Glyph::Rename, "Rename (F2)", has_sel, Action::Rename),
+                (
+                    Glyph::Delete,
+                    "Delete (Del)",
+                    has_sel,
+                    Action::Delete { permanent: false },
+                ),
+            ] {
+                if icon_button(ui, &pal, g, enabled, false)
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.actions.push(act);
+                }
+            }
+            toolbar_sep(ui, &pal);
+
+            // View switcher: one framed group.
+            egui::Frame::new()
+                .fill(pal.field)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(6.0)
+                .inner_margin(2.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (g, v, tip) in [
+                        (Glyph::Columns, ViewMode::Columns, "Columns (Ctrl+1)"),
+                        (Glyph::Details, ViewMode::Details, "Details (Ctrl+2)"),
+                    ] {
+                        let on = self.view == v;
+                        if small_toggle(ui, &pal, g, on).on_hover_text(tip).clicked() {
+                            self.actions.push(Action::SetView(v));
+                        }
+                    }
+                });
+            ui.add_space(4.0);
+            if icon_button(ui, &pal, Glyph::Split, true, self.split)
+                .on_hover_text("Split view (Ctrl+Shift+E)")
                 .clicked()
             {
-                self.actions.push(Action::Refresh);
+                self.actions.push(Action::ToggleSplit);
             }
-            ui.separator();
-
-            let right_w = 330.0;
-            let path_w = (ui.available_width() - right_w).max(120.0);
-            if let Some(text) = self.path_edit.as_mut() {
-                let resp = ui.add_sized(
-                    [path_w, 22.0],
-                    egui::TextEdit::singleline(text).id(Id::unique("path_edit")),
-                );
-                if self.path_edit_focus {
-                    resp.request_focus();
-                    self.path_edit_focus = false;
-                }
-                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if enter {
-                    let p = PathBuf::from(text.trim());
-                    if p.is_dir() || (cfg!(windows) && text.trim().is_empty()) {
-                        self.actions.push(Action::Navigate(p));
-                    } else if p.is_file() {
-                        if let Some(par) = p.parent() {
-                            self.actions.push(Action::Navigate(par.to_path_buf()));
-                            self.pending_select = Some(p);
-                        }
-                    } else {
-                        self.status = Some((format!("Not found: {}", text.trim()), true));
-                    }
-                    self.path_edit = None;
-                } else if resp.lost_focus() {
-                    self.path_edit = None;
-                }
-            } else {
-                let (rect, resp) = ui.allocate_exact_size(vec2(path_w, 22.0), Sense::click());
-                ui.painter()
-                    .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(rect.shrink2(vec2(4.0, 0.0)))
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                child.spacing_mut().item_spacing.x = 0.0;
-                let chain: Vec<PathBuf> = self.columns[..=self.active]
-                    .iter()
-                    .map(|c| c.dir.clone())
-                    .collect();
-                for (k, d) in chain.iter().enumerate() {
-                    if k > 0 {
-                        child.label(RichText::new(" › ").weak());
-                    }
-                    if child
-                        .add(egui::Button::new(fs::display_name(d)).frame(false))
-                        .clicked()
-                    {
-                        self.actions.push(Action::Navigate(d.clone()));
-                    }
-                }
-                if resp.clicked() {
-                    self.actions.push(Action::EditPath);
-                }
+            if icon_button(ui, &pal, Glyph::Preview, true, self.show_preview)
+                .on_hover_text("Preview pane (Space)")
+                .clicked()
+            {
+                self.actions.push(Action::TogglePreview);
             }
+            let more = icon_button(ui, &pal, Glyph::More, true, false).on_hover_text("More");
+            egui::Popup::menu(&more).show(|ui| self.more_menu(ui));
+            ui.add_space(6.0);
+            self.search_box(ui, ui.available_width());
+        });
+    }
 
-            ui.separator();
+    fn more_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(220.0);
+        ui.menu_button("Fields", |ui| {
             let fields = match self.view {
                 ViewMode::Columns => self.miller_fields.clone(),
                 ViewMode::Details => self.details_fields.clone(),
             };
-            ui.menu_button("Fields", |ui| {
-                ui.label(RichText::new("Shown in this layout").small().weak());
-                for f in Field::ALL {
-                    let mut on = fields.contains(&f);
-                    if ui.checkbox(&mut on, f.label()).changed() {
-                        self.actions.push(Action::ToggleField(f));
-                    }
+            ui.label(RichText::new("Shown in this layout").small().weak());
+            for f in Field::ALL {
+                let mut on = fields.contains(&f);
+                if ui.checkbox(&mut on, f.label()).changed() {
+                    self.actions.push(Action::ToggleField(f));
                 }
+            }
+        });
+        ui.menu_button("Sort by", |ui| {
+            for (k, label) in [
+                (SortKey::Name, "Name"),
+                (SortKey::Modified, "Date modified"),
+                (SortKey::Created, "Date created"),
+                (SortKey::Kind, "Type"),
+                (SortKey::Size, "Size"),
+            ] {
+                let arrow = match (self.sort.key == k, self.sort.ascending) {
+                    (true, true) => "  (A to Z)",
+                    (true, false) => "  (Z to A)",
+                    _ => "",
+                };
+                if ui
+                    .selectable_label(self.sort.key == k, format!("{label}{arrow}"))
+                    .clicked()
+                {
+                    self.actions.push(Action::SortBy(k));
+                }
+            }
+        });
+        let mut hidden = self.show_hidden;
+        if ui.checkbox(&mut hidden, "Show hidden files   Ctrl+H").changed() {
+            self.actions.push(Action::ToggleHidden);
+        }
+        ui.separator();
+        ui.menu_button("Theme", |ui| {
+            for t in ThemeChoice::ALL {
+                if ui.selectable_label(self.theme == t, t.label()).clicked() {
+                    self.actions.push(Action::SetTheme(t));
+                }
+            }
+        });
+        ui.menu_button("Accent color", |ui| {
+            for (k, (name, ..)) in theme::ACCENTS.iter().enumerate() {
+                if ui.selectable_label(self.accent == k, *name).clicked() {
+                    self.actions.push(Action::SetAccent(k));
+                }
+            }
+        });
+        let mut tb = self.custom_titlebar;
+        if ui
+            .checkbox(&mut tb, "Tabs in the title bar")
+            .on_hover_text("Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)")
+            .changed()
+        {
+            self.actions.push(Action::ToggleTitlebar);
+        }
+        ui.separator();
+        if ui.button("Refresh   Ctrl+R").clicked() {
+            self.actions.push(Action::Refresh);
+            ui.close();
+        }
+        if ui.button("Save current view…").clicked() {
+            self.actions.push(Action::SaveViewDialog);
+            ui.close();
+        }
+    }
+
+    /// Path as clickable segments; click the empty part (or Ctrl+L) to type.
+    fn breadcrumb(&mut self, ui: &mut Ui, width: f32) {
+        let pal = self.pal;
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+        if let Some(text) = self.path_edit.as_mut() {
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            let te = child.add_sized(
+                rect.size(),
+                egui::TextEdit::singleline(text)
+                    .id(Id::unique("path_edit"))
+                    .margin(vec2(10.0, 6.0))
+                    .align(egui::Align2::LEFT_CENTER),
+            );
+            if self.path_edit_focus {
+                te.request_focus();
+                self.path_edit_focus = false;
+            }
+            let enter = te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if enter {
+                let p = PathBuf::from(text.trim());
+                if p.is_dir() || (cfg!(windows) && text.trim().is_empty()) {
+                    self.actions.push(Action::Navigate(p));
+                } else if p.is_file() {
+                    if let Some(par) = p.parent() {
+                        self.actions.push(Action::Navigate(par.to_path_buf()));
+                        self.pending_select = Some(p);
+                    }
+                } else {
+                    self.status = Some((format!("Not found: {}", text.trim()), true));
+                }
+                self.path_edit = None;
+            } else if te.lost_focus() {
+                self.path_edit = None;
+            }
+            return;
+        }
+        let painter = ui.painter().clone();
+        painter.rect(
+            rect,
+            6.0,
+            pal.field,
+            Stroke::new(1.0, pal.border),
+            egui::StrokeKind::Inside,
+        );
+        paint_glyph(
+            &painter,
+            Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(15.0, 15.0)),
+            Glyph::Drive,
+            pal.muted,
+        );
+        let chain: Vec<PathBuf> = self.columns[..=self.active]
+            .iter()
+            .map(|c| c.dir.clone())
+            .collect();
+        let font = FontId::proportional(12.5);
+        let galleys: Vec<_> = chain
+            .iter()
+            .enumerate()
+            .map(|(k, d)| {
+                let last = k + 1 == chain.len();
+                painter.layout_no_wrap(
+                    fs::display_name(d),
+                    font.clone(),
+                    if last { pal.text } else { pal.muted },
+                )
             })
-            .response
-            .on_hover_text("Choose the columns of data shown next to names");
-            ui.menu_button("Sort", |ui| {
-                for (k, label) in [
-                    (SortKey::Name, "Name"),
-                    (SortKey::Modified, "Date modified"),
-                    (SortKey::Created, "Date created"),
-                    (SortKey::Kind, "Type"),
-                    (SortKey::Size, "Size"),
-                ] {
-                    let arrow = if self.sort.key == k {
-                        if self.sort.ascending {
-                            "  (ascending)"
-                        } else {
-                            "  (descending)"
-                        }
-                    } else {
-                        ""
-                    };
-                    if ui
-                        .selectable_label(self.sort.key == k, format!("{label}{arrow}"))
+            .collect();
+        // Show as many trailing segments as fit; the rest become "…".
+        let chev = 14.0;
+        let pad = 6.0;
+        let space = rect.width() - 40.0;
+        let mut first = chain.len();
+        let mut used = 0.0;
+        while first > 0 {
+            let w = galleys[first - 1].size().x + 2.0 * pad + chev;
+            if used + w > space && first < chain.len() {
+                break;
+            }
+            used += w;
+            first -= 1;
+        }
+        let mut x = rect.left() + 28.0;
+        let cy = rect.center().y;
+        if first > 0 {
+            painter.text(
+                egui::pos2(x + 4.0, cy),
+                Align2::LEFT_CENTER,
+                "…",
+                font.clone(),
+                pal.muted,
+            );
+            x += 18.0;
+        }
+        let clip = rect.shrink(1.0);
+        for k in first..chain.len() {
+            let g = galleys[k].clone();
+            let seg = Rect::from_min_size(
+                egui::pos2(x, rect.top() + 4.0),
+                vec2(g.size().x + 2.0 * pad, rect.height() - 8.0),
+            );
+            let r = ui.interact(seg, ui.scope_id().with(("crumb", k)), Sense::click());
+            if r.hovered() {
+                painter.rect_filled(seg.intersect(clip), 4.0, pal.hover);
+            }
+            painter.with_clip_rect(clip).galley(
+                egui::pos2(seg.left() + pad, cy - g.size().y / 2.0),
+                g,
+                pal.text,
+            );
+            if r.clicked() {
+                self.actions.push(Action::Navigate(chain[k].clone()));
+            }
+            x = seg.right();
+            if k + 1 < chain.len() {
+                paint_glyph(
+                    &painter.with_clip_rect(clip),
+                    Rect::from_center_size(egui::pos2(x + chev / 2.0, cy), vec2(10.0, 10.0)),
+                    Glyph::Chevron,
+                    pal.faint,
+                );
+                x += chev;
+            }
+        }
+        if resp.on_hover_text("Click to type a path (Ctrl+L)").clicked() {
+            self.actions.push(Action::EditPath);
+        }
+    }
+
+    /// Filters the focused column. Understands ext:, type:, size: and date:.
+    fn search_box(&mut self, ui: &mut Ui, width: f32) {
+        let pal = self.pal;
+        let a = self.active;
+        let id = Id::unique("search_box");
+        let focused = ui.ctx().memory(|m| m.has_focus(id));
+        let (rect, _) = ui.allocate_exact_size(vec2(width.max(140.0), 30.0), Sense::hover());
+        ui.painter().rect(
+            rect,
+            6.0,
+            pal.field,
+            Stroke::new(
+                if focused { 1.5 } else { 1.0 },
+                if focused { pal.accent } else { pal.border },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        paint_glyph(
+            ui.painter(),
+            Rect::from_center_size(rect.left_center() + vec2(15.0, 0.0), vec2(14.0, 14.0)),
+            Glyph::Search,
+            pal.muted,
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(
+                    rect.min + vec2(28.0, 0.0),
+                    rect.max - vec2(6.0, 0.0),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let before = self.columns[a].filter.clone();
+        let resp = child.add(
+            egui::TextEdit::singleline(&mut self.columns[a].filter)
+                .id(id)
+                .frame(egui::Frame::NONE)
+                .hint_text(if focused {
+                    "Filter · Enter searches subfolders"
+                } else {
+                    "Search     Ctrl+F"
+                })
+                .desired_width(f32::INFINITY)
+                .font(FontId::proportional(12.5)),
+        );
+        let chips = filter::chips(&self.columns[a].filter);
+        if !chips.is_empty() && !focused {
+            let list: Vec<String> = chips.iter().map(|c| format!("{}:{}", c.key, c.value)).collect();
+            resp.clone().on_hover_text(format!("Filters: {}", list.join("  ")));
+        }
+        if std::mem::take(&mut self.focus_search) {
+            resp.request_focus();
+        }
+        if self.columns[a].filter != before && self.search.is_some() {
+            self.search_restart = Some(std::time::Instant::now());
+        } else if self.columns[a].filter != before {
+            let c = &mut self.columns[a];
+            c.marked.clear();
+            c.selected = None;
+            c.select_first = true;
+            self.columns.truncate(a + 1);
+        }
+        if resp.has_focus() {
+            let (esc, enter, down) = ui.input(|i| {
+                (
+                    i.key_pressed(Key::Escape),
+                    i.key_pressed(Key::Enter),
+                    i.key_pressed(Key::ArrowDown),
+                )
+            });
+            if esc {
+                self.actions.push(if self.search.is_some() {
+                    Action::CloseSearch
+                } else {
+                    Action::ClearFilter
+                });
+                resp.surrender_focus();
+            } else if enter {
+                // Enter: search all subfolders (or go to the results).
+                if self.search.is_none() || self.search_restart.is_some() {
+                    self.actions.push(Action::StartSearch);
+                }
+                resp.surrender_focus();
+            } else if down {
+                resp.surrender_focus();
+            }
+        } else if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            // egui drops focus on Enter before we see it.
+            if self.search.is_none() || self.search_restart.is_some() {
+                self.actions.push(Action::StartSearch);
+            }
+        }
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let cur = self.current_dir();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let home = self.places.first().map(|p| p.1.clone());
+                if let Some(h) = home.clone() {
+                    if side_item(ui, &pal, SideIcon::Glyph(Glyph::Home), "Home", "", cur == h)
                         .clicked()
                     {
-                        self.actions.push(Action::SortBy(k));
+                        self.actions.push(Action::Navigate(h));
+                    }
+                }
+
+                if self.section(ui, "Favorites") {
+                    let places: Vec<(String, PathBuf)> = self.places.iter().skip(1).cloned().collect();
+                    for (name, p) in places {
+                        let r = side_item(ui, &pal, SideIcon::Folder, &name, "", cur == p);
+                        self.folder_item_actions(&r, &p, false);
+                    }
+                    for p in self.pins.clone() {
+                        let r = side_item(
+                            ui,
+                            &pal,
+                            SideIcon::Folder,
+                            &fs::display_name(&p),
+                            "",
+                            cur == p,
+                        )
+                        .on_hover_text(p.display().to_string());
+                        self.folder_item_actions(&r, &p, true);
+                    }
+                }
+
+                if self.section(ui, "Saved views") {
+                    for (k, v) in self.views.clone().into_iter().enumerate() {
+                        let is_default = self.default_view.as_ref() == Some(&v.name);
+                        let meta = if is_default {
+                            "startup".to_owned()
+                        } else if v.tabs.len() > 1 {
+                            format!("{} tabs", v.tabs.len())
+                        } else {
+                            String::new()
+                        };
+                        let hover = if !v.tabs.is_empty() {
+                            let names: Vec<String> =
+                                v.tabs.iter().map(|d| d.display().to_string()).collect();
+                            format!("Opens {} tab(s):\n{}", v.tabs.len(), names.join("\n"))
+                        } else if let Some(f) = &v.folder {
+                            format!("Opens {}", f.display())
+                        } else {
+                            "Layout only (keeps the current folders)".to_owned()
+                        };
+                        let resp = side_item(ui, &pal, SideIcon::Glyph(Glyph::Views), &v.name, &meta, false)
+                            .on_hover_text(hover);
+                        if resp.clicked() {
+                            self.actions.push(Action::ApplyView(k));
+                        }
+                        resp.context_menu(|ui| {
+                            if is_default {
+                                if ui.button("Don't open at startup").clicked() {
+                                    self.actions.push(Action::SetDefaultView(None));
+                                    ui.close();
+                                }
+                            } else if ui.button("Open at startup").clicked() {
+                                self.actions
+                                    .push(Action::SetDefaultView(Some(v.name.clone())));
+                                ui.close();
+                            }
+                            if ui.button("Update with current settings").clicked() {
+                                self.actions.push(Action::UpdateView(k));
+                                ui.close();
+                            }
+                            if ui.button("Rename").clicked() {
+                                self.actions.push(Action::RenameViewDialog(k));
+                                ui.close();
+                            }
+                            if ui.button("Delete").clicked() {
+                                self.actions.push(Action::DeleteView(k));
+                                ui.close();
+                            }
+                        });
+                    }
+                    if side_item_muted(ui, &pal, Glyph::Plus, "Save current view").clicked() {
+                        self.actions.push(Action::SaveViewDialog);
+                    }
+                }
+
+                if self.section(ui, "Drives") {
+                    let root = fs::root();
+                    let drives: Vec<PathBuf> = if cfg!(windows) {
+                        self.loader
+                            .get(&root)
+                            .map(|l| l.entries.iter().map(|e| e.path.clone()).collect())
+                            .unwrap_or_default()
+                    } else {
+                        vec![root.clone()]
+                    };
+                    self.drives.refresh(&drives);
+                    for d in drives {
+                        let info = self.drives.get(&d).cloned();
+                        let letter = fs::display_name(&d);
+                        let name = match &info {
+                            Some(i) if !i.label.is_empty() => format!("{} ({letter})", i.label),
+                            _ if cfg!(windows) => format!("Local Disk ({letter})"),
+                            _ => letter,
+                        };
+                        let meta = info
+                            .as_ref()
+                            .map(|i| fs::format_size(i.free))
+                            .unwrap_or_default();
+                        let on = cur == d;
+                        let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Drive), &name, &meta, on);
+                        if let Some(i) = info.filter(|i| i.total > 0) {
+                            let used = 1.0 - i.free as f32 / i.total as f32;
+                            let bar = Rect::from_min_size(
+                                egui::pos2(r.rect.left() + 36.0, r.rect.bottom() - 3.0),
+                                vec2(r.rect.width() - 44.0, 3.0),
+                            );
+                            ui.painter().rect_filled(bar, 1.5, pal.border);
+                            let fill = if used > 0.9 {
+                                Color32::from_rgb(0xe0, 0x5d, 0x44)
+                            } else {
+                                pal.faint
+                            };
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(bar.min, vec2(bar.width() * used, 3.0)),
+                                1.5,
+                                fill,
+                            );
+                            r.clone().on_hover_text(format!(
+                                "{} free of {}",
+                                fs::format_size(i.free),
+                                fs::format_size(i.total)
+                            ));
+                        }
+                        ui.add_space(4.0);
+                        self.folder_item_actions(&r, &d, false);
                     }
                 }
             });
-            ui.separator();
-            let mut v = self.view;
-            if ui
-                .selectable_value(&mut v, ViewMode::Columns, "Columns")
-                .on_hover_text("Ctrl+1")
-                .clicked()
-            {
-                self.actions.push(Action::SetView(ViewMode::Columns));
+    }
+
+    /// A collapsible sidebar heading. Returns whether the section is open.
+    fn section(&mut self, ui: &mut Ui, name: &'static str) -> bool {
+        let pal = self.pal;
+        let open = !self.collapsed.contains(name);
+        ui.add_space(10.0);
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+        let col = if resp.hovered() { pal.text } else { pal.muted };
+        ui.painter().text(
+            rect.left_center() + vec2(8.0, 0.0),
+            Align2::LEFT_CENTER,
+            name.to_uppercase(),
+            FontId::proportional(11.0),
+            col,
+        );
+        if resp.hovered() || !open {
+            paint_glyph(
+                ui.painter(),
+                Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), vec2(10.0, 10.0)),
+                if open { Glyph::ChevronDown } else { Glyph::Chevron },
+                col,
+            );
+        }
+        if resp.clicked() {
+            self.actions.push(Action::ToggleSection(name));
+        }
+        open
+    }
+
+    /// Click to open, middle-click for a new tab, right-click menu.
+    fn folder_item_actions(&mut self, r: &egui::Response, p: &Path, pinned: bool) {
+        if r.clicked() {
+            self.actions.push(Action::Navigate(p.to_path_buf()));
+        }
+        if r.middle_clicked() {
+            self.actions.push(Action::NewTab(p.to_path_buf()));
+        }
+        r.context_menu(|ui| {
+            if ui.button("Open in new tab").clicked() {
+                self.actions.push(Action::NewTab(p.to_path_buf()));
+                ui.close();
             }
-            if ui
-                .selectable_value(&mut v, ViewMode::Details, "Details")
-                .on_hover_text("Ctrl+2")
-                .clicked()
-            {
-                self.actions.push(Action::SetView(ViewMode::Details));
+            if self.split && ui.button("Open in other pane").clicked() {
+                let other = 1 - self.pane;
+                self.actions.push(Action::FocusPane(other));
+                self.actions.push(Action::Navigate(p.to_path_buf()));
+                ui.close();
             }
-            if ui
-                .selectable_label(self.show_hidden, "Hidden")
-                .on_hover_text("Show hidden files (Ctrl+H)")
-                .clicked()
-            {
-                self.actions.push(Action::ToggleHidden);
+            if pinned && ui.button("Remove from Favorites").clicked() {
+                self.actions.push(Action::Unpin(p.to_path_buf()));
+                ui.close();
+            }
+            if ui.button("Copy path").clicked() {
+                self.actions.push(Action::CopyPath(p.to_path_buf()));
+                ui.close();
             }
         });
     }
 
-    fn sidebar(&mut self, ui: &mut Ui) {
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.label(RichText::new("Views").small().weak());
-                for (k, v) in self.views.clone().into_iter().enumerate() {
-                    let is_default = self.default_view.as_ref() == Some(&v.name);
-                    let label = if is_default {
-                        RichText::new(format!("{}  · startup", v.name))
-                    } else {
-                        RichText::new(&v.name)
-                    };
-                    let hover = if !v.tabs.is_empty() {
-                        let names: Vec<String> =
-                            v.tabs.iter().map(|d| d.display().to_string()).collect();
-                        format!("Opens {} tab(s):\n{}", v.tabs.len(), names.join("\n"))
-                    } else if let Some(f) = &v.folder {
-                        format!("Opens {}", f.display())
-                    } else {
-                        "Layout only (keeps the current folders)".to_owned()
-                    };
-                    let resp = ui.selectable_label(false, label).on_hover_text(hover);
-                    if resp.clicked() {
-                        self.actions.push(Action::ApplyView(k));
-                    }
-                    resp.context_menu(|ui| {
-                        if is_default {
-                            if ui.button("Don't open at startup").clicked() {
-                                self.actions.push(Action::SetDefaultView(None));
-                                ui.close();
-                            }
-                        } else if ui.button("Open at startup").clicked() {
-                            self.actions
-                                .push(Action::SetDefaultView(Some(v.name.clone())));
-                            ui.close();
-                        }
-                        if ui.button("Update with current settings").clicked() {
-                            self.actions.push(Action::UpdateView(k));
-                            ui.close();
-                        }
-                        if ui.button("Rename").clicked() {
-                            self.actions.push(Action::RenameViewDialog(k));
-                            ui.close();
-                        }
-                        if ui.button("Delete").clicked() {
-                            self.actions.push(Action::DeleteView(k));
-                            ui.close();
-                        }
-                    });
-                }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("+ Save current view").weak()).frame(false),
-                    )
-                    .clicked()
-                {
-                    self.actions.push(Action::SaveViewDialog);
-                }
-                ui.add_space(8.0);
-                ui.label(RichText::new("Places").small().weak());
-                let cur = self.current_dir();
-                for (name, p) in self.places.clone() {
-                    if ui.selectable_label(cur == p, name).clicked() {
-                        self.actions.push(Action::Navigate(p));
-                    }
-                }
-                ui.add_space(8.0);
-                let root = fs::root();
-                ui.label(
-                    RichText::new(if cfg!(windows) { "This PC" } else { "Computer" })
-                        .small()
-                        .weak(),
-                );
-                if cfg!(windows) {
-                    let drives: Vec<PathBuf> = self
-                        .loader
-                        .get(&root)
-                        .map(|l| l.entries.iter().map(|e| e.path.clone()).collect())
-                        .unwrap_or_default();
-                    for d in drives {
-                        if ui
-                            .selectable_label(cur == d, fs::display_name(&d))
-                            .clicked()
-                        {
-                            self.actions.push(Action::Navigate(d));
-                        }
-                    }
-                } else if ui.selectable_label(cur == root, "/").clicked() {
-                    self.actions.push(Action::Navigate(root));
-                }
-            });
-    }
-
     fn status_bar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
         ui.horizontal(|ui| {
+            ui.set_height(22.0);
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let small = |t: String, c: Color32| RichText::new(t).size(12.0).color(c);
             let a = self.active;
             if let Some(view) = self.column_view(a) {
                 let total = view
@@ -1810,53 +2635,601 @@ impl App {
                     .filter(|e| self.show_hidden || !e.hidden)
                     .count();
                 if view.len() != total {
-                    ui.label(format!("{} of {} items", view.len(), total));
+                    ui.label(small(format!("{} of {} items", view.len(), total), pal.text));
                 } else {
-                    ui.label(format!("{} items", view.len()));
+                    ui.label(small(format!("{} items", view.len()), pal.text));
                 }
-                let marked = self.columns[a].marked.len();
-                if marked > 1 {
-                    ui.separator();
-                    ui.label(format!("{marked} selected"));
-                } else if let Some(pos) = view.sel_pos {
-                    let e = view.get(pos);
-                    ui.separator();
-                    if e.is_dir {
-                        ui.label(&e.name);
+                let marked = &self.columns[a].marked;
+                let (mut n, mut files, mut bytes) = (0usize, 0usize, 0u64);
+                for k in 0..view.len() {
+                    let e = view.get(k);
+                    let sel = if marked.is_empty() {
+                        view.sel_pos == Some(k)
                     } else {
-                        ui.label(format!("{}  ·  {}", e.name, fs::format_size(e.size)));
+                        marked.contains(&e.path)
+                    };
+                    if sel {
+                        n += 1;
+                        if !e.is_dir {
+                            files += 1;
+                            bytes += e.size;
+                        }
                     }
+                }
+                if n > 0 {
+                    let t = if files > 0 {
+                        format!("{n} selected · {}", fs::format_size(bytes))
+                    } else {
+                        format!("{n} selected")
+                    };
+                    ui.label(small(t, pal.accent));
                 }
             } else {
                 ui.spinner();
-                ui.label("Loading…");
+                ui.label(small("Loading…".to_owned(), pal.muted));
             }
             let filter = self.columns[a].filter.clone();
             if !filter.is_empty() {
-                ui.separator();
-                ui.label(RichText::new(format!("Filter: {filter}  (Esc to clear)")).strong());
+                ui.label(small(format!("Filter: {filter}  (Esc clears)"), pal.text));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(small(
+                    match self.view {
+                        ViewMode::Columns => "Columns",
+                        ViewMode::Details => "Details",
+                    }
+                    .to_owned(),
+                    pal.muted,
+                ));
+                let dir = self.current_dir();
+                if let Some(root) = Drives::root_of(&dir) {
+                    self.drives.refresh(std::slice::from_ref(&root));
+                    if let Some(d) = self.drives.get(&root) {
+                        ui.label(small(
+                            format!(
+                                "{} {} free of {}",
+                                fs::display_name(&root),
+                                fs::format_size(d.free),
+                                fs::format_size(d.total)
+                            ),
+                            pal.muted,
+                        ));
+                    }
+                }
                 if let Some(r) = &self.ops.running {
-                    ui.label(r);
+                    ui.label(small(r.clone(), pal.text));
                     ui.spinner();
                 } else if let Some((msg, err)) = &self.status {
-                    let t = RichText::new(msg);
-                    ui.label(if *err {
-                        t.color(ui.visuals().error_fg_color)
-                    } else {
-                        t.weak()
-                    });
+                    ui.label(small(
+                        msg.clone(),
+                        if *err { ui.visuals().error_fg_color } else { pal.muted },
+                    ));
                 }
             });
         });
     }
 
+    /// Function-key bar of the split view.
+    fn fkey_bar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let arrow = if self.pane == 0 { "to right" } else { "to left" };
+        let keys = [
+            ("F2", "Rename".to_owned(), Action::Rename),
+            ("F5", format!("Copy {arrow}"), Action::CopyToOther { mv: false }),
+            ("F6", format!("Move {arrow}"), Action::CopyToOther { mv: true }),
+            ("F7", "New folder".to_owned(), Action::NewFolder(self.current_dir())),
+            ("F8", "Delete".to_owned(), Action::Delete { permanent: false }),
+            ("Tab", "Switch pane".to_owned(), Action::FocusPane(1 - self.pane)),
+        ];
+        let n = keys.len() as f32;
+        let full = ui.available_rect_before_wrap();
+        let gap = 4.0;
+        let w = (full.width() - gap * (n - 1.0)) / n;
+        for (k, (key, label, act)) in keys.into_iter().enumerate() {
+            let r = Rect::from_min_size(
+                egui::pos2(full.left() + k as f32 * (w + gap), full.top()),
+                vec2(w, 26.0),
+            );
+            let resp = ui.interact(r, ui.scope_id().with(("fkey", k)), Sense::click());
+            ui.painter().rect_filled(
+                r,
+                5.0,
+                if resp.hovered() { pal.hover_solid() } else { pal.chrome },
+            );
+            let g1 = ui.painter().layout_no_wrap(key.to_owned(), FontId::proportional(12.0), pal.accent);
+            let g2 = ui.painter().layout_no_wrap(label, FontId::proportional(12.0), pal.text);
+            let total = g1.size().x + 8.0 + g2.size().x;
+            let x0 = r.center().x - total / 2.0;
+            let y = r.center().y - g1.size().y / 2.0;
+            let w1 = g1.size().x;
+            ui.painter().galley(egui::pos2(x0, y), g1, pal.accent);
+            ui.painter().galley(egui::pos2(x0 + w1 + 8.0, y), g2, pal.text);
+            if resp.clicked() {
+                self.actions.push(act);
+            }
+        }
+        ui.advance_cursor_after_rect(Rect::from_min_size(full.min, vec2(full.width(), 26.0)));
+    }
+
+    /// The right-hand pane: preview of the selected item, or a summary.
+    fn preview_pane(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let a = self.active;
+        if let Some(e) = self.search.as_ref().and_then(|s| s.selected()).cloned() {
+            self.preview_entry(ui, e, false);
+            return;
+        }
+        let Some(view) = self.column_view(a) else {
+            return;
+        };
+        let marked = self.columns[a].marked.len();
+        if marked > 1 {
+            let set = &self.columns[a].marked;
+            let (mut files, mut bytes) = (0usize, 0u64);
+            for k in 0..view.len() {
+                let e = view.get(k);
+                if set.contains(&e.path) && !e.is_dir {
+                    files += 1;
+                    bytes += e.size;
+                }
+            }
+            ui.add_space(12.0);
+            multi_summary(ui, marked, files, bytes);
+            return;
+        }
+        let entry = view.sel_pos.map(|p| view.get(p).clone());
+        let Some(e) = entry else {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Nothing selected").color(pal.muted));
+            });
+            return;
+        };
+        let at_drives = cfg!(windows) && fs::is_root(&self.columns[a].dir);
+        self.preview_entry(ui, e, at_drives);
+    }
+
+    fn preview_entry(&mut self, ui: &mut Ui, e: Entry, at_drives: bool) {
+        let pal = self.pal;
+        let count = if e.is_dir && !at_drives {
+            self.folder_count(&e.path)
+        } else {
+            None
+        };
+
+        // Header: icon, name, kind and size.
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+            let kind = if e.is_dir {
+                if at_drives { IconKind::Drive } else { IconKind::Folder }
+            } else {
+                file_kind(&e.name)
+            };
+            match self.icons.get(&e.path, &e.name, e.is_dir, at_drives) {
+                Some(tex) => {
+                    ui.painter().image(
+                        tex,
+                        r,
+                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                None => paint_icon(ui.painter(), r.shrink(2.0), kind, false),
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add(
+                    egui::Label::new(RichText::new(&e.name).size(14.0).color(pal.text).strong())
+                        .truncate(),
+                );
+                let sub = if e.is_dir {
+                    match count {
+                        Some(n) => format!("Folder · {n} items"),
+                        None => "Folder".to_owned(),
+                    }
+                } else {
+                    format!("{} · {}", fs::kind_label(&e), fs::format_size(e.size))
+                };
+                ui.label(RichText::new(sub).size(11.5).color(pal.muted));
+            });
+        });
+        ui.add_space(10.0);
+        let sep = ui.available_rect_before_wrap();
+        ui.painter().hline(sep.x_range(), sep.top(), Stroke::new(1.0, pal.border));
+
+        // Metadata at the bottom, preview content fills the middle.
+        let meta_h = 86.0;
+        let body = ui.available_rect_before_wrap();
+        let content = Rect::from_min_max(body.min + vec2(14.0, 10.0), body.max - vec2(14.0, meta_h));
+        if !e.is_dir {
+            let mut c = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(content)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            c.set_clip_rect(content);
+            self.preview.content(&mut c, &e);
+        }
+        let meta = Rect::from_min_max(egui::pos2(body.left(), body.bottom() - meta_h), body.max);
+        ui.painter().hline(meta.x_range(), meta.top(), Stroke::new(1.0, pal.border));
+        let mut m = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(meta.shrink2(vec2(14.0, 10.0)))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        egui::Grid::new("preview_meta")
+            .num_columns(2)
+            .spacing([14.0, 5.0])
+            .show(&mut m, |ui| {
+                let row = |ui: &mut Ui, k: &str, v: String| {
+                    ui.label(RichText::new(k).size(12.0).color(pal.muted));
+                    ui.add(egui::Label::new(RichText::new(v).size(12.0).color(pal.text)).truncate());
+                    ui.end_row();
+                };
+                row(ui, "Modified", fs::format_time(e.modified));
+                row(ui, "Created", fs::format_time(e.created));
+                row(
+                    ui,
+                    "Location",
+                    e.path
+                        .parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                );
+            });
+    }
+
+    /// Fields shown in Miller columns. Split panes are narrow: size/count only.
+    fn column_fields(&self) -> Vec<Field> {
+        if self.split {
+            self.miller_fields
+                .iter()
+                .copied()
+                .filter(|f| *f == Field::Size)
+                .collect()
+        } else {
+            self.miller_fields.clone()
+        }
+    }
+
+    /// Item count of a folder: from its listing when loaded, else counted in
+    /// the background.
+    fn folder_count(&mut self, p: &Path) -> Option<usize> {
+        match self.loader.peek(p) {
+            Some(l) if l.error.is_none() => Some(
+                l.entries
+                    .iter()
+                    .filter(|e| self.show_hidden || !e.hidden)
+                    .count(),
+            ),
+            Some(_) => None,
+            None => self.counts.get(p),
+        }
+    }
+
+    /// One pane: Miller columns or the details list.
+    fn pane_view(&mut self, ui: &mut Ui) {
+        if self.search.is_some() && self.drawing_focused {
+            self.search_view(ui);
+            return;
+        }
+        match self.view {
+            ViewMode::Columns => self.columns_view(ui),
+            ViewMode::Details => self.details_view(ui),
+        }
+    }
+
+    /// Results of a subfolder search, in place of the columns.
+    fn search_view(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, pal.bg);
+        let Some(s) = self.search.as_mut() else { return };
+        s.poll();
+        let head = Rect::from_min_size(full.min, vec2(full.width(), 34.0));
+        ui.painter()
+            .hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, pal.divider));
+        let status = if s.done {
+            format!(
+                "{} results for “{}” in {}  ·  {:.2} s",
+                s.results.len(),
+                s.query,
+                fs::display_name(&s.root),
+                s.elapsed.as_secs_f32()
+            )
+        } else {
+            format!(
+                "Searching {} for “{}”…  {} found, {} items checked",
+                fs::display_name(&s.root),
+                s.query,
+                s.results.len(),
+                s.scanned()
+            )
+        };
+        ui.painter().with_clip_rect(head).text(
+            head.left_center() + vec2(16.0, 0.0),
+            Align2::LEFT_CENTER,
+            status,
+            FontId::proportional(12.5),
+            pal.text,
+        );
+        ui.painter().text(
+            head.right_center() - vec2(16.0, 0.0),
+            Align2::RIGHT_CENTER,
+            "Up/Down move   Enter go to   Ctrl+Enter open   Esc close",
+            FontId::proportional(11.5),
+            pal.muted,
+        );
+        if !s.done {
+            ctx_spin(ui, Rect::from_center_size(head.right_center() - vec2(330.0, 0.0), vec2(14.0, 14.0)));
+        }
+        let body = Rect::from_min_max(head.left_bottom(), full.max);
+        let mut body_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        if s.results.is_empty() {
+            body_ui.add_space(16.0);
+            body_ui.label(
+                RichText::new(if s.done { "    No matches" } else { "    Looking…" }).color(pal.muted),
+            );
+            return;
+        }
+        let mut sa = egui::ScrollArea::vertical()
+            .id_salt("search_results")
+            .auto_shrink([false, false]);
+        if std::mem::take(&mut s.scroll_to_sel) {
+            let top = s.sel as f32 * ROW_H;
+            if top < s.last_offset {
+                sa = sa.vertical_scroll_offset(top);
+            } else if top + ROW_H > s.last_offset + s.last_view_h {
+                sa = sa.vertical_scroll_offset(top + ROW_H - s.last_view_h);
+            }
+        }
+        let root = s.root.clone();
+        let sel = s.sel;
+        let n = s.results.len();
+        let mut clicked: Option<(usize, bool)> = None;
+        let out = sa.show_rows(&mut body_ui, ROW_H, n, |ui, range| {
+            for k in range {
+                let e = &self.search.as_ref().unwrap().results[k];
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                let row = rect.shrink2(vec2(6.0, 1.0));
+                let on = k == sel;
+                if on {
+                    ui.painter().rect_filled(row, 5.0, pal.sel_fill());
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(row, 5.0, pal.hover);
+                }
+                let kind = if e.is_dir { IconKind::Folder } else { file_kind(&e.name) };
+                paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(15.0, 15.0)),
+                    kind,
+                    false,
+                );
+                let w = rect.width();
+                let name_r = Rect::from_min_max(rect.min, egui::pos2(rect.left() + w * 0.42, rect.bottom()));
+                ui.painter().with_clip_rect(name_r).text(
+                    rect.left_center() + vec2(40.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    &e.name,
+                    FontId::proportional(13.0),
+                    if on { pal.sel_text } else { pal.text },
+                );
+                let rel = e
+                    .path
+                    .parent()
+                    .and_then(|p| p.strip_prefix(&root).ok())
+                    .map(|p| p.display().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| ".".to_owned());
+                let muted = if on { pal.sel_text.gamma_multiply(0.75) } else { pal.muted };
+                let folder_r = Rect::from_min_max(
+                    egui::pos2(rect.left() + w * 0.44, rect.top()),
+                    egui::pos2(rect.right() - 200.0, rect.bottom()),
+                );
+                ui.painter().with_clip_rect(folder_r).text(
+                    folder_r.left_center(),
+                    Align2::LEFT_CENTER,
+                    rel,
+                    FontId::proportional(12.0),
+                    muted,
+                );
+                ui.painter().text(
+                    egui::pos2(rect.right() - 90.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    fs::format_short_time(e.modified),
+                    FontId::proportional(11.5),
+                    muted,
+                );
+                if !e.is_dir {
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 16.0, rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        fs::format_size(e.size),
+                        FontId::proportional(11.5),
+                        muted,
+                    );
+                }
+                if resp.double_clicked() {
+                    clicked = Some((k, true));
+                } else if resp.clicked() {
+                    clicked = Some((k, false));
+                }
+            }
+        });
+        if let Some(s) = self.search.as_mut() {
+            s.last_offset = out.state.clamped_offset().y;
+            s.last_view_h = out.inner_rect.height();
+        }
+        match clicked {
+            Some((k, true)) => self.actions.push(Action::RevealResult(k)),
+            Some((k, false)) => {
+                if let Some(s) = self.search.as_mut() {
+                    s.sel = k;
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Search keys while results are showing. Returns true when handled.
+    fn search_keys(&mut self, ctx: &egui::Context) -> bool {
+        let Some(s) = self.search.as_mut() else {
+            return false;
+        };
+        let n = s.results.len();
+        let page = ((s.last_view_h / ROW_H) as isize - 1).max(1);
+        let mut acts = Vec::new();
+        let mut typed = String::new();
+        ctx.input_mut(|i| {
+            for ev in &i.events {
+                if let egui::Event::Text(t) = ev {
+                    typed.push_str(t);
+                }
+            }
+            for (key, step) in [
+                (Key::ArrowDown, 1),
+                (Key::ArrowUp, -1),
+                (Key::PageDown, page),
+                (Key::PageUp, -page),
+                (Key::Home, isize::MIN),
+                (Key::End, isize::MAX),
+            ] {
+                if i.consume_key(Modifiers::NONE, key) && n > 0 {
+                    s.sel = step_pos(step, Some(s.sel), n);
+                    s.scroll_to_sel = true;
+                }
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::Enter) {
+                acts.push(Action::OpenResult(s.sel));
+            }
+            if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                acts.push(Action::RevealResult(s.sel));
+            }
+            if i.consume_key(Modifiers::NONE, Key::Escape) {
+                acts.push(Action::CloseSearch);
+            }
+            if i.consume_key(Modifiers::NONE, Key::Backspace) {
+                acts.push(Action::FocusSearch);
+            }
+        });
+        let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
+        if !typed.is_empty() {
+            let a = self.active;
+            self.columns[a].filter.push_str(&typed);
+            self.search_restart = Some(std::time::Instant::now());
+            self.focus_search = true;
+        }
+        for a in acts {
+            self.apply(a);
+        }
+        true
+    }
+
+    fn split_view(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, pal.tabbar);
+        let gap = 6.0;
+        let inner = full.shrink(gap);
+        let w = (inner.width() - gap) / 2.0;
+        for k in 0..2 {
+            let r = Rect::from_min_size(
+                egui::pos2(inner.left() + k as f32 * (w + gap), inner.top()),
+                vec2(w, inner.height()),
+            );
+            let focused = k == self.pane;
+            if !focused {
+                self.swap_other();
+            }
+            self.drawing_focused = focused;
+            let before = self.actions.len();
+            ui.painter().rect_filled(r, 6.0, pal.bg);
+
+            // Pane header: its folder path.
+            let head = Rect::from_min_size(r.min, vec2(r.width(), 30.0));
+            ui.painter().rect_filled(
+                head,
+                egui::CornerRadius {
+                    nw: 6,
+                    ne: 6,
+                    sw: 0,
+                    se: 0,
+                },
+                pal.chrome,
+            );
+            ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0, pal.border));
+            let path = self.current_dir();
+            let label = if fs::is_root(&path) {
+                fs::display_name(&path)
+            } else {
+                path.display().to_string()
+            };
+            ui.painter()
+                .with_clip_rect(head.shrink2(vec2(10.0, 0.0)))
+                .text(
+                    head.left_center() + vec2(12.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(12.0),
+                    if focused { pal.text } else { pal.muted },
+                );
+            let hr = ui.interact(head, ui.scope_id().with(("pane_head", k)), Sense::click());
+            if hr.clicked() && !focused {
+                self.actions.push(Action::Navigate(path.clone()));
+            }
+
+            let body = Rect::from_min_max(head.left_bottom() + vec2(0.0, 1.0), r.max);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(body)
+                    .id_salt(("pane", k))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            child.set_clip_rect(body);
+            self.pane_view(&mut child);
+            ui.painter().rect_stroke(
+                r,
+                6.0,
+                if focused {
+                    Stroke::new(1.5, pal.accent)
+                } else {
+                    Stroke::new(1.0, pal.border)
+                },
+                egui::StrokeKind::Inside,
+            );
+            if !focused {
+                self.swap_other();
+                // Anything done in the other pane first moves focus there.
+                if self.actions.len() > before {
+                    self.actions.insert(before, Action::FocusPane(k));
+                } else if ui.input(|i| i.pointer.primary_clicked())
+                    && ui.rect_contains_pointer(r)
+                {
+                    self.actions.push(Action::FocusPane(k));
+                }
+            }
+        }
+        self.drawing_focused = true;
+    }
+
     fn columns_view(&mut self, ui: &mut Ui) {
         let scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
         let n = self.columns.len();
-        let col_w = COL_W + self.miller_fields.iter().map(|f| f.width()).sum::<f32>();
         let height = ui.available_height();
+        let col_w = if self.split {
+            // Half-width panes: whole columns that exactly fill the pane.
+            let vw = ui.available_width();
+            vw / (vw / 220.0).floor().max(1.0)
+        } else {
+            COL_W + self.miller_fields.iter().map(|f| f.width(true)).sum::<f32>()
+        };
         egui::ScrollArea::horizontal()
             .id_salt("miller")
             .auto_shrink([false, false])
@@ -1875,48 +3248,16 @@ impl App {
                         ui.painter().vline(
                             rect.right(),
                             rect.y_range(),
-                            ui.visuals().widgets.noninteractive.bg_stroke,
+                            Stroke::new(1.0, self.pal.divider),
                         );
-                        if scroll_to_active && (i == self.active || i == n - 1) {
-                            ui.scroll_to_rect(rect, None);
-                        }
-                    }
-                    // Preview pane: the selected file, or a summary of a multi-selection.
-                    let last = n - 1;
-                    let marked = self.columns[last].marked.len();
-                    if let Some(view) = self.column_view(last) {
-                        let show = if marked > 1 {
-                            Some(None)
-                        } else {
-                            view.sel_pos
-                                .map(|pos| view.get(pos).clone())
-                                .filter(|e| !e.is_dir)
-                                .map(Some)
-                        };
-                        if let Some(entry) = show {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(PREVIEW_W, height), Sense::hover());
-                            let mut child = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(rect.shrink(12.0))
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                            );
-                            match entry {
-                                Some(e) => self.preview.show(&mut child, &e),
-                                None => {
-                                    let set = &self.columns[last].marked;
-                                    let (mut files, mut bytes) = (0usize, 0u64);
-                                    for k in 0..view.len() {
-                                        let e = view.get(k);
-                                        if set.contains(&e.path) && !e.is_dir {
-                                            files += 1;
-                                            bytes += e.size;
-                                        }
-                                    }
-                                    multi_summary(&mut child, marked, files, bytes);
+                        if scroll_to_active {
+                            if self.split {
+                                // Columns fill the pane exactly: align the last
+                                // one to the right edge so none is cut in half.
+                                if i == n - 1 {
+                                    ui.scroll_to_rect(rect, Some(egui::Align::Max));
                                 }
-                            }
-                            if scroll_to_active {
+                            } else if i == self.active || i == n - 1 {
                                 ui.scroll_to_rect(rect, None);
                             }
                         }
@@ -1926,42 +3267,41 @@ impl App {
     }
 
     fn draw_column(&mut self, ui: &mut Ui, i: usize, rect: Rect) {
+        let pal = self.pal;
         let is_active = i == self.active;
-        // Header: folder name and filter.
-        let header_h = 24.0;
-        let header = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
+        let focused = is_active && self.drawing_focused;
         let painter = ui.painter().clone();
-        painter.rect_filled(header, 0.0, ui.visuals().faint_bg_color);
-        let mut title = fs::display_name(&self.columns[i].dir);
-        if !self.columns[i].filter.is_empty() {
-            title = format!("{title}  ·  filter: {}", self.columns[i].filter);
-        }
-        let slots = field_slots(header.right() - 22.0, &self.miller_fields);
-        let title_right = slots
-            .first()
-            .map(|s| s.1 - 6.0)
-            .unwrap_or(header.right() - 8.0);
-        if !slots.is_empty() {
-            self.field_headers(ui, header, &slots, ("mh", i));
-        }
-        painter
-            .with_clip_rect(Rect::from_min_max(
-                header.min + vec2(8.0, 0.0),
-                egui::pos2(title_right, header.bottom()),
-            ))
-            .text(
-                header.left_center() + vec2(8.0, 0.0),
-                Align2::LEFT_CENTER,
-                title,
-                FontId::proportional(13.0),
-                if is_active {
-                    ui.visuals().strong_text_color()
-                } else {
-                    ui.visuals().weak_text_color()
-                },
-            );
+        painter.rect_filled(rect, 0.0, if focused { pal.focus_bg } else { pal.bg });
 
-        let body = Rect::from_min_max(header.left_bottom(), rect.max);
+        // A header only while filtering: the filter text and a clear button.
+        let filter = self.columns[i].filter.clone();
+        let header_h = if filter.is_empty() { 4.0 } else { 30.0 };
+        if !filter.is_empty() {
+            let chip = Rect::from_min_size(rect.min + vec2(8.0, 5.0), vec2(rect.width() - 16.0, 22.0));
+            painter.rect_filled(chip, 5.0, pal.tint(0.14));
+            paint_glyph(
+                &painter,
+                Rect::from_center_size(chip.left_center() + vec2(12.0, 0.0), vec2(12.0, 12.0)),
+                Glyph::Search,
+                pal.muted,
+            );
+            painter.with_clip_rect(chip.shrink2(vec2(26.0, 0.0))).text(
+                chip.left_center() + vec2(24.0, 0.0),
+                Align2::LEFT_CENTER,
+                &filter,
+                FontId::proportional(12.0),
+                pal.text,
+            );
+            let x = Rect::from_center_size(chip.right_center() - vec2(12.0, 0.0), vec2(16.0, 16.0));
+            let xr = ui.interact(x, ui.scope_id().with(("clear_filter", i)), Sense::click());
+            paint_glyph(&painter, x.shrink(3.0), Glyph::Close, if xr.hovered() { pal.text } else { pal.muted });
+            if xr.on_hover_text("Clear filter (Esc)").clicked() {
+                self.actions.push(Action::FocusColumn(i));
+                self.actions.push(Action::ClearFilter);
+            }
+        }
+
+        let body = Rect::from_min_max(rect.min + vec2(0.0, header_h), rect.max);
         let mut body_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(body)
@@ -1972,7 +3312,7 @@ impl App {
             ui.painter().rect_stroke(
                 body.shrink(2.0),
                 4.0,
-                Stroke::new(1.5, ui.visuals().selection.bg_fill),
+                Stroke::new(1.5, pal.accent),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1986,7 +3326,7 @@ impl App {
         let Some(view) = self.column_view(i) else {
             body_ui.add_space(8.0);
             body_ui.horizontal(|ui| {
-                ui.add_space(8.0);
+                ui.add_space(12.0);
                 ui.spinner();
             });
             return;
@@ -1998,20 +3338,20 @@ impl App {
             return;
         }
         if view.len() == 0 {
-            body_ui.add_space(8.0);
+            body_ui.add_space(10.0);
             body_ui.label(
                 RichText::new(if self.columns[i].filter.is_empty() {
-                    "  Empty folder"
+                    "    Empty folder"
                 } else {
-                    "  No matches"
+                    "    No matches here.\n    Enter searches subfolders."
                 })
-                .weak(),
+                .color(pal.muted),
             );
             return;
         }
 
         let offset = self.scroll_offset_for(i, view.sel_pos);
-        let fields = self.miller_fields.clone();
+        let fields = self.column_fields();
         let mut sa = egui::ScrollArea::vertical()
             .id_salt(("col_scroll", i))
             .auto_shrink([false, false]);
@@ -2028,6 +3368,14 @@ impl App {
         });
         self.columns[i].last_offset = out.state.clamped_offset().y;
         self.columns[i].last_view_h = out.inner_rect.height();
+        if focused {
+            painter.rect_stroke(
+                rect.shrink(0.5),
+                0.0,
+                Stroke::new(1.0, pal.tint(0.55)),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
 
     /// If the column asked to scroll its selection into view, compute the offset.
@@ -2070,36 +3418,45 @@ impl App {
         let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
         let native_icon = self.icons.get(&e.path, &e.name, e.is_dir, is_drive);
         let drop_target = self.drop_hover.as_ref() == Some(&e.path);
-        let vis = ui.visuals();
-        let painter = ui.painter();
-        if selected {
-            let fill = if active_col {
-                vis.selection.bg_fill
+        // What a folder shows in the Size slot: item count, or drive free space.
+        let extra = if e.is_dir && fields.contains(&Field::Size) {
+            if is_drive {
+                self.drives.get(&e.path).map(|d| format!("{} free", fs::format_size(d.free)))
             } else {
-                vis.selection.bg_fill.gamma_multiply(0.45)
-            };
-            painter.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4.0, fill);
-        } else if resp.hovered() {
+                self.folder_count(&e.path).map(|n| {
+                    if chevron { n.to_string() } else { format!("{n} items") }
+                })
+            }
+        } else {
+            None
+        };
+        let pal = self.pal;
+        let strong_sel = selected && active_col && self.drawing_focused;
+        let painter = ui.painter();
+        let row = rect.shrink2(vec2(6.0, 1.0));
+        if strong_sel {
+            painter.rect_filled(row, 5.0, pal.sel_fill());
+        } else if selected {
+            // The open path through the other columns.
+            painter.rect_filled(row, 5.0, pal.path_fill());
             painter.rect_filled(
-                rect.shrink2(vec2(4.0, 1.0)),
-                4.0,
-                vis.widgets.hovered.weak_bg_fill,
+                Rect::from_min_size(row.min + vec2(0.0, 4.0), vec2(2.0, row.height() - 8.0)),
+                1.0,
+                pal.accent,
             );
+        } else if resp.hovered() {
+            painter.rect_filled(row, 5.0, pal.hover);
         }
         if drop_target {
             painter.rect_stroke(
-                rect.shrink2(vec2(4.0, 1.0)),
-                4.0,
-                Stroke::new(1.5, vis.selection.bg_fill),
+                row,
+                5.0,
+                Stroke::new(1.5, pal.accent),
                 egui::StrokeKind::Inside,
             );
         }
         let cut = matches!(&self.clipboard, Some((ps, true)) if ps.contains(&e.path));
-        let mut color = if selected && active_col {
-            vis.selection.stroke.color
-        } else {
-            vis.text_color()
-        };
+        let mut color = if strong_sel { pal.sel_text } else { pal.text };
         if e.hidden || cut {
             color = color.gamma_multiply(0.5);
         }
@@ -2113,7 +3470,7 @@ impl App {
             file_kind(&e.name)
         };
         let icon_rect =
-            Rect::from_center_size(rect.left_center() + vec2(19.0, 0.0), vec2(16.0, 16.0));
+            Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(16.0, 16.0));
         match native_icon {
             Some(tex) => {
                 let tint = if e.hidden || cut {
@@ -2135,12 +3492,12 @@ impl App {
         } else {
             rect.right() - 6.0
         };
-        let slots = field_slots(fields_right, fields);
+        let slots = field_slots(fields_right, fields, chevron);
         let text_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(fields_right);
-        let weak = if selected && active_col {
-            color.gamma_multiply(0.8)
+        let weak = if strong_sel {
+            pal.sel_text.gamma_multiply(0.75)
         } else {
-            vis.weak_text_color()
+            pal.muted
         };
         for (f, l, r) in &slots {
             let slot =
@@ -2152,25 +3509,30 @@ impl App {
             };
             painter
                 .with_clip_rect(slot.intersect(painter.clip_rect()))
-                .text(pos, anchor, f.text(e), FontId::proportional(12.0), weak);
+                .text(
+                    pos,
+                    anchor,
+                    f.text(e, chevron, extra.as_deref()),
+                    FontId::proportional(11.5),
+                    weak,
+                );
         }
         let clip = Rect::from_min_max(rect.min, egui::pos2(text_right, rect.max.y));
         painter
             .with_clip_rect(clip.intersect(painter.clip_rect()))
             .text(
-                rect.left_center() + vec2(32.0, 0.0),
+                rect.left_center() + vec2(40.0, 0.0),
                 Align2::LEFT_CENTER,
                 &e.name,
-                FontId::proportional(13.5),
+                FontId::proportional(13.0),
                 color,
             );
         if chevron && e.is_dir {
-            painter.text(
-                rect.right_center() - vec2(12.0, 0.0),
-                Align2::CENTER_CENTER,
-                "›",
-                FontId::proportional(15.0),
-                color.gamma_multiply(0.7),
+            paint_glyph(
+                painter,
+                Rect::from_center_size(rect.right_center() - vec2(15.0, 0.0), vec2(10.0, 10.0)),
+                Glyph::Chevron,
+                if strong_sel { weak } else { pal.faint },
             );
         }
 
@@ -2245,6 +3607,17 @@ impl App {
         if is_dir && ui.button("Open in new tab").clicked() {
             self.actions.push(Action::NewTab(path.to_path_buf()));
             ui.close();
+        }
+        if is_dir && self.split && ui.button("Open in other pane").clicked() {
+            self.actions.push(Action::FocusPane(1 - self.pane));
+            self.actions.push(Action::Navigate(path.to_path_buf()));
+            ui.close();
+        }
+        if is_dir && !at_root && !self.pins.iter().any(|p| p == path) {
+            if ui.button("Add to Favorites").clicked() {
+                self.actions.push(Action::Pin(path.to_path_buf()));
+                ui.close();
+            }
         }
         if is_dir && ui.button("Open in system Explorer").clicked() {
             let _ = open::that_detached(path);
@@ -2404,13 +3777,17 @@ impl App {
         let fields = self.details_fields.clone();
 
         // Header
-        let header = Rect::from_min_size(full.min, vec2(full.width(), 24.0));
-        ui.painter()
-            .rect_filled(header, 0.0, ui.visuals().faint_bg_color);
-        let slots = field_slots(header.right() - 6.0, &fields);
+        let header = Rect::from_min_size(full.min, vec2(full.width(), 30.0));
+        ui.painter().rect_filled(full, 0.0, self.pal.bg);
+        ui.painter().hline(
+            header.x_range(),
+            header.bottom() - 0.5,
+            Stroke::new(1.0, self.pal.divider),
+        );
+        let slots = field_slots(header.right() - 6.0, &fields, false);
         let name_right = slots.first().map(|s| s.1 - 6.0).unwrap_or(header.right());
         let name_rect = Rect::from_min_max(
-            header.min + vec2(28.0, 0.0),
+            header.min + vec2(36.0, 0.0),
             egui::pos2(name_right, header.bottom()),
         );
         let id = ui.scope_id().with("hdr_name");
@@ -2436,6 +3813,18 @@ impl App {
         if let Some(err) = &view.error {
             body_ui
                 .label(RichText::new(format!("⚠ {err}")).color(body_ui.visuals().error_fg_color));
+            return;
+        }
+        if view.len() == 0 {
+            body_ui.add_space(12.0);
+            body_ui.label(
+                RichText::new(if self.columns[a].filter.is_empty() {
+                    "      Empty folder"
+                } else {
+                    "      No matches here. Press Enter to search subfolders."
+                })
+                .color(self.pal.muted),
+            );
             return;
         }
         let offset = self.scroll_offset_for(a, view.sel_pos);
@@ -2725,69 +4114,148 @@ fn paint_icon(p: &egui::Painter, r: Rect, kind: IconKind, dim: bool) {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Glyph {
-    Back,
-    Forward,
-    Up,
-    Refresh,
+/// 30×30 toolbar button with a painted glyph. `on` shows it as toggled.
+fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(30.0, 30.0),
+        if enabled { Sense::click() } else { Sense::hover() },
+    );
+    if on {
+        ui.painter().rect_filled(rect, 6.0, pal.tint(0.18));
+    } else if enabled && resp.hovered() {
+        ui.painter().rect_filled(rect, 6.0, pal.hover_solid());
+    }
+    let color = match (enabled, on) {
+        (false, _) => pal.faint,
+        (true, true) => pal.accent,
+        _ => pal.text,
+    };
+    paint_glyph(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
+        g,
+        color,
+    );
+    resp
 }
 
-/// Small toolbar button with a painted glyph (no icon font needed).
-fn tool_button(ui: &mut Ui, glyph: Glyph, enabled: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        vec2(26.0, 22.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
+/// Segment of the view switcher.
+fn small_toggle(ui: &mut Ui, pal: &Palette, g: Glyph, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
+    if on {
+        ui.painter().rect_filled(rect, 4.0, pal.tint(0.18));
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, pal.hover);
+    }
+    paint_glyph(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
+        g,
+        if on { pal.accent } else { pal.muted },
     );
-    let vis = ui.visuals();
-    if enabled && resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, 4.0, vis.widgets.hovered.weak_bg_fill);
-    }
-    let color = if enabled {
-        vis.text_color()
-    } else {
-        vis.weak_text_color().gamma_multiply(0.6)
-    };
-    let stroke = Stroke::new(1.6, color);
-    let c = rect.center();
-    let p = ui.painter();
-    let line = |a: egui::Vec2, b: egui::Vec2| p.line_segment([c + a, c + b], stroke);
-    match glyph {
-        Glyph::Back => {
-            line(vec2(5.0, 0.0), vec2(-5.0, 0.0));
-            line(vec2(-5.0, 0.0), vec2(-1.0, -4.0));
-            line(vec2(-5.0, 0.0), vec2(-1.0, 4.0));
-        }
-        Glyph::Forward => {
-            line(vec2(-5.0, 0.0), vec2(5.0, 0.0));
-            line(vec2(5.0, 0.0), vec2(1.0, -4.0));
-            line(vec2(5.0, 0.0), vec2(1.0, 4.0));
-        }
-        Glyph::Up => {
-            line(vec2(0.0, 5.0), vec2(0.0, -5.0));
-            line(vec2(0.0, -5.0), vec2(-4.0, -1.0));
-            line(vec2(0.0, -5.0), vec2(4.0, -1.0));
-        }
-        Glyph::Refresh => {
-            let r = 5.0;
-            let pts: Vec<egui::Pos2> = (0..=20)
-                .map(|k| {
-                    let t = -0.6 + k as f32 / 20.0 * 5.0;
-                    c + vec2(t.cos() * r, t.sin() * r)
-                })
-                .collect();
-            let end = *pts.last().unwrap();
-            p.add(egui::Shape::line(pts, stroke));
-            p.line_segment([end, end + vec2(3.0, 0.5)], stroke);
-            p.line_segment([end, end + vec2(0.5, -3.0)], stroke);
-        }
-    }
     resp
+}
+
+fn toolbar_sep(ui: &mut Ui, pal: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 30.0), Sense::hover());
+    ui.painter().vline(
+        rect.center().x,
+        (rect.top() + 6.0)..=(rect.bottom() - 6.0),
+        Stroke::new(1.0, pal.border),
+    );
+}
+
+enum SideIcon {
+    Folder,
+    Glyph(Glyph),
+}
+
+fn side_item(
+    ui: &mut Ui,
+    pal: &Palette,
+    icon: SideIcon,
+    label: &str,
+    meta: &str,
+    selected: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, 6.0, pal.tint(0.16));
+    } else if resp.hovered() {
+        p.rect_filled(rect, 6.0, pal.hover);
+    }
+    let ir = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
+    match icon {
+        SideIcon::Folder => paint_icon(p, ir, IconKind::Folder, false),
+        SideIcon::Glyph(g) => paint_glyph(p, ir, g, pal.muted),
+    }
+    let meta_w = if meta.is_empty() {
+        0.0
+    } else {
+        let g = p.layout_no_wrap(meta.to_owned(), FontId::proportional(11.0), pal.muted);
+        let w = g.size().x;
+        p.galley(
+            egui::pos2(rect.right() - 8.0 - w, rect.center().y - g.size().y / 2.0),
+            g,
+            pal.muted,
+        );
+        w + 12.0
+    };
+    p.with_clip_rect(Rect::from_min_max(
+        rect.min,
+        egui::pos2(rect.right() - 8.0 - meta_w, rect.bottom()),
+    ))
+    .text(
+        rect.left_center() + vec2(36.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        if selected { pal.text } else { pal.text.gamma_multiply(0.92) },
+    );
+    resp
+}
+
+fn side_item_muted(ui: &mut Ui, pal: &Palette, g: Glyph, label: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 6.0, pal.hover);
+    }
+    paint_glyph(
+        ui.painter(),
+        Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(12.0, 12.0)),
+        g,
+        pal.muted,
+    );
+    ui.painter().text(
+        rect.left_center() + vec2(36.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.5),
+        pal.muted,
+    );
+    resp
+}
+
+/// Columns from the root down to `dir`, each with its child on the path selected.
+fn chain_columns(dir: &Path) -> Vec<Column> {
+    let chain = fs::ancestors_from_root(dir);
+    let mut cols: Vec<Column> = chain.iter().map(|d| Column::new(d.clone())).collect();
+    for i in 0..chain.len().saturating_sub(1) {
+        cols[i].selected = Some(chain[i + 1].clone());
+    }
+    if let Some(last) = cols.last_mut() {
+        last.select_first = true;
+    }
+    cols
+}
+
+fn system_theme(t: ThemeChoice) -> egui::SystemTheme {
+    match t {
+        ThemeChoice::System => egui::SystemTheme::SystemDefault,
+        ThemeChoice::Dark => egui::SystemTheme::Dark,
+        ThemeChoice::Light => egui::SystemTheme::Light,
+    }
 }
 
 fn multi_summary(ui: &mut Ui, count: usize, files: usize, bytes: u64) {
@@ -2868,29 +4336,82 @@ impl eframe::App for App {
             let dir = self.current_dir();
             self.loader.request(&dir);
         }
+        self.counts.poll();
+        if let Some(t) = self.search_restart {
+            if t.elapsed() > std::time::Duration::from_millis(180) {
+                self.apply(Action::StartSearch);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            }
+        }
+        self.pal = Palette::of(&ctx, self.accent);
+        let pal = self.pal;
+        self.resize_edges(&ctx);
         self.text_clipboard_shortcuts(&ctx);
         self.handle_keys(&ctx);
         self.fixups();
 
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.toolbar(ui);
-            ui.add_space(4.0);
-            self.tab_bar(ui);
-            ui.add_space(2.0);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        let bar = |fill: Color32, x: i8, y: i8| {
+            egui::Frame::new()
+                .fill(fill)
+                .inner_margin(egui::Margin::symmetric(x, y))
+        };
+        egui::Panel::top("tabs")
+            .frame(egui::Frame::new().fill(pal.tabbar))
+            .exact_size(TAB_STRIP_H)
+            .show_separator_line(false)
+            .show(ui, |ui| self.tab_strip(ui));
+        egui::Panel::top("toolbar")
+            .frame(bar(pal.chrome, 8, 7))
+            .show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status")
+            .frame(bar(pal.tabbar, 12, 2))
+            .show(ui, |ui| self.status_bar(ui));
+        if self.split {
+            egui::Panel::bottom("fkeys")
+                .frame(bar(pal.tabbar, 6, 3))
+                .show_separator_line(false)
+                .show(ui, |ui| self.fkey_bar(ui));
+        }
         egui::Panel::left("sidebar")
             .resizable(true)
-            .default_size(170.0)
+            .default_size(212.0)
+            .size_range(150.0..=360.0)
+            .frame(bar(pal.sidebar, 8, 6))
             .show(ui, |ui| self.sidebar(ui));
+        if self.show_preview {
+            egui::Panel::right("preview")
+                .resizable(true)
+                .default_size(300.0)
+                .size_range(200.0..=640.0)
+                .frame(egui::Frame::new().fill(pal.chrome))
+                .show(ui, |ui| self.preview_pane(ui));
+        }
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).inner_margin(0.0))
-            .show(ui, |ui| match self.view {
-                ViewMode::Columns => self.columns_view(ui),
-                ViewMode::Details => self.details_view(ui),
+            .frame(egui::Frame::new().fill(pal.bg))
+            .show(ui, |ui| {
+                if self.split {
+                    self.split_view(ui);
+                } else {
+                    self.drawing_focused = true;
+                    self.pane_view(ui);
+                }
             });
         self.dialogs(&ctx);
+        if self.custom_titlebar {
+            // No system frame: draw a hairline border so the window has an edge.
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("frame")))
+                .rect_stroke(
+                    ctx.content_rect(),
+                    0.0,
+                    Stroke::new(1.0, pal.border),
+                    egui::StrokeKind::Inside,
+                );
+        }
+        if self.applied_titlebar != self.custom_titlebar {
+            self.applied_titlebar = self.custom_titlebar;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!self.custom_titlebar));
+        }
 
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
@@ -2900,13 +4421,37 @@ impl eframe::App for App {
         }
     }
 
+    /// Tab switches panes in the split view. Take it before egui uses it to
+    /// move keyboard focus between widgets.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if !self.split || self.dialog.is_some() || ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let mut tab = false;
+        raw.events.retain(|e| {
+            let is_tab = matches!(e, egui::Event::Key { key: Key::Tab, modifiers, .. }
+                if modifiers.is_none());
+            if is_tab {
+                if let egui::Event::Key { pressed: true, .. } = e {
+                    tab = true;
+                }
+            }
+            !is_tab
+        });
+        if tab {
+            self.actions.push(Action::FocusPane(1 - self.pane));
+        }
+    }
+
     fn auto_save_interval(&self) -> std::time::Duration {
         std::time::Duration::from_secs(5)
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let p = Persisted {
-            last_dir: Some(self.current_dir()).filter(|d| !d.as_os_str().is_empty()),
+            last_dir: self
+                .pane_dir(0)
+                .filter(|d| !d.as_os_str().is_empty()),
             view: self.view,
             show_hidden: self.show_hidden,
             sort: self.sort,
@@ -2916,7 +4461,21 @@ impl eframe::App for App {
             default_view: self.default_view.clone(),
             last_tabs: self.tab_dirs(),
             last_active_tab: self.tab,
+            theme: self.theme,
+            accent: self.accent,
+            show_preview: self.show_preview,
+            split: self.split,
+            split_dir: if self.split { self.pane_dir(1) } else { None },
+            pins: self.pins.clone(),
+            custom_titlebar: self.custom_titlebar,
+            collapsed: self.collapsed.iter().cloned().collect(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
     }
+}
+
+/// A small spinner at a fixed spot.
+fn ctx_spin(ui: &mut Ui, r: Rect) {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+    child.add(egui::Spinner::new().size(r.width()));
 }

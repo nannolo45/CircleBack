@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use crossbeam_channel::{Receiver, bounded};
 use egui::{RichText, Ui};
 
-use crate::fs::{self, Entry};
+use crate::fs::Entry;
 
 const TEXT_BYTES: usize = 64 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -128,7 +128,8 @@ impl Preview {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, e: &Entry) {
+    /// The preview itself (image, text, or a big icon), filling `ui`.
+    pub fn content(&mut self, ui: &mut Ui, e: &Entry) {
         if self.key.as_ref() != Some(&(e.path.clone(), e.modified)) {
             self.reset(ui.ctx(), e);
         }
@@ -137,71 +138,47 @@ impl Preview {
                 self.text = Some(TextState::Ready(t));
             }
         }
-
-        let has_text = matches!(&self.text, Some(TextState::Ready(Some(_))));
         if let Some(uri) = &self.image_uri {
-            ui.add_space(8.0);
-            ui.add(
-                egui::Image::new(uri.clone())
-                    .max_width(ui.available_width())
-                    .max_height(ui.available_height() * 0.6)
-                    .maintain_aspect_ratio(true)
-                    .corner_radius(4.0)
-                    .show_loading_spinner(true),
-            );
-        } else if !has_text {
             ui.vertical_centered(|ui| {
-                ui.add_space(24.0);
-                let (r, _) = ui.allocate_exact_size(egui::vec2(72.0, 72.0), egui::Sense::hover());
-                crate::app::paint_file_icon(ui.painter(), r, &e.name);
+                ui.add(
+                    egui::Image::new(uri.clone())
+                        .max_width(ui.available_width())
+                        .max_height(ui.available_height())
+                        .maintain_aspect_ratio(true)
+                        .corner_radius(6.0)
+                        .show_loading_spinner(true),
+                );
             });
+            return;
         }
-        ui.add_space(8.0);
-        ui.vertical_centered(|ui| {
-            ui.add(egui::Label::new(RichText::new(&e.name).strong().size(15.0)).wrap());
-        });
-        ui.add_space(8.0);
-        egui::Grid::new("preview_grid")
-            .num_columns(2)
-            .spacing([12.0, 4.0])
-            .show(ui, |ui| {
-                ui.label(RichText::new("Kind").weak());
-                ui.label(fs::kind_label(e));
-                ui.end_row();
-                ui.label(RichText::new("Size").weak());
-                ui.label(format!("{} ({} bytes)", fs::format_size(e.size), e.size));
-                ui.end_row();
-                ui.label(RichText::new("Modified").weak());
-                ui.label(fs::format_time(e.modified));
-                ui.end_row();
-            });
-
         match &self.text {
             Some(TextState::Loading(_)) => {
-                ui.add_space(8.0);
                 ui.spinner();
             }
             Some(TextState::Ready(Some(text))) => {
-                ui.add_space(8.0);
-                egui::Frame::new()
-                    .fill(ui.visuals().extreme_bg_color)
-                    .corner_radius(4.0)
-                    .inner_margin(6.0)
+                egui::ScrollArea::both()
+                    .id_salt("preview_text")
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        egui::ScrollArea::both()
-                            .id_salt("preview_text")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(text.as_str()).monospace().size(11.5),
-                                    )
-                                    .extend(),
-                                );
-                            });
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text.as_str())
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(ui.visuals().weak_text_color()),
+                            )
+                            .extend(),
+                        );
                     });
             }
-            _ => {}
+            _ => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(32.0);
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::hover());
+                    crate::app::paint_file_icon(ui.painter(), r, &e.name);
+                });
+            }
         }
     }
 }
