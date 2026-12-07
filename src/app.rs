@@ -1755,7 +1755,7 @@ impl App {
                     Zone::Top => items
                         .iter()
                         .copied()
-                        .find(|&k| matches!(self.ring_items[k].2, Action::EditPath))
+                        .find(|&k| matches!(self.ring_items[k].2, Action::EditPath | Action::FocusSearch))
                         .unwrap_or(items[0]),
                     Zone::Bottom => items[0],
                 };
@@ -2928,6 +2928,7 @@ impl App {
         let pos = items.iter().position(|&k| k == cur).unwrap_or(0);
         let keys = self.keymap.clone();
         let (mut step, mut go, mut leave) = (0isize, false, false);
+        let mut row = 0isize;
         let mut jump: Option<Action> = None;
         ctx.input_mut(|i| {
             use keymap::Command as C;
@@ -2955,13 +2956,48 @@ impl App {
             }
             go = i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Space);
             leave |= i.consume_key(Modifiers::NONE, Key::Escape);
-            leave |= match zone {
-                Zone::Top => i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                Zone::Bottom => i.consume_key(Modifiers::NONE, Key::ArrowUp),
-            };
-            // Up from the top bar / down from the bottom bar: stay.
-            let _ = i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::NONE, Key::ArrowDown);
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                row = 1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                row = -1;
+            }
         });
+        // Up/Down: the row above or below (tabs, toolbar, action bar...);
+        // past the last row toward the files, back to the files.
+        if row != 0 {
+            let here = self.ring_items[items[pos]].1;
+            let ys: Vec<f32> = items.iter().map(|&k| self.ring_items[k].1.center().y).collect();
+            let target_y = ys
+                .iter()
+                .copied()
+                .filter(|y| if row > 0 { *y > here.center().y + 8.0 } else { *y < here.center().y - 8.0 })
+                .min_by(|a, b| (a - here.center().y).abs().total_cmp(&(b - here.center().y).abs()));
+            match target_y {
+                Some(ty) => {
+                    let best = items
+                        .iter()
+                        .copied()
+                        .filter(|&k| (self.ring_items[k].1.center().y - ty).abs() <= 8.0)
+                        .min_by(|&a, &b| {
+                            let da = (self.ring_items[a].1.center().x - here.center().x).abs();
+                            let db = (self.ring_items[b].1.center().x - here.center().x).abs();
+                            da.total_cmp(&db)
+                        });
+                    if let Some(k) = best {
+                        self.ring = Some((zone, k));
+                    }
+                    return true;
+                }
+                None => {
+                    let toward_files = (zone == Zone::Top && row > 0) || (zone == Zone::Bottom && row < 0);
+                    if toward_files {
+                        self.ring = None;
+                    }
+                    return true;
+                }
+            }
+        }
         if let Some(a) = jump {
             self.ring = None;
             self.apply(a);
@@ -3002,8 +3038,8 @@ impl App {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("ring")));
         p.rect_stroke(r.expand(1.5), 6.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
         let hint = match zone {
-            Zone::Top => "Left/Right move · Enter · Down or Esc back to files",
-            Zone::Bottom => "Left/Right move · Enter · Up or Esc back to files",
+            Zone::Top => "Arrows move (Up/Down: tabs, top bar, action bar) · Enter · Esc back to files",
+            Zone::Bottom => "Arrows move · Enter · Esc back to files",
         };
         let anchor = match zone {
             Zone::Top => r.center_bottom() + vec2(0.0, 6.0),
@@ -3349,6 +3385,15 @@ impl App {
         let items: Vec<ToolItem> = self.toolbar.iter().filter(|x| x.1).map(|x| x.0).collect();
         self.omni = items.contains(&ToolItem::Path) && !items.contains(&ToolItem::Search);
         let bar = ui.max_rect();
+        // Right-click on an empty part of the bar: customize it. Made before
+        // the buttons, so they sit on top and get their clicks.
+        let bg = ui.interact(bar, ui.scope_id().with("toolbar_bg"), Sense::click());
+        bg.context_menu(|ui| {
+            if ui.button("Customize the top bar…").clicked() {
+                self.actions.push(Action::OpenSettingsAt(SettingsPage::Toolbar));
+                ui.close();
+            }
+        });
         ui.horizontal(|ui| {
             ui.set_height(30.0);
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -3489,14 +3534,6 @@ impl App {
                         self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(w.max(140.0), 30.0)), Action::FocusSearch);
                     }
                 }
-            }
-        });
-        // Right-click on an empty part of the bar: customize it.
-        let bg = ui.interact(bar, ui.scope_id().with("toolbar_bg"), Sense::click());
-        bg.context_menu(|ui| {
-            if ui.button("Customize the top bar…").clicked() {
-                self.actions.push(Action::OpenSettingsAt(SettingsPage::Toolbar));
-                ui.close();
             }
         });
     }
