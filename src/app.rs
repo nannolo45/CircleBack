@@ -356,7 +356,7 @@ impl Default for Persisted {
             term_follow: true,
             sort_global: false,
             toolbar: Vec::new(),
-            toolbar_v: 2,
+            toolbar_v: 3,
             action_bar: true,
             thumb_size: 128.0,
             list_thumbs: true,
@@ -640,7 +640,11 @@ pub struct App {
     show_hidden: bool,
     sort: Sort,
     path_edit: Option<String>,
+    /// The path box is also the search box and the command line (no separate search box).
+    omni: bool,
     path_edit_focus: bool,
+    /// Put the caret at the end instead of selecting the whole path.
+    path_caret_end: bool,
     recent_dirs: Vec<PathBuf>,
     recent_files: Vec<PathBuf>,
     starred: HashSet<PathBuf>,
@@ -880,7 +884,7 @@ impl ToolItem {
     const DEFAULT: [(ToolItem, bool); 19] = [
         (ToolItem::Nav, true),
         (ToolItem::Path, true),
-        (ToolItem::Search, true),
+        (ToolItem::Search, false),
         (ToolItem::Sort, true),
         (ToolItem::Views, true),
         (ToolItem::Split, true),
@@ -919,7 +923,7 @@ impl ToolItem {
             ToolItem::Hidden => "Show hidden files",
             ToolItem::Settings => "Settings",
             ToolItem::More => "More (⋯ menu)",
-            ToolItem::Search => "Search box",
+            ToolItem::Search => "Separate search box (otherwise the path box searches)",
         }
     }
 
@@ -1068,7 +1072,9 @@ impl App {
             show_hidden: persisted.show_hidden,
             sort: persisted.sort,
             path_edit: None,
+            omni: true,
             path_edit_focus: false,
+            path_caret_end: false,
             dialog: None,
             clipboard: None,
             status: None,
@@ -1104,7 +1110,7 @@ impl App {
             term_follow: persisted.term_follow,
             sort_global: persisted.sort_global,
             thumbs: crate::thumbs::Thumbs::new(&ctx),
-            toolbar: if persisted.toolbar_v < 2 { ToolItem::DEFAULT.to_vec() } else { normalize_toolbar(&persisted.toolbar) },
+            toolbar: if persisted.toolbar_v < 3 { ToolItem::DEFAULT.to_vec() } else { normalize_toolbar(&persisted.toolbar) },
             action_bar: persisted.action_bar,
             thumb_size: if persisted.thumb_size > 0.0 { persisted.thumb_size.clamp(MIN_THUMB, MAX_THUMB) } else { 128.0 },
             list_thumbs: persisted.list_thumbs,
@@ -3345,6 +3351,7 @@ impl App {
     fn toolbar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let items: Vec<ToolItem> = self.toolbar.iter().filter(|x| x.1).map(|x| x.0).collect();
+        self.omni = items.contains(&ToolItem::Path) && !items.contains(&ToolItem::Search);
         let bar = ui.max_rect();
         ui.horizontal(|ui| {
             ui.set_height(30.0);
@@ -3400,8 +3407,18 @@ impl App {
                         let free = ui.available_width() - rest(n + 1);
                         let path_w = if search_after { (free + ToolItem::Search.width()) * 0.54 } else { free }.max(160.0);
                         let at = ui.cursor().min;
-                        self.breadcrumb(ui, path_w);
-                        self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), Action::EditPath);
+                        let searching = self.omni
+                            && self.path_edit.is_none()
+                            && (self.focus_search
+                                || ui.ctx().memory(|m| m.has_focus(Id::unique("search_box")))
+                                || !self.columns[self.active].filter.is_empty()
+                                || self.search.is_some());
+                        if searching {
+                            self.search_box(ui, path_w);
+                        } else {
+                            self.breadcrumb(ui, path_w);
+                        }
+                        self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), if self.omni { Action::FocusSearch } else { Action::EditPath });
                     }
                     ToolItem::NewFolder | ToolItem::Cut | ToolItem::Copy | ToolItem::Paste | ToolItem::Rename | ToolItem::Delete => {
                         let (g, tip, enabled, act) = match item {
@@ -3808,8 +3825,9 @@ impl App {
                 // Select the whole path, so typing replaces it.
                 let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
                 let n = text.chars().count();
+                let from = if std::mem::take(&mut self.path_caret_end) { n } else { 0 };
                 state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(from),
                     egui::text::CCursor::new(n),
                 )));
                 state.store(ui.ctx(), id);
@@ -3949,7 +3967,16 @@ impl App {
         // Show as many trailing segments as fit; the rest become "…".
         let chev = 14.0;
         let pad = 6.0;
-        let space = rect.width() - 40.0;
+        // The omnibox says what typing does, where there is room.
+        let hint = format!("Type to search · / path · > command   {}", self.keymap.label(keymap::Command::Search));
+        let hint_g = painter.layout_no_wrap(hint, FontId::proportional(11.5), pal.muted);
+        let hint_w = if self.omni { hint_g.size().x + 16.0 } else { 0.0 };
+        let total: f32 = galleys.iter().map(|g| g.size().x + 2.0 * 6.0 + 14.0).sum();
+        let show_hint = self.omni && total + hint_w < rect.width() - 40.0;
+        if show_hint {
+            painter.galley(egui::pos2(rect.right() - 10.0 - hint_g.size().x, rect.center().y - hint_g.size().y / 2.0), hint_g, pal.muted);
+        }
+        let space = rect.width() - 40.0 - if show_hint { hint_w } else { 0.0 };
         let mut first = chain.len();
         let mut used = 0.0;
         while first > 0 {
@@ -4002,7 +4029,19 @@ impl App {
                 x += chev;
             }
         }
-        if resp.on_hover_text(format!("Click to type a path ({})", self.keymap.label(keymap::Command::EditPath))).clicked() {
+        if self.omni {
+            if resp
+                .on_hover_text(format!(
+                    "Click to search here ({}). Type / for a path ({}), > for a command ({})",
+                    self.keymap.label(keymap::Command::Search),
+                    self.keymap.label(keymap::Command::EditPath),
+                    self.keymap.label(keymap::Command::Palette)
+                ))
+                .clicked()
+            {
+                self.actions.push(Action::FocusSearch);
+            }
+        } else if resp.on_hover_text(format!("Click to type a path ({})", self.keymap.label(keymap::Command::EditPath))).clicked() {
             self.actions.push(Action::EditPath);
         }
     }
@@ -4045,6 +4084,8 @@ impl App {
                 .frame(egui::Frame::NONE)
                 .hint_text(if focused && self.global_search {
                     "Search everywhere · Enter".to_owned()
+                } else if focused && self.omni {
+                    "Search here · Enter searches subfolders · / path · > command".to_owned()
                 } else if focused {
                     "Filter · Enter searches subfolders".to_owned()
                 } else {
@@ -4060,6 +4101,41 @@ impl App {
         }
         if std::mem::take(&mut self.focus_search) {
             resp.request_focus();
+        }
+        // Omnibox: a path or a command typed here goes where it belongs.
+        if self.omni && self.columns[a].filter != before && before.is_empty() {
+            let t = self.columns[a].filter.clone();
+            let is_path = t.starts_with('/')
+                || t.starts_with('\\')
+                || t.starts_with('~')
+                || t.to_lowercase().starts_with("smb:")
+                || (t.len() >= 2 && t.as_bytes()[1] == b':' && t.as_bytes()[0].is_ascii_alphabetic());
+            if let Some(q) = t.strip_prefix('>') {
+                self.columns[a].filter.clear();
+                resp.surrender_focus();
+                self.actions.push(Action::OpenPalette(q.trim_start().to_owned()));
+                return;
+            } else if is_path {
+                self.columns[a].filter.clear();
+                resp.surrender_focus();
+                let text = if t == "/" && cfg!(windows) {
+                    let mut d = self.current_dir().display().to_string();
+                    if !d.ends_with('\\') {
+                        d.push('\\');
+                    }
+                    d
+                } else if t == "~" {
+                    let mut d = home_dir().map(|h| h.display().to_string()).unwrap_or_default();
+                    d.push(std::path::MAIN_SEPARATOR);
+                    d
+                } else {
+                    t
+                };
+                self.path_edit = Some(text);
+                self.path_edit_focus = true;
+                self.path_caret_end = true;
+                return;
+            }
         }
         if self.columns[a].filter != before && self.search.is_some() {
             self.search_restart = Some(std::time::Instant::now());
@@ -8951,7 +9027,7 @@ impl eframe::App for App {
             list_thumbs: self.list_thumbs,
             row_h: self.row_h,
             toolbar: self.toolbar.clone(),
-            toolbar_v: 2,
+            toolbar_v: 3,
             action_bar: self.action_bar,
             custom_titlebar: self.custom_titlebar,
             search_new_tab: self.search_new_tab,
