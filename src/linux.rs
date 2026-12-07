@@ -1042,6 +1042,19 @@ mod system_tests {
 
     #[test]
     fn theme_icons_render() {
+        // A minimal theme in XDG_DATA_HOME, so this passes on systems whose
+        // icon theme has no full-color icons (e.g. Ubuntu's Adwaita).
+        let dir = std::env::temp_dir().join(format!("circleback-icons-{}", std::process::id()));
+        let places = dir.join("icons/hicolor/scalable/places");
+        let mimes = dir.join("icons/hicolor/scalable/mimetypes");
+        fs::create_dir_all(&places).unwrap();
+        fs::create_dir_all(&mimes).unwrap();
+        let svg = include_bytes!("../packaging/linux/circleback.svg");
+        fs::write(places.join("folder.svg"), svg).unwrap();
+        fs::write(mimes.join("image-x-generic.svg"), svg).unwrap();
+        // SAFETY: set before any thread reads the environment in this test.
+        unsafe { std::env::set_var("XDG_DATA_HOME", &dir) };
+
         let img = icon(Path::new("/tmp"), true, true).expect("folder icon");
         assert_eq!(img.width, ICON_PX as usize);
         assert!(img.rgba.chunks(4).any(|p| p[3] > 0));
