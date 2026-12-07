@@ -35,6 +35,29 @@ impl ThemeChoice {
 }
 
 /// Accent colors offered in the menu: (name, on dark, on light).
+// One scale for the whole UI. Text sizes, in points:
+/// Uppercase section labels and tiny badges.
+pub const TEXT_XS: f32 = 10.5;
+/// Hints, metadata, captions, key labels.
+pub const TEXT_S: f32 = 11.5;
+/// Everything else: rows, menus, buttons, labels.
+pub const TEXT_M: f32 = 13.0;
+/// Section headings.
+pub const TEXT_L: f32 = 15.0;
+/// Window and page titles.
+pub const TEXT_XL: f32 = 18.0;
+
+/// Spacing scale, in points: gaps between things and margins.
+pub const SP_XS: f32 = 4.0;
+pub const SP_S: f32 = 8.0;
+pub const SP_M: f32 = 12.0;
+pub const SP_L: f32 = 16.0;
+pub const SP_XL: f32 = 24.0;
+
+/// Corner radius of controls (buttons, fields, menu items) and of windows.
+pub const RADIUS: u8 = 6;
+pub const RADIUS_WINDOW: u8 = 10;
+
 pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 4] = [
     ("Teal", [46, 196, 182], [15, 143, 131]),
     ("Amber", [245, 158, 66], [196, 104, 14]),
@@ -168,12 +191,21 @@ impl Palette {
             wv.bg_fill = fill;
             wv.weak_bg_fill = fill;
         }
-        w.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        w.inactive.bg_stroke = Stroke::NONE;
+        // Buttons look like buttons and checkboxes have a visible box;
+        // menus take the fill and outline away again (egui's menu style).
+        w.inactive.weak_bg_fill = self.hover_solid();
+        w.inactive.bg_stroke = Stroke::new(1.0, self.border);
         w.inactive.fg_stroke = Stroke::new(1.0, self.text);
-        w.hovered.bg_stroke = Stroke::NONE;
+        w.hovered.bg_stroke = Stroke::new(1.0, self.faint);
         w.hovered.fg_stroke = Stroke::new(1.5, self.text);
-        w.active.bg_stroke = Stroke::NONE;
+        w.active.bg_stroke = Stroke::new(1.0, self.accent);
+        for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+            wv.corner_radius = RADIUS.into();
+            wv.expansion = 0.0;
+        }
+        v.window_corner_radius = RADIUS_WINDOW.into();
+        v.menu_corner_radius = RADIUS_WINDOW.into();
+        v.slider_trailing_fill = true;
         v
     }
 
