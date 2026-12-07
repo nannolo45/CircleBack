@@ -38,7 +38,11 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("CircleBack")
             .with_inner_size([1200.0, 760.0])
-            .with_min_inner_size([600.0, 360.0]),
+            .with_min_inner_size([600.0, 360.0])
+            .with_icon(std::sync::Arc::new(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/circleback-256.png"))
+                    .unwrap_or_default(),
+            )),
         // We handle Ctrl+C/X/V ourselves: the built-in handling swallows Ctrl+V
         // when the clipboard holds files (from Explorer) instead of text.
         clipboard_shortcuts: false,

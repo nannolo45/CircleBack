@@ -2556,13 +2556,9 @@ impl App {
         painter.rect_filled(full, 0.0, pal.tabbar);
         let cy = full.center().y;
 
-        // Logo: a ring with a gap (the "circle back").
+        // Logo: the folder-and-chevron mark, same as the .exe icon.
         let lc = egui::pos2(full.left() + 20.0, cy);
-        painter.circle_stroke(lc, 6.5, Stroke::new(2.2, pal.accent));
-        painter.line_segment(
-            [lc + vec2(0.0, -8.5), lc + vec2(0.0, -3.5)],
-            Stroke::new(3.0, pal.tabbar),
-        );
+        crate::theme::paint_logo(&painter, Rect::from_center_size(lc, vec2(18.0, 18.0)));
         let _ = ui
             .interact(Rect::from_center_size(lc, vec2(22.0, 22.0)), ui.scope_id().with("logo"), Sense::hover())
             .on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
