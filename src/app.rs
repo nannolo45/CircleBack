@@ -1245,6 +1245,21 @@ impl App {
         if cli_select.is_some() {
             app.pending_select = cli_select;
         }
+        // `circleback --search <terms>` (GNOME's overview search, "more
+        // results"): open with a search everywhere for those terms.
+        let mut args = std::env::args().skip(1);
+        if args.next().as_deref() == Some("--search") {
+            let q = args.collect::<Vec<_>>().join(" ").trim().to_owned();
+            if !q.is_empty() {
+                let search = Search::start_global(&app.ctx, home_dir(), q.clone(), app.show_hidden);
+                app.global_bar = Some(GlobalBar {
+                    query: q,
+                    focus: true,
+                    search: Some(search),
+                    changed: None,
+                });
+            }
+        }
         app
     }
 

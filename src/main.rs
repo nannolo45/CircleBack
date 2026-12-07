@@ -9,6 +9,8 @@ mod default_fm;
 mod filter;
 mod fs;
 mod git;
+#[cfg(target_os = "linux")]
+mod gnome_search;
 mod guide;
 mod icons;
 mod info;
@@ -33,7 +35,13 @@ fn main() -> eframe::Result {
     // apps while CircleBack is the default file manager. No window.
     #[cfg(target_os = "linux")]
     if std::env::args().nth(1).as_deref() == Some("--file-manager-service") {
-        linux::serve_file_manager1();
+        linux::serve_file_manager1(std::env::args().any(|a| a == "--resident"));
+        return Ok(());
+    }
+    // Started by D-Bus for GNOME's overview search. No window.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--search-provider") {
+        gnome_search::serve();
         return Ok(());
     }
     crash::install();

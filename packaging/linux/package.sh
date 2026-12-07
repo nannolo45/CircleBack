@@ -10,7 +10,9 @@ cargo build --release --locked
 mkdir -p dist
 name=circleback-$version-linux-x86_64
 rm -rf "dist/$name" && mkdir "dist/$name"
-cp target/release/circleback packaging/linux/install.sh packaging/linux/io.github.nannolo45.CircleBack.desktop "dist/$name/"
+cp target/release/circleback packaging/linux/install.sh packaging/linux/io.github.nannolo45.CircleBack.desktop \
+    packaging/linux/io.github.nannolo45.CircleBack.search-provider.ini \
+    packaging/linux/io.github.nannolo45.CircleBack.SearchProvider.service "dist/$name/"
 cp assets/icon/circleback.svg "dist/$name/io.github.nannolo45.CircleBack.svg"
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 # RPM versions can't contain '-': 0.6.0-preview -> 0.6.0~preview (sorts before 0.6.0).

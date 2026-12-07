@@ -565,22 +565,19 @@ pub fn folder_is_special(path: &Path) -> bool {
     folder_icon_names(path).len() > 1
 }
 
-/// A file or folder's icon from the current icon theme.
-pub fn icon(path: &Path, is_dir: bool, generic: bool) -> Option<IconImage> {
+/// Icon theme names for a file or folder, most specific first.
+fn icon_names(path: &Path, is_dir: bool, generic: bool) -> Vec<String> {
     if is_dir {
-        let names = if generic { vec!["folder".to_owned()] } else { folder_icon_names(path) };
-        return names.iter().find_map(|n| lookup_icon(n));
+        return if generic { vec!["folder".to_owned()] } else { folder_icon_names(path) };
     }
+    let mut names: Vec<String> = Vec::new();
     if !generic && path.extension().is_some_and(|e| e == "desktop") {
-        if let Some(app) = read_desktop(path) {
-            if let Some(img) = app.icon.as_deref().and_then(lookup_icon) {
-                return Some(img);
-            }
+        if let Some(i) = read_desktop(path).and_then(|a| a.icon) {
+            names.push(i);
         }
     }
     let mime = mime_of(path, false);
     let db = mime_db();
-    let mut names: Vec<String> = Vec::new();
     if let Some(i) = db.icon.get(&mime) {
         names.push(i.clone());
     }
@@ -590,12 +587,25 @@ pub fn icon(path: &Path, is_dir: bool, generic: bool) -> Option<IconImage> {
     }
     let major = mime.split('/').next().unwrap_or("application");
     names.push(format!("{major}-x-generic"));
-    if major == "text" {
-        names.push("text-x-generic".into());
-    }
     names.push("application-x-generic".into());
     names.push("text-x-generic".into());
-    names.iter().find_map(|n| lookup_icon(n))
+    names
+}
+
+/// A file or folder's icon from the current icon theme.
+pub fn icon(path: &Path, is_dir: bool, generic: bool) -> Option<IconImage> {
+    icon_names(path, is_dir, generic).iter().find_map(|n| lookup_icon(n))
+}
+
+/// The best icon theme name for a path (for GNOME Shell, which draws it).
+pub fn icon_name(path: &Path, is_dir: bool) -> String {
+    let names = icon_names(path, is_dir, false);
+    let idx = icon_index();
+    names
+        .iter()
+        .find(|n| n.starts_with('/') || idx.files.contains_key(n.as_str()))
+        .cloned()
+        .unwrap_or_else(|| if is_dir { "folder".into() } else { "text-x-generic".into() })
 }
 
 // ----------------------------------------------------------------------
@@ -1175,6 +1185,7 @@ pub fn enable_for(exe: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     reload_dbus();
+    enable_resident(&exe)?;
     Ok(())
 }
 
@@ -1195,6 +1206,8 @@ pub fn disable() -> Result<(), String> {
         fs::write(&list, out.join("\n") + "\n").map_err(|e| e.to_string())?;
     }
     let _ = fs::remove_file(fm1_service_file());
+    let _ = fs::remove_file(autostart_file());
+    stop_resident();
     reload_dbus();
     Ok(())
 }
@@ -1202,7 +1215,10 @@ pub fn disable() -> Result<(), String> {
 /// `circleback --file-manager-service`: started by D-Bus when an app asks
 /// the file manager to show a folder or file. Each request opens a CircleBack
 /// window; the service exits after a minute without requests.
-pub fn serve_file_manager1() {
+/// With `resident` (started at login while CircleBack is the default) it
+/// stays up for the whole session, so it holds the name before GNOME Files
+/// can, and takes it over from Files when Files lets go.
+pub fn serve_file_manager1(resident: bool) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST: AtomicU64 = AtomicU64::new(0);
     fn now() -> u64 {
@@ -1252,13 +1268,56 @@ pub fn serve_file_manager1() {
 
     LAST.store(now(), Ordering::Relaxed);
     let conn = zbus::blocking::connection::Builder::session()
-        .and_then(|b| b.name(FM1))
         .and_then(|b| b.serve_at("/org/freedesktop/FileManager1", Fm))
         .and_then(|b| b.build());
-    let Ok(_conn) = conn else { return };
-    while now().saturating_sub(LAST.load(Ordering::Relaxed)) < 60 {
+    let Ok(conn) = conn else { return };
+    // Ask to replace the current owner (GNOME Files, if it allows it);
+    // otherwise wait in the queue and get the name when Files exits.
+    use zbus::fdo::RequestNameFlags;
+    if conn.request_name_with_flags(FM1, RequestNameFlags::ReplaceExisting.into()).is_err() {
+        return;
+    }
+    while resident || now().saturating_sub(LAST.load(Ordering::Relaxed)) < 60 {
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+fn autostart_file() -> PathBuf {
+    config_home().join("autostart/io.github.nannolo45.CircleBack-FileManager1.desktop")
+}
+
+/// Start the resident "show in folder" service now and at every login.
+fn enable_resident(exe: &Path) -> Result<(), String> {
+    let f = autostart_file();
+    fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
+    fs::write(
+        &f,
+        format!(
+            "[Desktop Entry]\nType=Application\nName=CircleBack folder service\n\
+             Comment=Opens CircleBack when apps ask to show a file in its folder\n\
+             Exec=\"{}\" --file-manager-service --resident\nNoDisplay=true\n\
+             X-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Phase=Applications\n",
+            exe.display()
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    stop_resident();
+    if let Ok(mut c) = Command::new(exe)
+        .args(["--file-manager-service", "--resident"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        std::thread::spawn(move || c.wait());
+    }
+    Ok(())
+}
+
+fn stop_resident() {
+    let _ = Command::new("pkill")
+        .args(["-f", "--", "--file-manager-service --resident"])
+        .stderr(Stdio::null())
+        .status();
 }
 
 #[cfg(test)]
