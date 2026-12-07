@@ -367,6 +367,13 @@ Open Settings with **F1**, **Ctrl+,** or **⋯ → Settings and shortcuts**.
   Esc, Backspace, Tab, typing, and Ctrl+C/X/V).
 - **Help and guide:** a link to this guide and some quick tips.
 
+**Default file manager (Windows):** on the Help and guide page of Settings, tick
+**Open folders in CircleBack instead of File Explorer**. Folders you open from the
+desktop, shortcuts and other programs, and **Win+E**, then open in CircleBack. Only
+your own account is changed (no administrator rights needed). Untick it to go back to
+File Explorer; if you move CircleBack.exe to another folder, tick it again. Special
+places such as Control Panel and the Recycle Bin still open in Explorer.
+
 Look and feel lives in the **⋯** menu: theme (dark, light or match Windows), accent
 color, hidden files, fields, and whether the tabs sit in the title bar (turn it off
 to get the standard Windows title bar with Snap Layouts).

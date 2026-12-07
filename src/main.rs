@@ -4,6 +4,7 @@
 mod app;
 mod batch;
 mod clipboard;
+mod default_fm;
 mod filter;
 mod fs;
 mod guide;
@@ -19,6 +20,16 @@ mod shell;
 mod theme;
 
 fn main() -> eframe::Result {
+    // Opened by Windows as the default file manager with something that is
+    // not a folder on disk (Control Panel, Recycle Bin, ...): Explorer handles it.
+    #[cfg(windows)]
+    if let Some(arg) = std::env::args().nth(1) {
+        let t = arg.trim().trim_end_matches('"');
+        if t.starts_with("::") || t.to_lowercase().starts_with("shell:") {
+            let _ = std::process::Command::new("explorer.exe").arg(t).spawn();
+            return Ok(());
+        }
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CircleBack")

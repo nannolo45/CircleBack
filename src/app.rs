@@ -757,6 +757,8 @@ struct Settings {
     capture: Option<keymap::Command>,
     filter: String,
     help: bool,
+    /// Whether CircleBack is the default file manager (Windows), once checked.
+    default_fm: Option<bool>,
 }
 
 /// The illustrated user guide (rendered by GitHub).
@@ -786,7 +788,11 @@ impl App {
             .and_then(|n| persisted.views.iter().position(|v| &v.name == n));
         let cli_dir = std::env::args_os()
             .nth(1)
-            .map(PathBuf::from)
+            .map(|a| {
+                // "C:\" quoted by the shell arrives as C:" ; repair it.
+                let t = a.to_string_lossy().trim().trim_end_matches('"').to_owned();
+                if t.len() == 2 && t.ends_with(':') { PathBuf::from(format!("{t}\\")) } else { PathBuf::from(t) }
+            })
             .filter(|p| p.is_dir());
         let has_cli_dir = cli_dir.is_some();
         let start = cli_dir
@@ -4902,6 +4908,7 @@ impl App {
         let pal = self.pal;
         let mut open = true;
         let mut acts: Vec<Box<dyn FnOnce(&mut Keymap)>> = Vec::new();
+        let mut msg: Option<(String, bool)> = None;
         let screen = ctx.content_rect();
         egui::Window::new("Settings")
             .open(&mut open)
@@ -4921,6 +4928,41 @@ impl App {
                 });
                 ui.separator();
                 if st.help {
+                    if cfg!(windows) {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Default file manager").size(15.0).strong());
+                        let mut on = *st.default_fm.get_or_insert_with(crate::default_fm::is_default);
+                        if ui
+                            .checkbox(&mut on, "Open folders in CircleBack instead of File Explorer")
+                            .changed()
+                        {
+                            let r = if on { crate::default_fm::enable() } else { crate::default_fm::disable() };
+                            match r {
+                                Ok(()) => {
+                                    st.default_fm = Some(on);
+                                    msg = Some((
+                                        if on {
+                                            "CircleBack is now the default file manager".to_owned()
+                                        } else {
+                                            "File Explorer is the default file manager again".to_owned()
+                                        },
+                                        false,
+                                    ));
+                                }
+                                Err(e) => msg = Some((format!("Could not change the default: {e}"), true)),
+                            }
+                        }
+                        ui.label(
+                            RichText::new(
+                                "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
+                                 in CircleBack. Only your own account is changed and no administrator rights are \
+                                 needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
+                            )
+                            .small()
+                            .color(pal.muted),
+                        );
+                        ui.add_space(14.0);
+                    }
                     ui.add_space(6.0);
                     ui.label(RichText::new("CircleBack user guide").size(15.0).strong());
                     ui.label(
@@ -5045,6 +5087,9 @@ impl App {
             });
         for a in acts {
             a(&mut self.keymap);
+        }
+        if let Some(m) = msg {
+            self.status = Some(m);
         }
         if !open {
             self.settings = None;

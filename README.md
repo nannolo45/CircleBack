@@ -110,6 +110,8 @@ target is on another drive; hold Ctrl to copy, Shift to move). On Windows you ca
 drag files out to Explorer, the desktop or other apps, and drop files in from them.
 Files and folders show their real Windows icons.
 You can also start it on a folder: `circleback.exe D:\Projects`.
+To use it instead of File Explorer, tick **Settings (F1) → Help and guide → Open folders
+in CircleBack instead of File Explorer** (per user, no admin rights; untick to undo).
 
 ## Download
 
