@@ -419,6 +419,7 @@ enum Dialog {
 
 /// UI interactions are collected while drawing and applied afterwards, which
 /// keeps borrowing simple and makes every action go through one place.
+#[derive(Clone)]
 enum Action {
     Select {
         col: usize,
@@ -462,6 +463,13 @@ enum Action {
     SetView(ViewMode),
     ToggleHidden,
     GlobalSearch,
+    /// Left arrow: close the folder, or go to the sidebar from the first column.
+    LeftKey,
+    FocusSidebar,
+    OpenPalette(String),
+    OpenGuide,
+    /// Replace the active column's filter.
+    SetFilter(String),
     OpenSettings,
     QuickLook,
     CopySelectedPaths,
@@ -596,6 +604,37 @@ pub struct App {
     global_search: bool,
     settings: Option<Settings>,
     quick_look: Option<QuickLook>,
+    /// Keyboard cursor in the sidebar (None: the keyboard drives the files).
+    side_focus: Option<usize>,
+    side_scroll: bool,
+    /// Sidebar entries as drawn last frame, in order, with their labels.
+    side_items: Vec<(SideTarget, String)>,
+    side_items_next: Vec<(SideTarget, String)>,
+    palette: Option<CmdPalette>,
+}
+
+#[derive(Clone, PartialEq)]
+enum SideTarget {
+    /// A folder; true when it is a pinned favorite (Delete unpins it).
+    Dir(PathBuf, bool),
+    View(usize),
+    SaveView,
+}
+
+/// Ctrl+K: every command, searchable.
+struct CmdPalette {
+    query: String,
+    sel: usize,
+    focus: bool,
+    /// Bring the selected row into view (only after it changed).
+    scroll: bool,
+}
+
+struct PaletteItem {
+    group: &'static str,
+    label: String,
+    keys: String,
+    acts: Vec<Action>,
 }
 
 /// The Settings window.
@@ -719,6 +758,11 @@ impl App {
             global_search: false,
             settings: None,
             quick_look: None,
+            side_focus: None,
+            side_scroll: false,
+            side_items: Vec::new(),
+            side_items_next: Vec::new(),
+            palette: None,
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -916,6 +960,8 @@ impl App {
                 self.forward.clear();
             }
             self.active -= 1;
+            // Close the folder we leave: the parent becomes the last column.
+            self.columns.truncate(self.active + 1);
             self.columns[self.active].scroll_to_sel = true;
             self.scroll_columns_to_active = true;
         }
@@ -1234,6 +1280,43 @@ impl App {
                 }
             }
             Action::Up => self.go_up(),
+            Action::LeftKey => {
+                if self.active == 0 {
+                    self.focus_sidebar();
+                } else {
+                    self.go_up();
+                }
+            }
+            Action::FocusSidebar => {
+                if self.side_focus.is_some() {
+                    self.side_focus = None;
+                } else {
+                    self.focus_sidebar();
+                }
+            }
+            Action::OpenPalette(q) => {
+                self.palette = Some(CmdPalette {
+                    query: q,
+                    sel: 0,
+                    focus: true,
+                    scroll: false,
+                });
+            }
+            Action::OpenGuide => {
+                let _ = open::that_detached(GUIDE_URL);
+            }
+            Action::SetFilter(f) => {
+                self.global_search = false;
+                self.search = None;
+                let a = self.active;
+                let c = &mut self.columns[a];
+                c.filter = f;
+                c.marked.clear();
+                c.selected = None;
+                c.select_first = true;
+                c.scroll_to_sel = true;
+                self.columns.truncate(a + 1);
+            }
             Action::Refresh => {
                 self.loader.refresh_all();
                 self.counts.clear();
@@ -2123,6 +2206,10 @@ impl App {
             self.quick_look_keys(ctx);
             return;
         }
+        if self.palette.is_some() {
+            self.palette_keys(ctx);
+            return;
+        }
         // Shortcuts that work everywhere.
         let mut acts = Vec::new();
         let (dir0, tab, ntabs) = (self.current_dir(), self.tab, self.tabs.len());
@@ -2165,6 +2252,8 @@ impl App {
                     C::TogglePreview => Action::TogglePreview,
                     C::ToggleHidden => Action::ToggleHidden,
                     C::Settings => Action::OpenSettings,
+                    C::Palette => Action::OpenPalette(String::new()),
+                    C::FocusSidebar => Action::FocusSidebar,
                     _ => continue,
                 });
             }
@@ -2191,6 +2280,10 @@ impl App {
                     C::DeletePermanently => Action::Delete { permanent: true },
                     C::NewFolder => Action::NewFolder(dir0.clone()),
                     C::CopyPath => Action::CopySelectedPaths,
+                    C::SortName => Action::SortIn(dir0.clone(), SortKey::Name),
+                    C::SortDate => Action::SortIn(dir0.clone(), SortKey::Modified),
+                    C::SortType => Action::SortIn(dir0.clone(), SortKey::Kind),
+                    C::SortSize => Action::SortIn(dir0.clone(), SortKey::Size),
                     _ => continue,
                 });
             }
@@ -2199,6 +2292,10 @@ impl App {
             self.apply(a);
         }
         if text_focused || self.path_edit.is_some() {
+            return;
+        }
+        if self.side_focus.is_some() {
+            self.sidebar_keys(ctx);
             return;
         }
         if self.search_keys(ctx) {
@@ -2262,7 +2359,7 @@ impl App {
                 acts.push(Action::EditPath); // placeholder, replaced below
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
-                acts.push(Action::Up);
+                acts.push(Action::LeftKey);
             }
             backspace = i.consume_key(Modifiers::NONE, Key::Backspace);
             escape = i.consume_key(Modifiers::NONE, Key::Escape);
@@ -2746,6 +2843,7 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let cur = self.current_dir();
+        self.side_items_next.clear();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -2756,9 +2854,9 @@ impl App {
                     .filter(|p| self.specials.get(&p.1) == Some(&shell::Special::Home))
                     .map(|p| p.1.clone());
                 if let Some(h) = home.clone() {
-                    if side_item(ui, &pal, SideIcon::Glyph(Glyph::Home), "Home", "", cur == h)
-                        .clicked()
-                    {
+                    let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Home), "Home", "", cur == h);
+                    self.side_register(&r, SideTarget::Dir(h.clone(), false), "Home");
+                    if r.clicked() {
                         self.actions.push(Action::Navigate(h));
                     }
                 }
@@ -2817,6 +2915,7 @@ impl App {
                         };
                         let resp = side_item(ui, &pal, SideIcon::Glyph(Glyph::Views), &v.name, &meta, false)
                             .on_hover_text(hover);
+                        self.side_register(&resp, SideTarget::View(k), &v.name);
                         if resp.clicked() {
                             self.actions.push(Action::ApplyView(k));
                         }
@@ -2845,7 +2944,9 @@ impl App {
                             }
                         });
                     }
-                    if side_item_muted(ui, &pal, Glyph::Plus, "Save current view").clicked() {
+                    let r = side_item_muted(ui, &pal, Glyph::Plus, "Save current view");
+                    self.side_register(&r, SideTarget::SaveView, "Save current view");
+                    if r.clicked() {
                         self.actions.push(Action::SaveViewDialog);
                     }
                 }
@@ -2903,6 +3004,464 @@ impl App {
                     }
                 }
             });
+        self.side_items = std::mem::take(&mut self.side_items_next);
+    }
+
+    /// Everything the command palette offers, for the current state.
+    fn palette_items(&mut self) -> Vec<PaletteItem> {
+        use keymap::Command as C;
+        let km = self.keymap.clone();
+        let k = |c: C| km.label(c);
+        let mut v: Vec<PaletteItem> = Vec::new();
+        let mut add = |group: &'static str, label: String, keys: String, acts: Vec<Action>| {
+            v.push(PaletteItem { group, label, keys, acts });
+        };
+        let dir = self.current_dir();
+        let at_root = fs::is_root(&dir) && cfg!(windows);
+        let sel = self.focused_entry();
+        let nsel = self.selection().len();
+
+        // The selected item.
+        if let Some(e) = &sel {
+            let p = e.path.clone();
+            let a = self.active;
+            add("Selection", format!("Open {}", e.name), "Enter".into(), vec![Action::Activate { col: a, path: p.clone(), is_dir: e.is_dir }]);
+            add("Selection", "Full-screen preview".into(), k(C::QuickLook), vec![Action::QuickLook]);
+            if !e.is_dir && shell::NATIVE {
+                add("Selection", "Open with…".into(), String::new(), vec![Action::OpenWith(p.clone())]);
+            }
+            if e.is_dir {
+                add("Selection", "Open in new tab".into(), String::new(), vec![Action::NewTab(p.clone())]);
+                if !self.pins.contains(&p) && !at_root {
+                    add("Selection", "Add to Favorites".into(), String::new(), vec![Action::Pin(p.clone())]);
+                }
+                for (i, (name, _)) in theme::FOLDER_COLORS.iter().enumerate() {
+                    add("Folder color", format!("Color folder {name}"), String::new(), vec![Action::FolderColor(Some(i as u8))]);
+                }
+                add("Folder color", "Remove folder color".into(), String::new(), vec![Action::FolderColor(None)]);
+            }
+            let t = if e.is_dir { p.clone() } else { dir.clone() };
+            add("Selection", "Open in Terminal".into(), String::new(), vec![Action::OpenTerminal(t)]);
+            if !at_root {
+                add("Selection", "Rename".into(), k(C::Rename), vec![Action::Rename]);
+                add("Selection", "Delete (Recycle Bin)".into(), k(C::Delete), vec![Action::Delete { permanent: false }]);
+                add("Selection", "Delete permanently".into(), k(C::DeletePermanently), vec![Action::Delete { permanent: true }]);
+                add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
+                add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
+                add("Selection", "Compress to ZIP file".into(), String::new(), vec![Action::Compress]);
+                if !e.is_dir && e.name.to_lowercase().ends_with(".zip") {
+                    add("Selection", "Extract here".into(), String::new(), vec![Action::Extract(p.clone())]);
+                }
+                if self.split {
+                    add("Selection", "Copy to other pane".into(), k(C::CopyToOther), vec![Action::CopyToOther { mv: false }]);
+                    add("Selection", "Move to other pane".into(), k(C::MoveToOther), vec![Action::CopyToOther { mv: true }]);
+                }
+            }
+            add("Selection", if nsel > 1 { "Copy paths".into() } else { "Copy path".into() }, k(C::CopyPath), vec![Action::CopySelectedPaths]);
+            if shell::NATIVE {
+                add("Selection", "Properties".into(), String::new(), vec![Action::Properties(p.clone())]);
+            }
+        }
+
+        // This folder.
+        if !at_root {
+            if self.can_paste() {
+                add("Folder", "Paste".into(), "Ctrl+V".into(), vec![Action::Paste(dir.clone())]);
+            }
+            add("Folder", "New folder".into(), k(C::NewFolder), vec![Action::NewFolder(dir.clone())]);
+            add("Folder", "New text document".into(), String::new(), vec![Action::NewTextFile(dir.clone())]);
+        }
+        add("Folder", "Select all".into(), k(C::SelectAll), vec![Action::SelectAll]);
+        add("Folder", "Refresh".into(), k(C::Refresh), vec![Action::Refresh]);
+        add("Folder", "Open in Terminal here".into(), String::new(), vec![Action::OpenTerminal(dir.clone())]);
+        add("Folder", "Copy this folder's path".into(), String::new(), vec![Action::CopyPath(dir.clone())]);
+        add("Search", "Search / filter this folder".into(), k(C::Search), vec![Action::FocusSearch]);
+        add("Search", "Search everywhere".into(), k(C::GlobalSearch), vec![Action::GlobalSearch]);
+
+        // Sorting (this folder).
+        let cur = self.sort_for(&dir);
+        for key in SortKey::ALL {
+            let label = if cur.key == key {
+                format!("Sort by {}: {}", key.label(), key.direction(!cur.ascending))
+            } else {
+                format!("Sort by {} ({})", key.label(), key.direction(key.natural_ascending()))
+            };
+            let keys = match key {
+                SortKey::Name => k(C::SortName),
+                SortKey::Modified => k(C::SortDate),
+                SortKey::Kind => k(C::SortType),
+                SortKey::Size => k(C::SortSize),
+                SortKey::Created => String::new(),
+            };
+            add("Sort", label, keys, vec![Action::SortIn(dir.clone(), key)]);
+        }
+        for key in SortKey::ALL.into_iter().filter(|x| *x != cur.key) {
+            let label = match cur.level_of(key) {
+                Some((_, asc)) => format!("Then by {}: {}", key.label(), key.direction(!asc)),
+                None => format!("Then by {}", key.label()),
+            };
+            add("Sort", label, "Shift+click title".into(), vec![Action::SortThen(dir.clone(), key)]);
+        }
+        if cur.then.iter().any(|t| t.is_some()) {
+            add("Sort", "Clear further sort levels".into(), String::new(), SortKey::ALL.iter().map(|&x| Action::SortDrop(dir.clone(), x)).collect());
+        }
+        add("Sort", "Use this sort for all folders".into(), String::new(), vec![Action::SortAll(dir.clone())]);
+
+        // Filters for this folder.
+        for (label, f) in [
+            ("Only folders", "type:folder"),
+            ("Only files", "type:file"),
+            ("Only pictures", "type:image"),
+            ("Only documents", "type:doc"),
+            ("Only videos", "type:video"),
+            ("Only music", "type:audio"),
+            ("Only archives", "type:archive"),
+            ("Changed today", "date:today"),
+            ("Changed this week", "date:week"),
+            ("Changed this month", "date:month"),
+            ("Larger than 100 MB", "size:>100MB"),
+            ("Smaller than 1 MB", "size:<1MB"),
+        ] {
+            add("Filter", format!("{label}  ({f})"), String::new(), vec![Action::SetFilter(f.to_owned())]);
+        }
+        if !self.columns[self.active].filter.is_empty() {
+            add("Filter", "Clear filter".into(), "Esc".into(), vec![Action::ClearFilter]);
+        }
+
+        // Places.
+        for (name, p) in self.places.clone() {
+            add("Go to", name, String::new(), vec![Action::Navigate(p)]);
+        }
+        for p in self.pins.clone() {
+            add("Go to", fs::display_name(&p), String::new(), vec![Action::Navigate(p)]);
+        }
+        if cfg!(windows) {
+            if let Some(l) = self.loader.get(&fs::root()) {
+                for e in l.entries.iter() {
+                    add("Go to", format!("Drive {}", e.name), String::new(), vec![Action::Navigate(e.path.clone())]);
+                }
+            }
+        }
+        for (i, view) in self.views.iter().enumerate() {
+            add("Saved view", format!("Open view {}", view.name), String::new(), vec![Action::ApplyView(i)]);
+        }
+        add("Saved view", "Save current view…".into(), String::new(), vec![Action::SaveViewDialog]);
+        add("Go to", "Back".into(), k(C::Back), vec![Action::Back]);
+        add("Go to", "Forward".into(), k(C::Forward), vec![Action::Forward]);
+        add("Go to", "Parent folder".into(), k(C::Up), vec![Action::Up]);
+        add("Go to", "Type a path".into(), k(C::EditPath), vec![Action::EditPath]);
+        add("Go to", "Sidebar".into(), k(C::FocusSidebar), vec![Action::FocusSidebar]);
+
+        // Layout and look.
+        add("View", "Columns layout".into(), k(C::ColumnsView), vec![Action::SetView(ViewMode::Columns)]);
+        add("View", "Details layout".into(), k(C::DetailsView), vec![Action::SetView(ViewMode::Details)]);
+        add("View", if self.show_preview { "Hide preview pane".into() } else { "Show preview pane".into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
+        add("View", if self.split { "Close split view".into() } else { "Split view".into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
+        add("View", if self.show_hidden { "Hide hidden files".into() } else { "Show hidden files".into() }, k(C::ToggleHidden), vec![Action::ToggleHidden]);
+        let fields = match self.view {
+            ViewMode::Columns => self.miller_fields.clone(),
+            ViewMode::Details => self.details_fields.clone(),
+        };
+        for f in Field::ALL {
+            let verb = if fields.contains(&f) { "Hide" } else { "Show" };
+            add("View", format!("{verb} field {}", f.label()), String::new(), vec![Action::ToggleField(f)]);
+        }
+        for t in ThemeChoice::ALL {
+            add("View", format!("Theme: {}", t.label()), String::new(), vec![Action::SetTheme(t)]);
+        }
+        for (i, (name, ..)) in theme::ACCENTS.iter().enumerate() {
+            add("View", format!("Accent color: {name}"), String::new(), vec![Action::SetAccent(i)]);
+        }
+        add("View", "Tabs in the title bar on/off".into(), String::new(), vec![Action::ToggleTitlebar]);
+
+        // Tabs and app.
+        add("Tabs", "New tab".into(), k(C::NewTab), vec![Action::NewTab(dir.clone())]);
+        add("Tabs", "Close tab".into(), k(C::CloseTab), vec![Action::CloseTab(self.tab)]);
+        let n = self.tabs.len();
+        add("Tabs", "Next tab".into(), k(C::NextTab), vec![Action::SwitchTab((self.tab + 1) % n)]);
+        add("Tabs", "Previous tab".into(), k(C::PrevTab), vec![Action::SwitchTab((self.tab + n - 1) % n)]);
+        add("App", "Settings and keyboard shortcuts".into(), k(C::Settings), vec![Action::OpenSettings]);
+        add("App", "User guide".into(), String::new(), vec![Action::OpenGuide]);
+        v
+    }
+
+    /// The items matching the palette's query, best first.
+    fn palette_matches(&mut self) -> Vec<PaletteItem> {
+        let q = self
+            .palette
+            .as_ref()
+            .map(|p| p.query.trim().to_lowercase())
+            .unwrap_or_default();
+        let items = self.palette_items();
+        if q.is_empty() {
+            return items;
+        }
+        let words: Vec<&str> = q.split_whitespace().collect();
+        let (mut first, mut rest) = (Vec::new(), Vec::new());
+        for it in items {
+            let label = it.label.to_lowercase();
+            let hay = format!("{} {} {}", it.group.to_lowercase(), label, it.keys.to_lowercase());
+            if !words.iter().all(|w| hay.contains(w)) {
+                continue;
+            }
+            if label.starts_with(&q) || label.split_whitespace().any(|w| w.starts_with(words[0])) {
+                first.push(it);
+            } else {
+                rest.push(it);
+            }
+        }
+        first.extend(rest);
+        first
+    }
+
+    fn palette_keys(&mut self, ctx: &egui::Context) {
+        let (mut step, mut run, mut close) = (0isize, false, false);
+        ctx.input_mut(|i| {
+            for (k, m, d) in [
+                (Key::ArrowDown, Modifiers::NONE, 1),
+                (Key::ArrowUp, Modifiers::NONE, -1),
+                (Key::Tab, Modifiers::NONE, 1),
+                (Key::Tab, Modifiers::SHIFT, -1),
+                (Key::PageDown, Modifiers::NONE, 10),
+                (Key::PageUp, Modifiers::NONE, -10),
+            ] {
+                if i.consume_key(m, k) {
+                    step += d;
+                }
+            }
+            run = i.consume_key(Modifiers::NONE, Key::Enter);
+            close = i.consume_key(Modifiers::NONE, Key::Escape);
+        });
+        if close {
+            self.palette = None;
+            return;
+        }
+        if step != 0 || run {
+            let items = self.palette_matches();
+            let n = items.len();
+            let Some(p) = self.palette.as_mut() else { return };
+            if n == 0 {
+                return;
+            }
+            p.sel = (p.sel as isize + step).clamp(0, n as isize - 1) as usize;
+            p.scroll = true;
+            if run {
+                let sel = p.sel.min(n - 1);
+                self.palette = None;
+                for a in items.into_iter().nth(sel).map(|i| i.acts).unwrap_or_default() {
+                    self.apply(a);
+                }
+            }
+        }
+    }
+
+    fn palette_window(&mut self, ctx: &egui::Context) {
+        if self.palette.is_none() {
+            return;
+        }
+        let pal = self.pal;
+        let items = self.palette_matches();
+        let screen = ctx.content_rect();
+        let w = (screen.width() * 0.5).clamp(420.0, 640.0);
+        let mut clicked: Option<usize> = None;
+        let Some(p) = self.palette.as_mut() else { return };
+        p.sel = p.sel.min(items.len().saturating_sub(1));
+        let modal = egui::Modal::new(Id::unique("palette"))
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.chrome)
+                    .stroke(Stroke::new(1.0, pal.border))
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| {
+                {
+                        ui.set_width(w);
+                        let before = p.query.clone();
+                        let te = ui.add(
+                            egui::TextEdit::singleline(&mut p.query)
+                                .id(Id::unique("palette_query"))
+                                .hint_text("Type a command: sort, filter, go to, color, theme…")
+                                .desired_width(f32::INFINITY)
+                                .font(FontId::proportional(15.0)),
+                        );
+                        if std::mem::take(&mut p.focus) {
+                            te.request_focus();
+                        }
+                        if p.query != before {
+                            p.sel = 0;
+                        }
+                        ui.add_space(6.0);
+                        let row_h: f32 = 28.0;
+                        egui::ScrollArea::vertical()
+                            .max_height((row_h * 13.0).min(screen.height() - 200.0))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                if items.is_empty() {
+                                    ui.label(RichText::new("No matching command").color(pal.muted));
+                                }
+                                for (k, it) in items.iter().enumerate() {
+                                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                                    let on = k == p.sel;
+                                    if on {
+                                        ui.painter().rect_filled(rect, 6.0, pal.sel_fill());
+                                        if std::mem::take(&mut p.scroll) {
+                                            ui.scroll_to_rect(rect, None);
+                                        }
+                                    } else if resp.hovered() {
+                                        ui.painter().rect_filled(rect, 6.0, pal.hover);
+                                    }
+                                    let text = if on { pal.sel_text } else { pal.text };
+                                    let muted = if on { pal.sel_text.gamma_multiply(0.7) } else { pal.muted };
+                                    ui.painter().text(
+                                        rect.left_center() + vec2(10.0, 0.0),
+                                        Align2::LEFT_CENTER,
+                                        it.group,
+                                        FontId::proportional(11.0),
+                                        muted,
+                                    );
+                                    ui.painter().with_clip_rect(rect.shrink2(vec2(100.0, 0.0))).text(
+                                        rect.left_center() + vec2(100.0, 0.0),
+                                        Align2::LEFT_CENTER,
+                                        &it.label,
+                                        FontId::proportional(13.5),
+                                        text,
+                                    );
+                                    if !it.keys.is_empty() {
+                                        ui.painter().text(
+                                            rect.right_center() - vec2(10.0, 0.0),
+                                            Align2::RIGHT_CENTER,
+                                            &it.keys,
+                                            FontId::monospace(11.5),
+                                            muted,
+                                        );
+                                    }
+                                    if resp.clicked() {
+                                        clicked = Some(k);
+                                    }
+                                }
+                            });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Up/Down choose   Enter run   Esc close")
+                                .small()
+                                .color(pal.muted),
+                        );
+                }
+            });
+        if modal.should_close() {
+            self.palette = None;
+        }
+        if let Some(k) = clicked {
+            self.palette = None;
+            for a in items.into_iter().nth(k).map(|i| i.acts).unwrap_or_default() {
+                self.apply(a);
+            }
+        }
+    }
+
+    /// Note a sidebar entry for keyboard use, and ring it when it has the keyboard.
+    fn side_register(&mut self, r: &egui::Response, t: SideTarget, label: &str) {
+        let k = self.side_items_next.len();
+        if self.side_focus == Some(k) {
+            r.ctx
+                .layer_painter(r.layer_id)
+                .rect_stroke(r.rect.shrink(0.5), 6.0, Stroke::new(1.5, self.pal.accent), egui::StrokeKind::Inside);
+            if std::mem::take(&mut self.side_scroll) {
+                r.scroll_to_me(None);
+            }
+        }
+        self.side_items_next.push((t, label.to_owned()));
+    }
+
+    fn focus_sidebar(&mut self) {
+        let cur = self.current_dir();
+        let k = self
+            .side_items
+            .iter()
+            .position(|(t, _)| matches!(t, SideTarget::Dir(p, _) if *p == cur))
+            .unwrap_or(0);
+        if !self.side_items.is_empty() {
+            self.side_focus = Some(k);
+            self.side_scroll = true;
+        }
+    }
+
+    /// Keys while the sidebar has the keyboard.
+    fn sidebar_keys(&mut self, ctx: &egui::Context) {
+        let n = self.side_items.len();
+        let Some(cur) = self.side_focus.filter(|_| n > 0) else {
+            self.side_focus = None;
+            return;
+        };
+        let cur = cur.min(n - 1);
+        let (mut step, mut go, mut leave, mut unpin) = (0isize, false, false, false);
+        let mut letter: Option<char> = None;
+        ctx.input_mut(|i| {
+            for (k, d) in [
+                (Key::ArrowDown, 1),
+                (Key::ArrowUp, -1),
+                (Key::PageDown, 5),
+                (Key::PageUp, -5),
+                (Key::Home, -10_000),
+                (Key::End, 10_000),
+            ] {
+                if i.consume_key(Modifiers::NONE, k) {
+                    step += d;
+                }
+            }
+            go = i.consume_key(Modifiers::NONE, Key::Enter)
+                || i.consume_key(Modifiers::NONE, Key::ArrowRight)
+                || i.consume_key(Modifiers::NONE, Key::Space);
+            leave = i.consume_key(Modifiers::NONE, Key::Escape)
+                || i.consume_key(Modifiers::NONE, Key::Tab);
+            unpin = i.consume_key(Modifiers::NONE, Key::Delete);
+            for e in &i.events {
+                if let egui::Event::Text(t) = e {
+                    letter = t.chars().next().filter(|c| c.is_alphanumeric());
+                }
+            }
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        });
+        if let Some(c) = letter {
+            // Jump to the next entry starting with that letter.
+            let c = c.to_lowercase().next().unwrap_or(c);
+            if let Some(k) = (1..=n)
+                .map(|d| (cur + d) % n)
+                .find(|&k| self.side_items[k].1.to_lowercase().starts_with(c))
+            {
+                self.side_focus = Some(k);
+                self.side_scroll = true;
+            }
+            return;
+        }
+        if step != 0 {
+            let k = (cur as isize + step).clamp(0, n as isize - 1) as usize;
+            self.side_focus = Some(k);
+            self.side_scroll = true;
+            return;
+        }
+        if leave {
+            self.side_focus = None;
+            return;
+        }
+        let target = self.side_items[cur].0.clone();
+        if unpin {
+            if let SideTarget::Dir(p, true) = target {
+                self.apply(Action::Unpin(p));
+                self.status = Some(("Removed from Favorites".to_owned(), false));
+            }
+            return;
+        }
+        if go {
+            self.side_focus = None;
+            match target {
+                SideTarget::Dir(p, _) => self.apply(Action::Navigate(p)),
+                SideTarget::View(k) => self.apply(Action::ApplyView(k)),
+                SideTarget::SaveView => self.apply(Action::SaveViewDialog),
+            }
+        }
     }
 
     /// A collapsible sidebar heading. Returns whether the section is open.
@@ -2935,6 +3494,7 @@ impl App {
 
     /// Click to open, middle-click for a new tab, right-click menu.
     fn folder_item_actions(&mut self, r: &egui::Response, p: &Path, pinned: bool) {
+        self.side_register(r, SideTarget::Dir(p.to_path_buf(), pinned), &fs::display_name(p));
         if r.clicked() {
             self.actions.push(Action::Navigate(p.to_path_buf()));
         }
@@ -3226,6 +3786,8 @@ impl App {
                     ui.add_space(14.0);
                     ui.label(RichText::new("Quick tips").strong());
                     for t in [
+                        "Ctrl+K opens the command palette: every action, sort, filter, place and setting, searchable.",
+                        "Left closes the open folder; Left in the first column moves to the sidebar (Up/Down, Enter).",
                         "Start typing in any folder to filter it; Enter then searches all subfolders.",
                         "Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders.",
                         "Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files.",
@@ -5154,6 +5716,9 @@ impl eframe::App for App {
         let pal = self.pal;
         self.resize_edges(&ctx);
         self.text_clipboard_shortcuts(&ctx);
+        if self.side_focus.is_some() && ctx.input(|i| i.pointer.any_click()) {
+            self.side_focus = None;
+        }
         self.handle_keys(&ctx);
         self.fixups();
 
@@ -5206,6 +5771,7 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         self.settings_window(&ctx);
         self.quick_look_overlay(&ctx);
+        self.palette_window(&ctx);
         if self.custom_titlebar {
             // No system frame: draw a hairline border so the window has an edge.
             ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("frame")))
@@ -5279,6 +5845,8 @@ impl eframe::App for App {
             || self.dialog.is_some()
             || self.settings.is_some()
             || self.quick_look.is_some()
+            || self.palette.is_some()
+            || self.side_focus.is_some()
             || ctx.memory(|m| m.focused().is_some())
         {
             return;
