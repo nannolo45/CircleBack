@@ -170,7 +170,7 @@ Hold **Shift** while dragging to resize every column at once. From the keyboard,
 To fit a column snugly around its names and data, press **Ctrl+Shift+W**
 (**Ctrl+Shift+A** fits all columns) or double-click its divider (**Shift+double-click**
 for all columns). **Reset column widths** in the command palette goes back to the
-automatic width. Inside a column, the name gets only as wide as the longest name;
+automatic width. Inside a column, the name gets only as wide as the longest name on screen;
 date, size and the arrow follow it, and any extra width stays empty at the end. In Details,
 drag the left edge of a column title (Date modified, Type, Size); the Name column
 takes the rest. CircleBack remembers all of these after a restart: a column you

@@ -407,6 +407,8 @@ struct Column {
     last_view_h: f32,
     /// Width of the longest name, and what it was measured for.
     name_w: Option<(u64, f32)>,
+    /// Widest name shown on screen so far, for the current listing.
+    seen_w: Option<(u64, f32)>,
 }
 
 impl Column {
@@ -424,11 +426,25 @@ impl Column {
             last_offset: 0.0,
             last_view_h: 400.0,
             name_w: None,
+            seen_w: None,
         }
     }
 }
 
 /// A snapshot of what a column shows this frame.
+/// Cheap fingerprint of a column's listing, to know when cached widths are stale.
+fn list_key(view: &ColView) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    view.len().hash(&mut h);
+    for k in [0, view.len() / 2, view.len().saturating_sub(1)] {
+        if k < view.len() {
+            view.get(k).name.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 struct ColView {
     entries: Arc<Vec<Entry>>,
     indices: Arc<Vec<usize>>,
@@ -1259,17 +1275,7 @@ impl App {
 
     /// Width of the longest name in Miller column `i` (cached per listing).
     fn widest_name(&mut self, ctx: &egui::Context, i: usize, view: &ColView) -> f32 {
-        let key = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            view.len().hash(&mut h);
-            for k in [0, view.len() / 2, view.len().saturating_sub(1)] {
-                if k < view.len() {
-                    view.get(k).name.hash(&mut h);
-                }
-            }
-            h.finish()
-        };
+        let key = list_key(view);
         if let Some((k, w)) = self.columns[i].name_w {
             if k == key {
                 return w;
@@ -7257,8 +7263,10 @@ impl App {
         let fields = self.column_fields();
         // Widest name in this folder: the row packs name, fields and chevron
         // together and leaves any extra width empty at the end.
-        let name_w = self.widest_name(body_ui.ctx(), i, &view);
-        self.packed_name_w = Some(name_w);
+        // Rows pack to the widest name seen on screen in this listing (it only
+        // grows while you scroll), so a long name further down doesn't push
+        // the fields of the visible rows to the edge.
+        let key = list_key(&view);
         let mut sa = egui::ScrollArea::vertical()
             .id_salt(("col_scroll", i))
             .auto_shrink([false, false]);
@@ -7267,6 +7275,20 @@ impl App {
         }
         // A few blank rows at the end leave room to right-click the folder itself.
         let out = sa.show_rows(&mut body_ui, self.row_h, view.len() + BLANK_ROWS, |ui, range| {
+            let font = FontId::proportional(theme::TEXT_M);
+            let shown = range.start.min(view.len())..range.end.min(view.len());
+            let seen = ui.fonts_mut(|f| {
+                shown
+                    .clone()
+                    .map(|k| f.layout_no_wrap(view.get(k).name.clone(), font.clone(), Color32::WHITE).size().x)
+                    .fold(0.0f32, f32::max)
+            });
+            let w = match self.columns[i].seen_w {
+                Some((k, w)) if k == key => w.max(seen),
+                _ => seen,
+            };
+            self.columns[i].seen_w = Some((key, w));
+            self.packed_name_w = Some(w);
             for pos in range {
                 if pos >= view.len() {
                     break;
