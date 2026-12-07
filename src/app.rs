@@ -7884,7 +7884,8 @@ impl App {
             return;
         }
         let size = self.thumb_size.round();
-        let tile_h = size + 48.0;
+        // Picture, then room for a two-line name with padding below.
+        let tile_h = size + 56.0;
         let avail = (body.width() - 16.0).max(size);
         let cols = ((avail / (size + 22.0)).floor() as usize).max(1);
         let tile_w = avail / cols as f32;
@@ -8017,14 +8018,15 @@ impl App {
             },
         );
         job.wrap = egui::text::TextWrapping {
-            max_width: rect.width() - 10.0,
+            max_width: rect.width() - 16.0,
             max_rows: 2,
-            break_anywhere: true,
+            // Break between words; a single long word still breaks.
+            break_anywhere: false,
             overflow_character: Some('…'),
         };
         job.halign = egui::Align::Center;
         let galley = painter.layout_job(job);
-        painter.galley(egui::pos2(rect.center().x, pic.bottom() + 6.0), galley, color);
+        painter.galley(egui::pos2(rect.center().x, pic.bottom() + 7.0), galley, color);
         let resp = if resp.hovered() {
             let tip = if e.is_dir {
                 e.name.clone()
