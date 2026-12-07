@@ -36,10 +36,32 @@ Contents
 ![The main window](img/01-columns.png)
 
 - **Title bar:** your tabs, a **+** for a new tab, and the window buttons.
-- **Toolbar:** Back, Forward and Up; the path (click a part to jump there, or click
-  the empty part to type a path); file actions (New folder, Cut, Copy, Paste,
-  Rename, Delete); the layout switch (Columns or Details); split view; the preview
-  pane; the **⋯** menu; and the search box.
+- **Top bar:** Back, Forward and Up; the **path box**, which is also the search box
+  and the command line (see below); the Sort button; the layouts (Columns, Details,
+  Thumbnails); split view; the preview pane; and the **⋯** menu. Choose what it shows
+  in **Settings → Top bar**.
+- **Action bar** (above the files): New folder, and Cut, Copy, Paste, Rename, Delete
+  and Star for what is selected, with words next to the icons.
+- **Settings:** the cog at the bottom of the sidebar (or F1).
+
+### The path box: path, search and commands
+
+![Typing / in the path box lists folders](img/27-omnibox.png)
+
+The path box shows where you are; click a part to jump there. It also does three
+other jobs, depending on what you type into it:
+
+- **Words:** click the empty part (or press **Ctrl+F**, or just start typing in the
+  files) and type. The folder is filtered as you type; **Enter** searches all
+  subfolders.
+- **A path:** start with **/** (or `C:`, `\\server`, `~`, `smb://`). The path box
+  turns into a path editor with folder suggestions; **Tab** completes, **Enter** goes
+  there. On Windows a lone **/** starts from the folder you are in. **Ctrl+L** opens
+  it directly.
+- **A command:** start with **>** to get the command palette (the same as
+  **Ctrl+K**): every action, sort, filter, place and setting.
+
+Prefer a separate search box? Tick **Separate search box** in **Settings → Top bar**.
 - **Sidebar:** Home, your Favorites (Desktop, Documents, Downloads, Pictures, Music,
   Videos and any folder you pin), saved views and drives with their free space.
 - **Columns:** each open folder. Folders show how many items they hold; the open
