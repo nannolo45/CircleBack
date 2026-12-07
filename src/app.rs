@@ -315,6 +315,8 @@ struct Persisted {
     miller_w: f32,
     /// Widths of the Details columns set by dragging.
     field_w: Vec<(Field, f32)>,
+    /// Widths of single Miller columns, by folder.
+    col_w: Vec<(PathBuf, f32)>,
     last_active_tab: usize,
     theme: ThemeChoice,
     accent: usize,
@@ -369,6 +371,7 @@ impl Default for Persisted {
             row_h: ROW_H,
             miller_w: 0.0,
             field_w: Vec::new(),
+            col_w: Vec::new(),
             collapsed: Vec::new(),
             folder_colors: Vec::new(),
             folder_sorts: Vec::new(),
@@ -680,7 +683,8 @@ pub struct App {
     row_h: f32,
     /// Miller column width for all columns (0: automatic) and per column.
     miller_w: f32,
-    col_w: Vec<Option<f32>>,
+    /// Widths of single Miller columns, by the folder they show.
+    col_w: HashMap<PathBuf, f32>,
     /// Details column widths changed by dragging.
     field_w: HashMap<Field, f32>,
     /// Column divider being dragged: (column, width when the drag started).
@@ -1152,7 +1156,7 @@ impl App {
             list_thumbs: persisted.list_thumbs,
             row_h: persisted.row_h.clamp(ROW_H, MAX_ROW_H),
             miller_w: persisted.miller_w,
-            col_w: Vec::new(),
+            col_w: persisted.col_w.iter().cloned().collect(),
             field_w: persisted.field_w.iter().copied().collect(),
             col_drag: None,
             grid_cols: 1,
@@ -1231,16 +1235,27 @@ impl App {
     // ------------------------------------------------------------------
     // Navigation model
 
+    /// Set (or with None, forget) the width of column `i`: it is kept for
+    /// the folder that column shows, and comes back whenever it is open.
     fn set_col_w(&mut self, i: usize, w: Option<f32>) {
-        if self.col_w.len() <= i {
-            self.col_w.resize(i + 1, None);
+        let Some(dir) = self.columns.get(i).map(|c| c.dir.clone()) else { return };
+        match w {
+            Some(w) => {
+                self.col_w.insert(dir, w);
+            }
+            None => {
+                self.col_w.remove(&dir);
+            }
         }
-        self.col_w[i] = w;
+    }
+
+    fn own_col_w(&self, i: usize) -> Option<f32> {
+        self.columns.get(i).and_then(|c| self.col_w.get(&c.dir)).copied()
     }
 
     /// Width of Miller column `i` as drawn last (for the keyboard resize).
     fn col_width(&self, i: usize) -> f32 {
-        self.col_w.get(i).copied().flatten().unwrap_or(if self.miller_w > 0.0 {
+        self.own_col_w(i).unwrap_or(if self.miller_w > 0.0 {
             self.miller_w
         } else {
             COL_W + self.miller_fields.iter().map(|f| f.width(true)).sum::<f32>()
@@ -7015,7 +7030,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
-                        let col_w = self.col_w.get(i).copied().flatten().unwrap_or(auto_w);
+                        let col_w = self.own_col_w(i).unwrap_or(auto_w);
                         let (rect, _) = ui.allocate_exact_size(vec2(col_w, height), Sense::hover());
                         let mut child = ui.new_child(
                             egui::UiBuilder::new()
@@ -9444,6 +9459,8 @@ impl eframe::App for App {
             list_thumbs: self.list_thumbs,
             miller_w: self.miller_w,
             field_w: self.field_w.iter().map(|(f, w)| (*f, *w)).collect(),
+            // Keep the list bounded.
+            col_w: self.col_w.iter().take(400).map(|(d, w)| (d.clone(), *w)).collect(),
             row_h: self.row_h,
             toolbar: self.toolbar.clone(),
             toolbar_v: 3,

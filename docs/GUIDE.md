@@ -170,7 +170,9 @@ Hold **Shift** while dragging to resize every column at once. From the keyboard,
 Double-click a divider to go back to the automatic width (**Shift+double-click**
 for all columns), or use **Reset column widths** in the command palette. In Details,
 drag the left edge of a column title (Date modified, Type, Size); the Name column
-takes the rest.
+takes the rest. CircleBack remembers all of these after a restart: a column you
+resized keeps its width whenever that folder is open again. The window's size,
+position and maximized state are remembered too.
 
 ### Thumbnails
 
