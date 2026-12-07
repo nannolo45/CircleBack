@@ -7445,8 +7445,10 @@ impl App {
             painter.circle_filled(sr.center(), 5.5, pal.bg);
             paint_glyph(painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
         }
+        // Fields and the chevron hug the right edge of the column, so a wider
+        // column gives all the extra room to the name.
         let fields_right = if chevron {
-            rect.right() - 22.0
+            rect.right() - ROW_INSET - 10.0
         } else {
             rect.right() - 6.0
         };
@@ -7488,7 +7490,7 @@ impl App {
         if chevron && e.is_dir {
             paint_glyph(
                 painter,
-                Rect::from_center_size(rect.right_center() - vec2(15.0, 0.0), vec2(10.0, 10.0)),
+                Rect::from_center_size(rect.right_center() - vec2(ROW_INSET + 4.0, 0.0), vec2(9.0, 9.0)),
                 Glyph::Chevron,
                 if strong_sel { weak } else { pal.faint },
             );
