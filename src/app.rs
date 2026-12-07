@@ -2663,7 +2663,7 @@ impl App {
                         Some(q) => q.clone(),
                         None => fs::display_name(&dir),
                     },
-                    FontId::proportional(12.5),
+                    FontId::proportional(theme::TEXT_M),
                     if current { pal.text } else { pal.muted },
                 );
             let mut closing = false;
@@ -3098,7 +3098,7 @@ impl App {
             Zone::Top => r.center_bottom() + vec2(0.0, 6.0),
             Zone::Bottom => r.center_top() - vec2(0.0, 6.0),
         };
-        let g = p.layout_no_wrap(hint.to_owned(), FontId::proportional(11.0), pal.text);
+        let g = p.layout_no_wrap(hint.to_owned(), FontId::proportional(theme::TEXT_S), pal.text);
         let size = g.size() + vec2(14.0, 8.0);
         let screen = ctx.content_rect();
         let mut tip = match zone {
@@ -3451,6 +3451,7 @@ impl App {
         // the buttons, so they sit on top and get their clicks.
         let bg = ui.interact(bar, ui.scope_id().with("toolbar_bg"), Sense::click());
         bg.context_menu(|ui| {
+            menu_look(ui);
             if ui.button("Customize the top bar…").clicked() {
                 self.actions.push(Action::OpenSettingsAt(SettingsPage::Toolbar));
                 ui.close();
@@ -3627,8 +3628,8 @@ impl App {
                 toolbar_sep(ui, &pal);
             }
             if n > 0 {
-                ui.label(RichText::new(if n == 1 { "1 selected".to_owned() } else { format!("{n} selected") }).size(12.0).color(pal.accent).strong());
-                ui.add_space(6.0);
+                ui.label(RichText::new(if n == 1 { "1 selected".to_owned() } else { format!("{n} selected") }).size(theme::TEXT_S).color(pal.accent).strong());
+                ui.add_space(theme::SP_S);
                 item(self, ui, Glyph::Cut, "Cut", "Cut (Ctrl+X)".into(), true, Action::Cut);
                 item(self, ui, Glyph::Copy, "Copy", "Copy (Ctrl+C)".into(), true, Action::Copy);
             }
@@ -3643,7 +3644,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.selection_mode {
-                    ui.label(RichText::new("Selection mode: Space marks, Esc ends").size(11.5).color(pal.accent));
+                    ui.label(RichText::new("Selection mode: Space marks, Esc ends").size(theme::TEXT_S).color(pal.accent));
                 }
             });
         });
@@ -3662,7 +3663,7 @@ impl App {
         };
         let extra = cur.then.iter().flatten().count();
         let label = format!("Sort: {sort_txt}");
-        let font = FontId::proportional(12.0);
+        let font = FontId::proportional(theme::TEXT_S);
         let tw = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), pal.text).size().x);
         let (br, r) = ui.allocate_exact_size(vec2(tw + 32.0 + if extra > 0 { 18.0 } else { 0.0 }, 28.0), Sense::click());
         let hovered = r.hovered();
@@ -3670,7 +3671,7 @@ impl App {
         ui.painter().text(br.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, font, pal.text);
         paint_arrow(ui.painter(), Rect::from_center_size(br.left_center() + vec2(tw + 18.0, 0.0), vec2(11.0, 13.0)), cur.ascending, pal.accent);
         if extra > 0 {
-            ui.painter().text(br.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("+{extra}"), FontId::proportional(10.5), pal.muted);
+            ui.painter().text(br.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("+{extra}"), FontId::proportional(theme::TEXT_XS), pal.muted);
         }
         let r = r.on_hover_text(format!("Sorted by {} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
         self.ring_reg(Zone::Top, r.rect, Action::SortPicker);
@@ -3680,54 +3681,54 @@ impl App {
     }
 
     fn more_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(220.0);
+        menu_look(ui);
+        ui.set_min_width(240.0);
+        let pal = self.pal;
+        let km = self.keymap.clone();
         ui.menu_button("Fields", |ui| {
+            menu_look(ui);
             let fields = match self.view {
                 ViewMode::Columns => self.miller_fields.clone(),
                 ViewMode::Details | ViewMode::Grid => self.details_fields.clone(),
             };
-            ui.label(RichText::new("Shown in this layout").small().weak());
+            menu_caption(ui, &pal, "Shown in this layout");
             for f in Field::ALL {
-                let mut on = fields.contains(&f);
-                if ui.checkbox(&mut on, f.label()).changed() {
+                if menu_toggle(ui, &pal, f.label(), fields.contains(&f), "").clicked() {
                     self.actions.push(Action::ToggleField(f));
                 }
             }
         });
         let dir = self.current_dir();
         self.sort_menu(ui, &dir);
-        let mut hidden = self.show_hidden;
-        if ui.checkbox(&mut hidden, format!("Show hidden files   {}", self.keymap.label(keymap::Command::ToggleHidden))).changed() {
+        if menu_toggle(ui, &pal, "Show hidden files", self.show_hidden, &km.label(keymap::Command::ToggleHidden)).clicked() {
             self.actions.push(Action::ToggleHidden);
         }
         ui.separator();
         ui.menu_button("Theme", |ui| {
+            menu_look(ui);
             for t in ThemeChoice::ALL {
-                if ui.selectable_label(self.theme == t, t.label()).clicked() {
+                if menu_pick(ui, &pal, t.label(), self.theme == t).clicked() {
                     self.actions.push(Action::SetTheme(t));
                 }
             }
         });
         ui.menu_button("Accent color", |ui| {
+            menu_look(ui);
             for (k, (name, ..)) in theme::ACCENTS.iter().enumerate() {
-                if ui.selectable_label(self.accent == k, *name).clicked() {
+                if menu_pick(ui, &pal, name, self.accent == k).clicked() {
                     self.actions.push(Action::SetAccent(k));
                 }
             }
         });
-        let mut gs = self.git.enabled;
-        if ui.checkbox(&mut gs, "Show git status on icons").changed() {
-            self.git.enabled = gs;
+        if menu_toggle(ui, &pal, "Show git status on icons", self.git.enabled, "").clicked() {
+            self.git.enabled = !self.git.enabled;
         }
-        let mut st = self.search_new_tab;
-        if ui.checkbox(&mut st, "Open searches in a new tab").changed() {
+        if menu_toggle(ui, &pal, "Open searches in a new tab", self.search_new_tab, "").clicked() {
             self.actions.push(Action::ToggleSearchTab);
         }
-        let mut tb = self.custom_titlebar;
-        if ui
-            .checkbox(&mut tb, "Tabs in the title bar")
+        if menu_toggle(ui, &pal, "Tabs in the title bar", self.custom_titlebar, "")
             .on_hover_text("Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)")
-            .changed()
+            .clicked()
         {
             self.actions.push(Action::ToggleTitlebar);
         }
@@ -3952,7 +3953,7 @@ impl App {
                                     if *sec != last {
                                         last = sec;
                                         ui.add_space(if k == 0 { 0.0 } else { 4.0 });
-                                        ui.label(RichText::new(*sec).size(11.0).color(pal.muted));
+                                        ui.label(RichText::new(*sec).size(theme::TEXT_S).color(pal.muted));
                                         ui.add_space(2.0);
                                     }
                                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -3964,22 +3965,22 @@ impl App {
                                     }
                                     paint_icon(ui.painter(), Rect::from_center_size(r.left_center() + vec2(14.0, 0.0), vec2(14.0, 14.0)), IconKind::Folder, false);
                                     let name = fs::display_name(p);
-                                    let g = ui.painter().layout_no_wrap(name, FontId::proportional(13.0), if on { pal.sel_text } else { pal.text });
+                                    let g = ui.painter().layout_no_wrap(name, FontId::proportional(theme::TEXT_M), if on { pal.sel_text } else { pal.text });
                                     let nw = g.size().x;
                                     ui.painter().galley(r.left_center() + vec2(30.0, -g.size().y / 2.0), g, pal.text);
                                     ui.painter().with_clip_rect(r.shrink2(vec2(8.0, 0.0))).text(
                                         r.left_center() + vec2(30.0 + nw + 12.0, 0.0),
                                         Align2::LEFT_CENTER,
                                         p.display().to_string(),
-                                        FontId::proportional(11.5),
+                                        FontId::proportional(theme::TEXT_S),
                                         if on { pal.sel_text.gamma_multiply(0.7) } else { pal.muted },
                                     );
                                     if resp.clicked() {
                                         picked = Some(p.clone());
                                     }
                                 }
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("Up/Down choose   Tab complete   Enter go   Esc cancel").size(10.5).color(pal.faint));
+                                ui.add_space(theme::SP_XS);
+                                ui.label(RichText::new("Up/Down choose   Tab complete   Enter go   Esc cancel").size(theme::TEXT_XS).color(pal.faint));
                             });
                     });
                 self.path_drop = Some(area.response.rect);
@@ -4046,7 +4047,7 @@ impl App {
             .iter()
             .map(|c| c.dir.clone())
             .collect();
-        let font = FontId::proportional(12.5);
+        let font = FontId::proportional(theme::TEXT_M);
         let galleys: Vec<_> = chain
             .iter()
             .enumerate()
@@ -4064,7 +4065,7 @@ impl App {
         let pad = 6.0;
         // The omnibox says what typing does, where there is room.
         let hint = format!("Type to search · / path · > command   {}", self.keymap.label(keymap::Command::Search));
-        let hint_g = painter.layout_no_wrap(hint, FontId::proportional(11.5), pal.muted);
+        let hint_g = painter.layout_no_wrap(hint, FontId::proportional(theme::TEXT_S), pal.muted);
         let hint_w = if self.omni { hint_g.size().x + 16.0 } else { 0.0 };
         let total: f32 = galleys.iter().map(|g| g.size().x + 2.0 * 6.0 + 14.0).sum();
         let show_hint = self.omni && total + hint_w < rect.width() - 40.0;
@@ -4187,7 +4188,7 @@ impl App {
                     format!("Search     {}", self.keymap.label(keymap::Command::Search))
                 })
                 .desired_width(f32::INFINITY)
-                .font(FontId::proportional(12.5)),
+                .font(FontId::proportional(theme::TEXT_M)),
         );
         let chips = filter::chips(&self.columns[a].filter);
         if !chips.is_empty() && !focused {
@@ -4378,6 +4379,7 @@ impl App {
                             self.actions.push(Action::ApplyView(k));
                         }
                         resp.context_menu(|ui| {
+                            menu_look(ui);
                             if is_default {
                                 if ui.button("Don't open at startup").clicked() {
                                     self.actions.push(Action::SetDefaultView(None));
@@ -4453,7 +4455,7 @@ impl App {
                                 fs::format_size(i.total)
                             ));
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SP_XS);
                         self.folder_item_actions(&r, &d, false);
                     }
                     let cloud = self.cloud.lock().map(|g| g.clone()).unwrap_or_default();
@@ -4929,22 +4931,22 @@ impl App {
             .frame(egui::Frame::new().fill(pal.chrome).stroke(Stroke::new(1.0, pal.border)).corner_radius(10.0).inner_margin(egui::Margin::same(14)))
             .show(ctx, |ui| {
                 ui.set_width(520.0);
-                ui.label(RichText::new(if global { "Sort all folders".to_owned() } else { format!("Sort “{}”", fs::display_name(&dir)) }).size(15.0).strong());
-                ui.add_space(8.0);
+                ui.label(RichText::new(if global { "Sort all folders".to_owned() } else { format!("Sort “{}”", fs::display_name(&dir)) }).size(theme::TEXT_L).strong());
+                ui.add_space(theme::SP_S);
 
                 // The chain: one pill per level, in order.
-                ui.label(RichText::new("ORDER").size(10.5).color(pal.muted));
+                ui.label(RichText::new("ORDER").size(theme::TEXT_XS).color(pal.muted));
                 ui.add_space(2.0);
                 let mut pill_rects: Vec<Rect> = Vec::new();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     for (x, (k, asc)) in levels.iter().enumerate() {
                         if x > 0 {
-                            ui.label(RichText::new("then").size(11.5).color(pal.muted));
+                            ui.label(RichText::new("then").size(theme::TEXT_S).color(pal.muted));
                         }
                         let focused = p.pill == Some(x);
                         let text = format!("{}  {}", k.label(), k.direction(*asc));
-                        let font = FontId::proportional(12.5);
+                        let font = FontId::proportional(theme::TEXT_M);
                         let tw = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), pal.text).size().x);
                         let removable = levels.len() > 1;
                         let w = 22.0 + tw + 18.0 + if removable { 20.0 } else { 4.0 };
@@ -4957,7 +4959,7 @@ impl App {
                             painter.rect_stroke(r, 14.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
                         }
                         painter.circle_filled(r.left_center() + vec2(13.0, 0.0), 8.0, pal.accent);
-                        painter.text(r.left_center() + vec2(13.0, 0.0), Align2::CENTER_CENTER, (x + 1).to_string(), FontId::proportional(10.5), pal.sel_text);
+                        painter.text(r.left_center() + vec2(13.0, 0.0), Align2::CENTER_CENTER, (x + 1).to_string(), FontId::proportional(theme::TEXT_XS), pal.sel_text);
                         painter.text(r.left_center() + vec2(26.0, 0.0), Align2::LEFT_CENTER, &text, font, pal.text);
                         let ar = Rect::from_center_size(r.left_center() + vec2(26.0 + tw + 10.0, 0.0), vec2(10.0, 12.0));
                         paint_arrow(painter, ar, *asc, pal.text);
@@ -4988,13 +4990,14 @@ impl App {
                     if levels.len() < 3 {
                         let rest: Vec<SortKey> = SortKey::ALL.into_iter().filter(|k| !levels.iter().any(|l| l.0 == *k)).collect();
                         let resp = ui.add(
-                            egui::Button::new(RichText::new("+ then by").size(12.5).color(pal.accent))
+                            egui::Button::new(RichText::new("+ then by").size(theme::TEXT_M).color(pal.accent))
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::new(1.0, pal.accent))
                                 .corner_radius(14.0)
                                 .min_size(vec2(0.0, 28.0)),
                         );
                         egui::Popup::menu(&resp).show(|ui| {
+                            menu_look(ui);
                             for k in rest {
                                 if ui.button(format!("{}   ({})", k.label(), k.direction(k.natural_ascending()))).clicked() {
                                     let mut lv = levels.clone();
@@ -5037,15 +5040,15 @@ impl App {
                     }
                 }
 
-                ui.add_space(12.0);
-                ui.label(RichText::new("SORT BY").size(10.5).color(pal.muted));
+                ui.add_space(theme::SP_M);
+                ui.label(RichText::new("SORT BY").size(theme::TEXT_XS).color(pal.muted));
                 ui.add_space(2.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (k, (c, label, note, _, _, active)) in rows.iter().enumerate() {
                     if k > 0 && *c == rows.iter().find(|r| matches!(r.0, 'a' | 'g')).map(|r| r.0).unwrap_or('?') {
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SP_XS);
                         ui.separator();
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SP_XS);
                     }
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                     let sel = k == p.row && p.pill.is_none();
@@ -5063,19 +5066,19 @@ impl App {
                         paint_glyph(ui.painter(), cr, Glyph::Check, pal.accent);
                         paint_arrow(ui.painter(), Rect::from_center_size(r.right_center() - vec2(16.0, 0.0), vec2(10.0, 12.0)), cur.ascending, pal.accent);
                     }
-                    let font = if *active { FontId::new(13.0, egui::FontFamily::Proportional) } else { FontId::proportional(13.0) };
+                    let font = if *active { FontId::new(13.0, egui::FontFamily::Proportional) } else { FontId::proportional(theme::TEXT_M) };
                     let g = ui.painter().layout_no_wrap(label.clone(), font, if *active { pal.accent } else { text_c });
                     let lw = g.size().x;
                     ui.painter().galley(r.left_center() + vec2(56.0, -g.size().y / 2.0), g, text_c);
                     if !note.is_empty() {
-                        ui.painter().text(r.left_center() + vec2(56.0 + lw + 12.0, 0.0), Align2::LEFT_CENTER, note, FontId::proportional(11.5), if sel { pal.sel_text } else { pal.muted });
+                        ui.painter().text(r.left_center() + vec2(56.0 + lw + 12.0, 0.0), Align2::LEFT_CENTER, note, FontId::proportional(theme::TEXT_S), if sel { pal.sel_text } else { pal.muted });
                     }
                     if resp.clicked() {
                         clicked = Some(k);
                     }
                 }
-                ui.add_space(8.0);
-                ui.label(RichText::new("Letter: sort by it (again: reverse) · Shift+letter: add it as a level · Left/Right: pick a level, Space flips, Shift+Left/Right moves, Delete removes · Esc closes").size(11.0).color(pal.muted));
+                ui.add_space(theme::SP_S);
+                ui.label(RichText::new("Letter: sort by it (again: reverse) · Shift+letter: add it as a level · Left/Right: pick a level, Space flips, Shift+Left/Right moves, Delete removes · Esc closes").size(theme::TEXT_S).color(pal.muted));
             });
         if modal.should_close() && p.drag.is_none() {
             self.sort_picker = None;
@@ -5215,7 +5218,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     paint_glyph(ui.painter(), r, Glyph::Search, pal.accent);
-                    ui.label(RichText::new("Search everywhere").size(15.0).strong().color(pal.accent));
+                    ui.label(RichText::new("Search everywhere").size(theme::TEXT_L).strong().color(pal.accent));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(if cfg!(windows) {
@@ -5223,12 +5226,12 @@ impl App {
                             } else {
                                 "Your home folder first, then the whole disk"
                             })
-                            .size(11.5)
+                            .size(theme::TEXT_S)
                             .color(pal.muted),
                         );
                     });
                 });
-                ui.add_space(8.0);
+                ui.add_space(theme::SP_S);
                 let te = ui.add(
                     egui::TextEdit::singleline(&mut b.query)
                         .id(Id::unique("global_query"))
@@ -5243,7 +5246,7 @@ impl App {
                 if te.changed() {
                     b.changed = Some(std::time::Instant::now());
                 }
-                ui.add_space(8.0);
+                ui.add_space(theme::SP_S);
                 // Quick filters.
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
@@ -5256,12 +5259,12 @@ impl App {
                         }
                     }
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::SP_S);
                 let Some(s) = b.search.as_mut() else {
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SP_XS);
                     ui.label(
                         RichText::new("Folders whose name matches come first, then files; closer before deeper.")
-                            .size(12.0)
+                            .size(theme::TEXT_S)
                             .color(pal.muted),
                     );
                     return;
@@ -5276,7 +5279,7 @@ impl App {
                     if !s.done {
                         ui.spinner();
                     }
-                    ui.label(RichText::new(status).size(12.0).color(pal.muted));
+                    ui.label(RichText::new(status).size(theme::TEXT_S).color(pal.muted));
                 });
                 ui.separator();
                 let max_h = (screen.height() - 330.0).max(160.0);
@@ -5316,10 +5319,10 @@ impl App {
                         act = Some(GlobalAct::Reveal);
                     }
                 }
-                ui.add_space(6.0);
+                ui.add_space(theme::SP_S);
                 ui.label(
                     RichText::new("Up/Down choose   Enter show in folder   Ctrl+Enter open   Shift+Enter all results in a tab   Esc close")
-                        .size(11.5)
+                        .size(theme::TEXT_S)
                         .color(pal.muted),
                 );
             });
@@ -5359,7 +5362,7 @@ impl App {
                                 .id(Id::unique("palette_query"))
                                 .hint_text("Type a command: sort, filter, go to, color, theme…")
                                 .desired_width(f32::INFINITY)
-                                .font(FontId::proportional(15.0)),
+                                .font(FontId::proportional(theme::TEXT_L)),
                         );
                         if std::mem::take(&mut p.focus) {
                             te.request_focus();
@@ -5367,7 +5370,7 @@ impl App {
                         if p.query != before {
                             p.sel = 0;
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(theme::SP_S);
                         let row_h: f32 = 28.0;
                         egui::ScrollArea::vertical()
                             .max_height((row_h * 13.0).min(screen.height() - 200.0))
@@ -5394,14 +5397,14 @@ impl App {
                                         rect.left_center() + vec2(10.0, 0.0),
                                         Align2::LEFT_CENTER,
                                         it.group,
-                                        FontId::proportional(11.0),
+                                        FontId::proportional(theme::TEXT_S),
                                         muted,
                                     );
                                     ui.painter().with_clip_rect(rect.shrink2(vec2(100.0, 0.0))).text(
                                         rect.left_center() + vec2(100.0, 0.0),
                                         Align2::LEFT_CENTER,
                                         &it.label,
-                                        FontId::proportional(13.5),
+                                        FontId::proportional(theme::TEXT_M),
                                         text,
                                     );
                                     if !it.keys.is_empty() {
@@ -5418,7 +5421,7 @@ impl App {
                                     }
                                 }
                             });
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SP_XS);
                         ui.label(
                             RichText::new("Up/Down choose   Enter run   Esc close")
                                 .small()
@@ -5546,14 +5549,14 @@ impl App {
     fn section(&mut self, ui: &mut Ui, name: &'static str) -> bool {
         let pal = self.pal;
         let open = !self.collapsed.contains(name);
-        ui.add_space(10.0);
+        ui.add_space(theme::SP_M);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
         let col = if resp.hovered() { pal.text } else { pal.muted };
         ui.painter().text(
             rect.left_center() + vec2(8.0, 0.0),
             Align2::LEFT_CENTER,
             name.to_uppercase(),
-            FontId::proportional(11.0),
+            FontId::proportional(theme::TEXT_S),
             col,
         );
         if resp.hovered() || !open {
@@ -5580,6 +5583,7 @@ impl App {
             self.actions.push(Action::NewTab(p.to_path_buf()));
         }
         r.context_menu(|ui| {
+            menu_look(ui);
             if ui.button("Open in new tab").clicked() {
                 self.actions.push(Action::NewTab(p.to_path_buf()));
                 ui.close();
@@ -5635,12 +5639,12 @@ impl App {
     /// Copy/move progress with pause and cancel, and the conflict question.
     fn ops_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let small = |t: String, c: Color32| RichText::new(t).size(12.0).color(c);
+        let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
         let mut acts = Vec::new();
         let mut regs: Vec<(Rect, Action)> = Vec::new();
         let n = self.ops.jobs.len();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Operations").strong().size(12.5).color(pal.text));
+            ui.label(RichText::new("Operations").strong().size(theme::TEXT_M).color(pal.text));
             if n > 1 {
                 ui.label(small(format!("{n} jobs"), pal.muted));
             }
@@ -5762,7 +5766,7 @@ impl App {
                         };
                         ui.label(small(format!("New:       {}{}  from {}", describe(c.src_size, c.src_modified), newer(c.src_modified, c.dst_modified), c.src.parent().map(fs::display_name).unwrap_or_default()), pal.text));
                         ui.label(small(format!("Existing: {}{}", describe(c.dst_size, c.dst_modified), newer(c.dst_modified, c.src_modified)), pal.text));
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SP_XS);
                         ui.horizontal(|ui| {
                             use crate::ops::Choice;
                             let all = self.conflict_all;
@@ -5802,9 +5806,9 @@ impl App {
         // Header.
         let head = Rect::from_min_size(full.min, vec2(full.width(), 28.0));
         let mut h = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(10.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        h.label(RichText::new("Terminal").size(12.5).strong().color(if self.term_focus { pal.accent } else { pal.text }));
+        h.label(RichText::new("Terminal").size(theme::TEXT_M).strong().color(if self.term_focus { pal.accent } else { pal.text }));
         if let Some(t) = &self.term {
-            h.label(RichText::new(t.dir.display().to_string()).size(11.5).color(pal.muted));
+            h.label(RichText::new(t.dir.display().to_string()).size(theme::TEXT_S).color(pal.muted));
         }
         let mut restart = false;
         let mut close = false;
@@ -5815,7 +5819,7 @@ impl App {
             if ui.small_button("Restart").clicked() {
                 restart = true;
             }
-            ui.checkbox(&mut self.term_follow, RichText::new("Follow folder").size(11.5));
+            ui.checkbox(&mut self.term_follow, RichText::new("Follow folder").size(theme::TEXT_S));
         });
         ui.painter().hline(full.x_range(), head.bottom(), Stroke::new(1.0, pal.border));
         let body = Rect::from_min_max(egui::pos2(full.left() + 8.0, head.bottom() + 4.0), full.max - vec2(8.0, 4.0));
@@ -5842,7 +5846,7 @@ impl App {
         }
         let input = std::mem::take(&mut self.term_input);
         let Some(t) = self.term.as_mut() else {
-            ui.painter().text(body.left_top(), Align2::LEFT_TOP, format!("Could not start a shell: {}", self.term_error.clone().unwrap_or_default()), FontId::proportional(12.5), ui.visuals().error_fg_color);
+            ui.painter().text(body.left_top(), Align2::LEFT_TOP, format!("Could not start a shell: {}", self.term_error.clone().unwrap_or_default()), FontId::proportional(theme::TEXT_M), ui.visuals().error_fg_color);
             if close {
                 self.show_term = false;
                 self.term_focus = false;
@@ -5884,7 +5888,7 @@ impl App {
         let fg = if ui.visuals().dark_mode { Color32::from_gray(215) } else { Color32::from_gray(30) };
         t.paint(ui.painter(), body, &font, cw, lh, fg, pal.chrome, self.term_focus.then_some(pal.accent));
         if t.exited {
-            ui.painter().text(body.left_bottom() - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, "The shell has ended. Press Enter for a new one.", FontId::proportional(12.0), pal.muted);
+            ui.painter().text(body.left_bottom() - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, "The shell has ended. Press Enter for a new one.", FontId::proportional(theme::TEXT_S), pal.muted);
         }
         if respawn {
             self.term = None;
@@ -5900,7 +5904,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(22.0);
             ui.spacing_mut().item_spacing.x = 14.0;
-            let small = |t: String, c: Color32| RichText::new(t).size(12.0).color(c);
+            let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
             let a = self.active;
             if let Some(view) = self.column_view(a) {
                 let total = view
@@ -6033,8 +6037,8 @@ impl App {
                 5.0,
                 if resp.hovered() { pal.hover_solid() } else { pal.chrome },
             );
-            let g1 = ui.painter().layout_no_wrap(key, FontId::proportional(12.0), pal.accent);
-            let g2 = ui.painter().layout_no_wrap(label, FontId::proportional(12.0), pal.text);
+            let g1 = ui.painter().layout_no_wrap(key, FontId::proportional(theme::TEXT_S), pal.accent);
+            let g2 = ui.painter().layout_no_wrap(label, FontId::proportional(theme::TEXT_S), pal.text);
             let total = g1.size().x + 8.0 + g2.size().x;
             let x0 = r.center().x - total / 2.0;
             let y = r.center().y - g1.size().y / 2.0;
@@ -6146,20 +6150,30 @@ impl App {
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
-            .default_size(vec2(640.0, (screen.height() - 120.0).min(620.0)))
+            .frame(
+                egui::Frame::window(&ctx.global_style())
+                    .inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)),
+            )
+            .default_size(vec2(680.0, (screen.height() - 120.0).min(640.0)))
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 // Our own title row, so the X reacts to the mouse.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Settings").size(16.0).strong().color(pal.text));
+                    ui.label(RichText::new("Settings").size(theme::TEXT_XL).strong().color(pal.text));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
                             open = false;
                         }
                     });
                 });
-                ui.add_space(4.0);
+                ui.spacing_mut().interact_size.y = 24.0;
+                ui.spacing_mut().item_spacing.y = 6.0;
+                // Same size on every page, so the window doesn't jump around.
+                ui.set_min_size(vec2(620.0, (screen.height() - 180.0).clamp(320.0, 560.0)));
+                ui.add_space(theme::SP_M);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SP_XS;
+                    ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
                     for (p, label) in [
                         (SettingsPage::General, "General"),
                         (SettingsPage::Toolbar, "Top bar"),
@@ -6171,7 +6185,9 @@ impl App {
                             st.capture = None;
                         }
                     }
-                    ui.label(RichText::new("Ctrl+Tab switches").small().color(pal.muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("Ctrl+Tab switches pages").size(theme::TEXT_S).color(pal.muted));
+                    });
                 });
                 if st.capture.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                     st.page = match st.page {
@@ -6181,65 +6197,67 @@ impl App {
                         SettingsPage::Help => SettingsPage::General,
                     };
                 }
+                ui.add_space(theme::SP_S);
                 ui.separator();
+                ui.add_space(theme::SP_M);
                 if st.page == SettingsPage::Toolbar {
                     toolbar_page(ui, &pal, &mut tb, &mut st.tb_drag, &mut st.tb_sel, &mut ab);
                     return;
                 }
                 if st.page == SettingsPage::General {
-                    if cfg!(windows) {
-                        install_section(ui, &pal, &mut msg);
-                        default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
-                    }
-                    general_page(ui, &pal, &mut g);
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_max_width(620.0);
+                        if cfg!(windows) {
+                            install_section(ui, &pal, &mut msg);
+                            default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
+                        }
+                        general_page(ui, &pal, &mut g);
+                        ui.add_space(theme::SP_L);
+                    });
                     return;
                 }
                 if st.page == SettingsPage::Help {
-                    if cfg!(windows) {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("The default file manager setting is on the General page.").color(pal.muted));
-                    }
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("CircleBack user guide").size(15.0).strong());
-                    ui.label(
-                        "A full tour with screenshots: columns and the details layout, \
-                         search and filters, split view, tabs and saved views, previews, \
-                         sorting, folder colors and every keyboard shortcut.",
-                    );
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Open the user guide").clicked() {
-                            self.actions.push(Action::OpenGuide);
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_max_width(620.0);
+                        set_heading(ui, "CircleBack user guide");
+                        ui.add(egui::Label::new(
+                            "A full tour with screenshots: columns and the details layout, \
+                             search and filters, split view, tabs and saved views, previews, \
+                             sorting, folder colors and every keyboard shortcut.",
+                        ).wrap());
+                        ui.add_space(theme::SP_S);
+                        ui.horizontal(|ui| {
+                            if ui.button("Open the user guide").clicked() {
+                                self.actions.push(Action::OpenGuide);
+                            }
+                            ui.add_space(theme::SP_S);
+                            if ui.link("Online version (GitHub)").clicked() {
+                                let _ = open::that_detached(GUIDE_URL);
+                            }
+                        });
+                        set_hint(ui, &pal, "The guide is built into CircleBack and opens in your browser, no internet needed.");
+                        set_heading(ui, "Quick tips");
+                        ui.spacing_mut().item_spacing.y = theme::SP_XS + 2.0;
+                        for t in [
+                            "Ctrl+K opens the command palette: every action, sort, filter, place and setting, searchable.",
+                            "Left closes the open folder; Left in the first column moves to the sidebar (Up/Down, Enter).",
+                            "Start typing in any folder to filter it; Enter then searches all subfolders.",
+                            "Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders.",
+                            "Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files.",
+                            "Filters: type ext:pdf, size:>10MB, date:today or type:image in the search box.",
+                            "Sort by a field, then Shift+click another column title to sort within it.",
+                            "Ctrl+Tab and Ctrl+Shift+Tab move between tabs; Ctrl+T opens one, Ctrl+W closes it.",
+                            "Right-click a folder for Folder color, Compress to ZIP, Open in Terminal and more.",
+                        ] {
+                            ui.horizontal_top(|ui| {
+                                ui.label(RichText::new("•").color(pal.accent));
+                                ui.add(egui::Label::new(t).wrap());
+                            });
                         }
-                        if ui.link("Online version (GitHub)").clicked() {
-                            let _ = open::that_detached(GUIDE_URL);
-                        }
+                        set_heading(ui, "About");
+                        ui.label(RichText::new(format!("CircleBack {}", env!("CARGO_PKG_VERSION"))).color(pal.muted));
+                        ui.add_space(theme::SP_L);
                     });
-                    ui.label(
-                        RichText::new("The guide is built into CircleBack and opens in your browser, no internet needed.")
-                            .small()
-                            .color(pal.muted),
-                    );
-                    ui.add_space(14.0);
-                    ui.label(RichText::new("Quick tips").strong());
-                    for t in [
-                        "Ctrl+K opens the command palette: every action, sort, filter, place and setting, searchable.",
-                        "Left closes the open folder; Left in the first column moves to the sidebar (Up/Down, Enter).",
-                        "Start typing in any folder to filter it; Enter then searches all subfolders.",
-                        "Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders.",
-                        "Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files.",
-                        "Filters: type ext:pdf, size:>10MB, date:today or type:image in the search box.",
-                        "Sort by a field, then Shift+click another column title to sort within it.",
-                        "Right-click a folder for Folder color, Compress to ZIP, Open in Terminal and more.",
-                    ] {
-                        ui.label(format!("•  {t}"));
-                    }
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new(format!("CircleBack {}", env!("CARGO_PKG_VERSION")))
-                            .small()
-                            .color(pal.muted),
-                    );
                     return;
                 }
                 ui.horizontal(|ui| {
@@ -6259,7 +6277,7 @@ impl App {
                         .small()
                         .color(pal.muted),
                 );
-                ui.add_space(4.0);
+                ui.add_space(theme::SP_XS);
                 let q = st.filter.to_lowercase();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -6307,7 +6325,7 @@ impl App {
                                     ui.end_row();
                                 }
                             });
-                        ui.add_space(12.0);
+                        ui.add_space(theme::SP_M);
                         ui.label(RichText::new("Fixed keys").strong());
                         egui::Grid::new("fixed_keys")
                             .num_columns(2)
@@ -6375,7 +6393,7 @@ impl App {
                     bytes += e.size;
                 }
             }
-            ui.add_space(12.0);
+            ui.add_space(theme::SP_M);
             multi_summary(ui, marked, files, bytes);
             return;
         }
@@ -6400,9 +6418,9 @@ impl App {
         };
 
         // Header: icon, name, kind and size.
-        ui.add_space(12.0);
+        ui.add_space(theme::SP_M);
         ui.horizontal(|ui| {
-            ui.add_space(14.0);
+            ui.add_space(theme::SP_L);
             let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
             let kind = if e.is_dir {
                 if at_drives { IconKind::Drive } else { IconKind::Folder }
@@ -6429,7 +6447,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add(
-                    egui::Label::new(RichText::new(&e.name).size(14.0).color(pal.text).strong())
+                    egui::Label::new(RichText::new(&e.name).size(theme::TEXT_L).color(pal.text).strong())
                         .truncate(),
                 );
                 let drive = if at_drives { self.drives.get(&e.path).map(|d| (d.free, d.total)) } else { None };
@@ -6446,10 +6464,10 @@ impl App {
                 } else {
                     format!("{} · {}", fs::kind_label(&e), fs::format_size(e.size))
                 };
-                ui.label(RichText::new(sub).size(11.5).color(pal.muted));
+                ui.label(RichText::new(sub).size(theme::TEXT_S).color(pal.muted));
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(theme::SP_M);
         let sep = ui.available_rect_before_wrap();
         ui.painter().hline(sep.x_range(), sep.top(), Stroke::new(1.0, pal.border));
 
@@ -6518,13 +6536,13 @@ impl App {
                 .spacing([14.0, 5.0])
                 .show(ui, |ui| {
                     for (k, v) in &rows {
-                        ui.label(RichText::new(*k).size(12.0).color(pal.muted));
-                        ui.add(egui::Label::new(RichText::new(v).size(12.0).color(pal.text)).truncate())
+                        ui.label(RichText::new(*k).size(theme::TEXT_S).color(pal.muted));
+                        ui.add(egui::Label::new(RichText::new(v).size(theme::TEXT_S).color(pal.text)).truncate())
                             .on_hover_text(v);
                         ui.end_row();
                     }
                     if loading {
-                        ui.label(RichText::new("Reading details…").size(12.0).color(pal.muted));
+                        ui.label(RichText::new("Reading details…").size(theme::TEXT_S).color(pal.muted));
                         ui.end_row();
                     }
                 });
@@ -6633,14 +6651,14 @@ impl App {
             line1.left_center() + vec2(x0, 0.0),
             Align2::LEFT_CENTER,
             status,
-            FontId::proportional(13.0),
+            FontId::proportional(theme::TEXT_M),
             if global { pal.accent } else { pal.text },
         );
         ui.painter().text(
             line1.right_center() - vec2(16.0, 0.0),
             Align2::RIGHT_CENTER,
             "Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close",
-            FontId::proportional(11.5),
+            FontId::proportional(theme::TEXT_S),
             pal.muted,
         );
         if !s.done {
@@ -6657,7 +6675,7 @@ impl App {
         let (cur_sort, asc, cur_group) = (s.sort, s.ascending, s.group);
         let mut new_sort = None;
         let mut new_group = None;
-        bar.label(RichText::new("Sort").size(11.5).color(pal.muted));
+        bar.label(RichText::new("Sort").size(theme::TEXT_S).color(pal.muted));
         for k in crate::search::ResultSort::ALL {
             let on = k == cur_sort;
             let label = if on && k != crate::search::ResultSort::Best {
@@ -6669,8 +6687,8 @@ impl App {
                 new_sort = Some(k);
             }
         }
-        bar.add_space(14.0);
-        bar.label(RichText::new("Group").size(11.5).color(pal.muted));
+        bar.add_space(theme::SP_L);
+        bar.label(RichText::new("Group").size(theme::TEXT_S).color(pal.muted));
         for g in crate::search::Grouping::ALL {
             if chip(&mut bar, &pal, g.label(), g == cur_group).clicked() {
                 new_group = Some(g);
@@ -6689,7 +6707,7 @@ impl App {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         if s.rows.is_empty() {
-            body_ui.add_space(16.0);
+            body_ui.add_space(theme::SP_L);
             body_ui.label(
                 RichText::new(if s.done { "    No matches" } else { "    Looking…" }).color(pal.muted),
             );
@@ -6720,7 +6738,7 @@ impl App {
                             rect.left_bottom() + vec2(16.0, -6.0),
                             Align2::LEFT_BOTTOM,
                             format!("{label}  ·  {count}"),
-                            FontId::proportional(12.0),
+                            FontId::proportional(theme::TEXT_S),
                             pal.accent,
                         );
                         ui.painter().hline(
@@ -6874,7 +6892,7 @@ impl App {
                     head.left_center() + vec2(12.0, 0.0),
                     Align2::LEFT_CENTER,
                     label,
-                    FontId::proportional(12.0),
+                    FontId::proportional(theme::TEXT_S),
                     if focused { pal.text } else { pal.muted },
                 );
             let hr = ui.interact(head, ui.scope_id().with(("pane_head", k)), Sense::click());
@@ -6982,11 +7000,11 @@ impl App {
                 Glyph::Search,
                 pal.muted,
             );
-            painter.with_clip_rect(chip.shrink2(vec2(26.0, 0.0))).text(
+            painter.with_clip_rect(Rect::from_min_max(chip.min + vec2(22.0, 0.0), chip.max - vec2(26.0, 0.0))).text(
                 chip.left_center() + vec2(24.0, 0.0),
                 Align2::LEFT_CENTER,
                 &filter,
-                FontId::proportional(12.0),
+                FontId::proportional(theme::TEXT_S),
                 pal.text,
             );
             let x = Rect::from_center_size(chip.right_center() - vec2(12.0, 0.0), vec2(16.0, 16.0));
@@ -7024,21 +7042,21 @@ impl App {
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
         let Some(view) = self.column_view(i) else {
-            body_ui.add_space(8.0);
+            body_ui.add_space(theme::SP_S);
             body_ui.horizontal(|ui| {
-                ui.add_space(12.0);
+                ui.add_space(theme::SP_M);
                 ui.spinner();
             });
             return;
         };
         if let Some(err) = &view.error {
-            body_ui.add_space(8.0);
+            body_ui.add_space(theme::SP_S);
             body_ui
                 .label(RichText::new(format!("  ⚠ {err}")).color(body_ui.visuals().error_fg_color));
             return;
         }
         if view.len() == 0 {
-            body_ui.add_space(10.0);
+            body_ui.add_space(theme::SP_M);
             body_ui.label(
                 RichText::new(if self.columns[i].filter.is_empty() {
                     "    Empty folder"
@@ -7278,7 +7296,7 @@ impl App {
                     pos,
                     anchor,
                     f.text(e, chevron, extra.as_deref()),
-                    FontId::proportional(11.5),
+                    FontId::proportional(theme::TEXT_S),
                     weak,
                 );
         }
@@ -7289,7 +7307,7 @@ impl App {
                 rect.left_center() + vec2(name_x, 0.0),
                 Align2::LEFT_CENTER,
                 &e.name,
-                FontId::proportional(13.0),
+                FontId::proportional(theme::TEXT_M),
                 color,
             );
         if chevron && e.is_dir {
@@ -7353,6 +7371,7 @@ impl App {
     }
 
     fn item_menu(&mut self, ui: &mut Ui, col: usize, path: &Path, is_dir: bool) {
+        menu_look(ui);
         let dir = self.columns[col].dir.clone();
         let at_root = fs::is_root(&dir) && cfg!(windows);
         if shell::NATIVE {
@@ -7431,11 +7450,11 @@ impl App {
             ui.separator();
         }
         if !at_root {
-            if ui.button("Cut          Ctrl+X").clicked() {
+            if ui.add(egui::Button::new("Cut").shortcut_text("Ctrl+X")).clicked() {
                 self.actions.push(Action::Cut);
                 ui.close();
             }
-            if ui.button("Copy        Ctrl+C").clicked() {
+            if ui.add(egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
                 self.actions.push(Action::Copy);
                 ui.close();
             }
@@ -7443,7 +7462,7 @@ impl App {
         if ui
             .add_enabled(
                 self.can_paste() && !at_root,
-                egui::Button::new("Paste        Ctrl+V"),
+                egui::Button::new("Paste").shortcut_text("Ctrl+V"),
             )
             .clicked()
         {
@@ -7492,22 +7511,21 @@ impl App {
     fn sort_menu(&mut self, ui: &mut Ui, dir: &Path) {
         let cur = self.sort_for(dir);
         ui.menu_button("Sort by", |ui| {
-            ui.label(RichText::new("This folder").small().weak());
+            menu_look(ui);
+            let pal = self.pal;
+            menu_caption(ui, &pal, "This folder");
             for k in SortKey::ALL {
                 let arrow = if cur.key == k {
                     format!("  ({})", k.direction(cur.ascending))
                 } else {
                     String::new()
                 };
-                if ui
-                    .selectable_label(cur.key == k, format!("{}{arrow}", k.label()))
-                    .clicked()
-                {
+                if menu_pick(ui, &pal, &format!("{}{arrow}", k.label()), cur.key == k).clicked() {
                     self.actions.push(Action::SortIn(dir.to_path_buf(), k));
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Then by").small().weak())
+            menu_caption(ui, &pal, "Then by")
                 .on_hover_text("Orders items that tie on the levels above. Shift+click a column title in Details does the same.");
             for k in SortKey::ALL.into_iter().filter(|k| *k != cur.key) {
                 let level = cur.level_of(k);
@@ -7519,7 +7537,7 @@ impl App {
                     ),
                     None => k.label().to_owned(),
                 };
-                let r = ui.selectable_label(level.is_some(), text);
+                let r = menu_pick(ui, &pal, &text, level.is_some());
                 if r.clicked() {
                     self.actions.push(Action::SortThen(dir.to_path_buf(), k));
                 }
@@ -7549,6 +7567,7 @@ impl App {
     fn color_menu(&mut self, ui: &mut Ui, path: &Path) {
         let current = self.folder_colors.get(path).copied();
         ui.menu_button("Folder color", |ui| {
+            menu_look(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (k, (name, _)) in theme::FOLDER_COLORS.iter().enumerate() {
@@ -7577,6 +7596,7 @@ impl App {
     }
 
     fn background_menu(&mut self, ui: &mut Ui, dir: &Path) {
+        menu_look(ui);
         let at_root = fs::is_root(dir) && cfg!(windows);
         if ui
             .add_enabled(self.can_paste() && !at_root, egui::Button::new("Paste"))
@@ -7587,6 +7607,7 @@ impl App {
         }
         ui.add_enabled_ui(!at_root, |ui| {
             ui.menu_button("New", |ui| {
+                menu_look(ui);
                 if ui.button("Folder").clicked() {
                     self.actions.push(Action::NewFolder(dir.to_path_buf()));
                     ui.close();
@@ -7677,7 +7698,7 @@ impl App {
             pos,
             anchor,
             label,
-            FontId::proportional(12.0),
+            FontId::proportional(theme::TEXT_S),
             col,
         );
         if let Some((n, asc)) = level {
@@ -7699,7 +7720,7 @@ impl App {
                     c + vec2(6.0, 0.0),
                     Align2::LEFT_CENTER,
                     n.to_string(),
-                    FontId::proportional(9.5),
+                    FontId::proportional(theme::TEXT_XS),
                     pc,
                 );
             }
@@ -7760,7 +7781,7 @@ impl App {
             return;
         }
         if view.len() == 0 {
-            body_ui.add_space(12.0);
+            body_ui.add_space(theme::SP_M);
             body_ui.label(
                 RichText::new(if self.columns[a].filter.is_empty() {
                     "      Empty folder"
@@ -7819,7 +7840,7 @@ impl App {
             .add(egui::Slider::new(&mut size, MIN_THUMB..=MAX_THUMB).show_value(false))
             .on_hover_text("Thumbnail size: Ctrl+mouse wheel, or Ctrl+Plus and Ctrl+Minus");
         self.ring_reg(Zone::Top, r.rect, Action::ThumbSize(1.25));
-        hui.label(RichText::new("Size").size(11.5).color(pal.muted));
+        hui.label(RichText::new("Size").size(theme::TEXT_S).color(pal.muted));
         if size != self.thumb_size {
             self.thumb_size = size.round();
         }
@@ -7854,7 +7875,7 @@ impl App {
             return;
         }
         if view.len() == 0 {
-            body_ui.add_space(12.0);
+            body_ui.add_space(theme::SP_M);
             body_ui.label(
                 RichText::new(if self.columns[a].filter.is_empty() {
                     "      Empty folder"
@@ -7896,7 +7917,7 @@ impl App {
         }
         let out = sa.show_rows(&mut body_ui, tile_h, rows + 1, |ui, range| {
             if range.start == 0 {
-                ui.add_space(6.0);
+                ui.add_space(theme::SP_S);
             }
             for r in range {
                 let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), tile_h), Sense::hover());
@@ -7994,7 +8015,7 @@ impl App {
         let mut job = egui::text::LayoutJob::single_section(
             e.name.clone(),
             egui::TextFormat {
-                font_id: FontId::proportional(12.5),
+                font_id: FontId::proportional(theme::TEXT_M),
                 color,
                 ..Default::default()
             },
@@ -8031,11 +8052,16 @@ impl App {
         let mut view_saved: Option<(String, bool, bool)> = None;
         let mut view_renamed: Option<(usize, String)> = None;
         let mut act: Option<Action> = None;
-        egui::Modal::new(Id::unique("dialog")).show(ctx, |ui| {
+        egui::Modal::new(Id::unique("dialog"))
+            .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
+            .show(ctx, |ui| {
+            ui.spacing_mut().interact_size.y = 24.0;
+            ui.spacing_mut().item_spacing.y = 6.0;
             ui.set_width(380.0);
             match dialog {
                 Dialog::Rename { from, name, focus } => {
                     ui.heading("Rename");
+                    ui.add_space(theme::SP_S);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
                     if ok {
@@ -8051,6 +8077,7 @@ impl App {
                 }
                 Dialog::NewFolder { dir, name, focus } => {
                     ui.heading("New folder");
+                    ui.add_space(theme::SP_S);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
                     if ok {
@@ -8067,16 +8094,17 @@ impl App {
                     focus,
                 } => {
                     ui.heading("Save view");
+                    ui.add_space(theme::SP_S);
                     ui.label(
                         RichText::new(
                             "Saves the layout, visible columns, sort order and hidden-files setting.",
                         )
                         .weak(),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SP_XS);
                     ui.checkbox(with_folder, "Also reopen the current tabs and folders");
                     ui.checkbox(startup, "Open this view when CircleBack starts");
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SP_XS);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
                     if ok {
@@ -8086,6 +8114,7 @@ impl App {
                 }
                 Dialog::RenameView { index, name, focus } => {
                     ui.heading("Rename view");
+                    ui.add_space(theme::SP_S);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
                     if ok {
@@ -8097,16 +8126,17 @@ impl App {
                     use crate::batch::{self, Mode};
                     ui.set_width(560.0);
                     ui.heading(format!("Rename {} items", paths.len()));
+                    ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut spec.mode, Mode::Replace, "Find and replace");
                         ui.selectable_value(&mut spec.mode, Mode::Template, "Template and numbers");
-                        ui.label(RichText::new("Ctrl+Tab switches").weak().size(11.0));
+                        ui.label(RichText::new("Ctrl+Tab switches").weak().size(theme::TEXT_S));
                     });
                     if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                         spec.mode = if spec.mode == Mode::Replace { Mode::Template } else { Mode::Replace };
                         *focus = true;
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SP_XS);
                     let first = match spec.mode {
                         Mode::Replace => {
                             let r = egui::Grid::new("batch_replace").num_columns(2).show(ui, |ui| {
@@ -8131,7 +8161,7 @@ impl App {
                                 ui.end_row();
                                 f
                             }).inner;
-                            ui.label(RichText::new("{name} old name · {ext} extension · {date} modified date · ### number, padded").weak().size(11.5));
+                            ui.label(RichText::new("{name} old name · {ext} extension · {date} modified date · ### number, padded").weak().size(theme::TEXT_S));
                             ui.checkbox(&mut spec.keep_ext, "Keep the extension");
                             r
                         }
@@ -8143,7 +8173,7 @@ impl App {
                     let names = batch::new_names(items, spec);
                     let mut bad = 0;
                     let mut changed = 0;
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SP_S);
                     egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
                         egui::Grid::new("batch_preview").num_columns(3).striped(true).show(ui, |ui| {
                             for (k, ((old, _), new)) in items.iter().zip(&names).enumerate() {
@@ -8162,10 +8192,10 @@ impl App {
                             }
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SP_S);
                     let can = changed > 0 && bad == 0;
                     ui.horizontal(|ui| {
-                        let ok = ui.add_enabled(can, egui::Button::new(format!("Rename {changed}"))).clicked()
+                        let ok = ui.add_enabled(can, primary_button(ui, &format!("Rename {changed}"))).clicked()
                             || (can && ui.input(|i| i.key_pressed(Key::Enter)));
                         if ok {
                             close = true;
@@ -8185,8 +8215,9 @@ impl App {
                 }
                 Dialog::SelectPattern { pattern, add, focus } => {
                     ui.heading("Select by pattern");
+                    ui.add_space(theme::SP_S);
                     ui.label(RichText::new("For example *.jpg, or several: *.jpg *.png. Without * it matches part of the name.").weak());
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SP_XS);
                     ui.checkbox(add, "Add to the current selection");
                     let resp = ui.add(egui::TextEdit::singleline(pattern).desired_width(f32::INFINITY));
                     if *focus {
@@ -8195,9 +8226,9 @@ impl App {
                     }
                     let mut ok = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
-                        ok |= ui.button("Select").clicked();
+                        ok |= ui.add(primary_button(ui, "Select")).clicked();
                         cancel |= ui.button("Cancel").clicked();
                     });
                     if ok && !pattern.trim().is_empty() {
@@ -8209,6 +8240,7 @@ impl App {
                 }
                 Dialog::ConfirmDelete { paths } => {
                     ui.heading("Delete permanently?");
+                    ui.add_space(theme::SP_S);
                     for p in paths.iter().take(6) {
                         ui.label(p.display().to_string());
                     }
@@ -8218,9 +8250,12 @@ impl App {
                     ui.label(
                         RichText::new("This cannot be undone.").color(ui.visuals().warn_fg_color),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
-                        if ui.button("Delete").clicked() || ui.input(|i| i.key_pressed(Key::Enter))
+                        if ui
+                            .add(egui::Button::new(RichText::new("Delete").color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28)))
+                            .clicked()
+                            || ui.input(|i| i.key_pressed(Key::Enter))
                         {
                             close = true;
                             submit = Some(Op::DeletePermanently {
@@ -8299,9 +8334,9 @@ fn name_prompt(ui: &mut Ui, name: &mut String, focus: &mut bool) -> (bool, bool)
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let mut ok = enter;
     let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
-    ui.add_space(6.0);
+    ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
-        ok |= ui.button("OK").clicked();
+        ok |= ui.add(primary_button(ui, "OK")).clicked();
         cancel |= ui.button("Cancel").clicked();
     });
     (ok && !name.trim().is_empty(), cancel)
@@ -8455,12 +8490,13 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
 /// Segment of the view switcher.
 /// The Top bar page of Settings: show, hide and reorder the toolbar items.
 fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag: &mut Option<usize>, sel: &mut Option<usize>, action_bar: &mut bool) {
-    ui.add_space(6.0);
-    ui.checkbox(action_bar, "Show the action bar above the files (New folder, and Cut, Copy, Paste, Rename, Delete for the selection)");
-    ui.add_space(8.0);
-    ui.label(RichText::new("Top bar").size(15.0).strong());
-    ui.label(RichText::new("Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here.").small().color(pal.muted));
-    ui.add_space(6.0);
+    ui.label(RichText::new("Action bar").size(theme::TEXT_L).strong());
+    ui.add_space(theme::SP_XS);
+    ui.checkbox(action_bar, "Show the action bar above the files");
+    set_hint(ui, pal, "New folder, plus Cut, Copy, Paste, Rename, Delete and Star for the selection, with their names.");
+    set_heading(ui, "Top bar");
+    set_hint(ui, pal, "Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here.");
+    ui.add_space(theme::SP_S);
     let mut moved: Option<(usize, usize)> = None;
     if let Some(k) = *sel {
         let (up, down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
@@ -8497,11 +8533,11 @@ fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag
                     *sel = Some(k);
                 }
                 if fixed {
-                    ui.label(RichText::new("always shown").small().color(pal.muted));
+                    ui.label(RichText::new("always shown").size(theme::TEXT_S).color(pal.muted));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let d = ui.add_enabled(k + 1 < tb.len(), egui::Button::new("Down").small()).on_hover_text("Move down (Alt+Down)");
-                    let u = ui.add_enabled(k > 0, egui::Button::new("Up").small()).on_hover_text("Move up (Alt+Up)");
+                    let d = icon_button(ui, pal, Glyph::ArrowDown, k + 1 < tb.len(), false).on_hover_text("Move down (Alt+Down)");
+                    let u = icon_button(ui, pal, Glyph::ArrowUp, k > 0, false).on_hover_text("Move up (Alt+Up)");
                     if u.clicked() {
                         moved = Some((k, k - 1));
                     }
@@ -8548,7 +8584,7 @@ fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag
         tb.swap(a, b);
         *sel = Some(b);
     }
-    ui.add_space(8.0);
+    ui.add_space(theme::SP_M);
     if ui.button("Reset the top bar").clicked() {
         *tb = ToolItem::DEFAULT.to_vec();
         *sel = None;
@@ -8569,8 +8605,7 @@ fn close_x(ui: &mut Ui, pal: &Palette) -> egui::Response {
 
 /// Windows only: make CircleBack open folders instead of File Explorer.
 fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg: &mut Option<(String, bool)>) {
-    ui.add_space(6.0);
-    ui.label(RichText::new("Default file manager").size(15.0).strong());
+    set_heading(ui, "Default file manager");
     let mut on = *cached.get_or_insert_with(crate::default_fm::is_default);
     if ui.checkbox(&mut on, "Open folders in CircleBack instead of File Explorer").changed() {
         let r = if on { crate::default_fm::enable() } else { crate::default_fm::disable() };
@@ -8589,24 +8624,20 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
             Err(e) => *msg = Some((format!("Could not change the default: {e}"), true)),
         }
     }
-    ui.label(
-        RichText::new(
-            "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
-             in CircleBack. Only your own account is changed and no administrator rights are \
-             needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
-        )
-        .small()
-        .color(pal.muted),
+    set_hint(
+        ui,
+        pal,
+        "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
+         in CircleBack. Only your own account is changed and no administrator rights are \
+         needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
     );
-    ui.add_space(8.0);
 }
 
 /// Settings → General on Windows: install for this user (Start menu
 /// shortcut), which is what taskbar pinning needs.
 fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>) {
     use crate::install;
-    ui.add_space(6.0);
-    ui.label(RichText::new("Install").size(15.0).strong());
+    set_heading(ui, "Install");
     let installed = install::is_installed_copy();
     let has_lnk = install::has_shortcut();
     if installed && has_lnk {
@@ -8641,47 +8672,60 @@ fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>)
             }
         }
     }
-    ui.label(
-        RichText::new(
-            "Copies CircleBack to your user folder (no administrator rights) and adds it to the \
-             Start menu, so Windows lets you pin it to the taskbar and Start, and the download \
-             can be deleted. To pin: open Start, find CircleBack, right-click it → Pin to taskbar.",
-        )
-        .small()
-        .color(pal.muted),
+    set_hint(
+        ui,
+        pal,
+        "Copies CircleBack to your user folder (no administrator rights) and adds it to the \
+         Start menu, so Windows lets you pin it to the taskbar and Start, and the download \
+         can be deleted. To pin: open Start, find CircleBack, right-click it, Pin to taskbar.",
     );
-    ui.add_space(8.0);
 }
 
 /// The General page of Settings.
 fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
-    let note = |ui: &mut Ui, t: &str| {
-        ui.label(RichText::new(t).small().color(pal.muted));
-    };
-    ui.add_space(6.0);
-    ui.label(RichText::new("Sorting").size(15.0).strong());
+    set_heading(ui, "Sorting");
     ui.label("When you change the sort order, it applies to:");
     ui.radio_value(&mut g.sort_global, false, "Only the folder you are in (each folder remembers its own)");
     ui.radio_value(&mut g.sort_global, true, "All folders");
-    note(ui, "Ctrl+Shift+S opens the sort menu; G there switches this too.");
-    ui.add_space(12.0);
-    ui.label(RichText::new("Thumbnails").size(15.0).strong());
+    set_hint(ui, pal, "Ctrl+Shift+S opens the sort menu; G there switches this too.");
+
+    set_heading(ui, "Thumbnails");
     ui.checkbox(&mut g.list_thumbs, "Show pictures of images and PDFs in Columns and Details");
-    ui.horizontal(|ui| {
-        ui.label("Row height in Columns and Details");
-        ui.add(egui::Slider::new(&mut g.row_h, ROW_H..=MAX_ROW_H).suffix(" px"));
-    });
-    ui.horizontal(|ui| {
-        ui.label("Size in the Thumbnails layout");
-        ui.add(egui::Slider::new(&mut g.thumb_size, MIN_THUMB..=MAX_THUMB).suffix(" px"));
-    });
-    note(ui, "Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change these sizes in the layout you are in. Ctrl+3 shows the Thumbnails layout.");
-    ui.add_space(12.0);
-    ui.label(RichText::new("Browsing").size(15.0).strong());
+    ui.add_space(theme::SP_XS);
+    egui::Grid::new("settings_sizes")
+        .num_columns(2)
+        .spacing(vec2(theme::SP_L, theme::SP_S))
+        .min_col_width(220.0)
+        .show(ui, |ui| {
+            ui.label("Row height in Columns and Details");
+            ui.add(egui::Slider::new(&mut g.row_h, ROW_H..=MAX_ROW_H).suffix(" px").fixed_decimals(0));
+            ui.end_row();
+            ui.label("Size in the Thumbnails layout");
+            ui.add(egui::Slider::new(&mut g.thumb_size, MIN_THUMB..=MAX_THUMB).suffix(" px").fixed_decimals(0));
+            ui.end_row();
+        });
+    set_hint(ui, pal, "Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change these sizes in the layout you are in. Ctrl+3 shows the Thumbnails layout.");
+
+    set_heading(ui, "Browsing");
     ui.checkbox(&mut g.show_hidden, "Show hidden files");
     ui.checkbox(&mut g.git, "Show git status on icons");
     ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
     ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+}
+
+/// A section title on a Settings page. The first one on a page sits right
+/// under the tabs; the others get a larger gap above.
+fn set_heading(ui: &mut Ui, title: &str) {
+    let first = ui.min_rect().height() < 1.0;
+    ui.add_space(if first { 0.0 } else { theme::SP_XL - theme::SP_XS });
+    ui.label(RichText::new(title).size(theme::TEXT_L).strong());
+    ui.add_space(theme::SP_XS);
+}
+
+/// Explanatory text under a setting.
+fn set_hint(ui: &mut Ui, pal: &Palette, text: &str) {
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(RichText::new(text).size(theme::TEXT_S).color(pal.muted)).wrap());
 }
 
 /// A small arrow showing a sort direction: up for ascending.
@@ -8691,7 +8735,7 @@ fn paint_arrow(p: &egui::Painter, r: Rect, ascending: bool, color: Color32) {
 
 /// A flat button with an icon and a word.
 fn label_button(ui: &mut Ui, pal: &Palette, g: Glyph, text: &str, enabled: bool) -> egui::Response {
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(theme::TEXT_M);
     let tw = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), pal.text).size().x);
     let (r, resp) = ui.allocate_exact_size(vec2(tw + 34.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && resp.hovered() {
@@ -8760,7 +8804,7 @@ fn side_item(
     let meta_w = if meta.is_empty() {
         0.0
     } else {
-        let g = p.layout_no_wrap(meta.to_owned(), FontId::proportional(11.0), pal.muted);
+        let g = p.layout_no_wrap(meta.to_owned(), FontId::proportional(theme::TEXT_S), pal.muted);
         let w = g.size().x;
         p.galley(
             egui::pos2(rect.right() - 8.0 - w, rect.center().y - g.size().y / 2.0),
@@ -8777,7 +8821,7 @@ fn side_item(
         rect.left_center() + vec2(36.0, 0.0),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.0),
+        FontId::proportional(theme::TEXT_M),
         if selected { pal.text } else { pal.text.gamma_multiply(0.92) },
     );
     resp
@@ -8798,7 +8842,7 @@ fn side_item_muted(ui: &mut Ui, pal: &Palette, g: Glyph, label: &str) -> egui::R
         rect.left_center() + vec2(36.0, 0.0),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.5),
+        FontId::proportional(theme::TEXT_M),
         pal.muted,
     );
     resp
@@ -8831,9 +8875,9 @@ fn multi_summary(ui: &mut Ui, count: usize, files: usize, bytes: u64) {
         ui.label(
             RichText::new(format!("{count} items selected"))
                 .strong()
-                .size(16.0),
+                .size(theme::TEXT_L),
         );
-        ui.add_space(6.0);
+        ui.add_space(theme::SP_S);
         if files > 0 {
             ui.label(
                 RichText::new(format!(
@@ -8881,10 +8925,91 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
+/// A menu row with an on/off switch on the right (and an optional key).
+/// The label lines up with the plain menu items above and below.
+fn menu_toggle(ui: &mut Ui, pal: &Palette, label: &str, on: bool, keys: &str) -> egui::Response {
+    menu_row(ui, pal, label, keys, |p, r| {
+        let sw = Rect::from_center_size(r.center(), vec2(26.0, 14.0));
+        p.rect_filled(sw, 7.0, if on { pal.accent } else { pal.border });
+        let x = if on { sw.right() - 7.0 } else { sw.left() + 7.0 };
+        p.circle_filled(egui::pos2(x, sw.center().y), 5.0, if on { Color32::WHITE } else { pal.muted });
+    })
+}
+
+/// A menu row that is one of several choices; the chosen one has a check.
+fn menu_pick(ui: &mut Ui, pal: &Palette, label: &str, chosen: bool) -> egui::Response {
+    menu_row(ui, pal, label, "", |p, r| {
+        if chosen {
+            paint_glyph(p, Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Glyph::Check, pal.accent);
+        }
+    })
+}
+
+fn menu_row(ui: &mut Ui, pal: &Palette, label: &str, keys: &str, right: impl FnOnce(&egui::Painter, Rect)) -> egui::Response {
+    let pad = ui.spacing().button_padding.x;
+    let font = FontId::proportional(theme::TEXT_M);
+    let tw = |t: &str| ui.fonts_mut(|f| f.layout_no_wrap(t.to_owned(), font.clone(), pal.text).size().x);
+    let keys_w = if keys.is_empty() { 0.0 } else { tw(keys) + theme::SP_S };
+    let want = pad + tw(label) + theme::SP_L + keys_w + 26.0 + pad;
+    // As wide as the menu already is, never wider than needed.
+    let w = want.max(ui.min_rect().width()).max(200.0).min(ui.available_width().max(want));
+    let (r, resp) = ui.allocate_exact_size(vec2(w, ui.spacing().interact_size.y), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, theme::RADIUS, pal.hover_solid());
+    }
+    p.text(r.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::TEXT_M), pal.text);
+    let sw = Rect::from_center_size(r.right_center() - vec2(pad + 13.0, 0.0), vec2(26.0, r.height()));
+    right(p, sw);
+    if !keys.is_empty() {
+        p.text(sw.left_center() - vec2(theme::SP_S, 0.0), Align2::RIGHT_CENTER, keys, FontId::proportional(theme::TEXT_M), pal.muted);
+    }
+    resp
+}
+
+/// A small gray heading inside a menu, lined up with the items.
+fn menu_caption(ui: &mut Ui, pal: &Palette, text: &str) -> egui::Response {
+    let pad = ui.spacing().button_padding.x;
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.label(RichText::new(text).size(theme::TEXT_S).color(pal.muted))
+    })
+    .inner
+}
+
+/// The main button of a dialog (OK, Rename, Select): filled with the accent.
+fn primary_button(ui: &Ui, text: &str) -> egui::Button<'static> {
+    let accent = ui.visuals().hyperlink_color;
+    egui::Button::new(RichText::new(text.to_owned()).color(Color32::WHITE)).fill(accent.gamma_multiply(0.85))
+}
+
+/// Menus: roomier items, the same everywhere.
+fn menu_look(ui: &mut Ui) {
+    ui.spacing_mut().button_padding = vec2(theme::SP_S, 3.0);
+    ui.spacing_mut().interact_size.y = 24.0;
+    ui.spacing_mut().item_spacing.y = 1.0;
+    ui.set_min_width(200.0);
+}
+
 fn setup_style(ctx: &egui::Context) {
+    use egui::TextStyle as TS;
     ctx.all_styles_mut(|s| {
+        s.text_styles = [
+            (TS::Small, FontId::proportional(theme::TEXT_S)),
+            (TS::Body, FontId::proportional(theme::TEXT_M)),
+            (TS::Button, FontId::proportional(theme::TEXT_M)),
+            (TS::Heading, FontId::proportional(theme::TEXT_XL)),
+            (TS::Monospace, FontId::monospace(theme::TEXT_S + 0.5)),
+        ]
+        .into();
         s.spacing.item_spacing = vec2(6.0, 4.0);
-        s.spacing.button_padding = vec2(6.0, 3.0);
+        s.spacing.button_padding = vec2(10.0, 4.0);
+        s.spacing.icon_width = 16.0;
+        s.spacing.icon_width_inner = 9.0;
+        s.spacing.icon_spacing = 8.0;
+        s.spacing.menu_margin = egui::Margin::same(6);
+        s.spacing.window_margin = egui::Margin::same(theme::SP_L as i8);
+        s.spacing.slider_width = 200.0;
         s.interaction.selectable_labels = false;
         s.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     });
@@ -9208,7 +9333,7 @@ impl eframe::App for App {
 /// A small spinner at a fixed spot.
 /// A small toggle pill (sort and group choices).
 fn chip(ui: &mut Ui, pal: &Palette, label: &str, on: bool) -> egui::Response {
-    let font = FontId::proportional(11.5);
+    let font = FontId::proportional(theme::TEXT_S);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, if on { pal.accent } else { pal.text });
     let size = vec2(galley.size().x + 18.0, 22.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -9252,7 +9377,7 @@ fn result_row(ui: &mut Ui, pal: &Palette, e: &Entry, root: &Path, on: bool) -> e
         rect.left_center() + vec2(40.0, 0.0),
         Align2::LEFT_CENTER,
         &e.name,
-        FontId::proportional(13.0),
+        FontId::proportional(theme::TEXT_M),
         if on { pal.sel_text } else { pal.text },
     );
     let rel = if fs::is_root(root) {
@@ -9274,14 +9399,14 @@ fn result_row(ui: &mut Ui, pal: &Palette, e: &Entry, root: &Path, on: bool) -> e
         folder_r.left_center(),
         Align2::LEFT_CENTER,
         rel,
-        FontId::proportional(12.0),
+        FontId::proportional(theme::TEXT_S),
         muted,
     );
     ui.painter().text(
         egui::pos2(rect.right() - 90.0, rect.center().y),
         Align2::RIGHT_CENTER,
         fs::format_short_time(e.modified),
-        FontId::proportional(11.5),
+        FontId::proportional(theme::TEXT_S),
         muted,
     );
     if !e.is_dir {
@@ -9289,7 +9414,7 @@ fn result_row(ui: &mut Ui, pal: &Palette, e: &Entry, root: &Path, on: bool) -> e
             egui::pos2(rect.right() - 16.0, rect.center().y),
             Align2::RIGHT_CENTER,
             fs::format_size(e.size),
-            FontId::proportional(11.5),
+            FontId::proportional(theme::TEXT_S),
             muted,
         );
     }
