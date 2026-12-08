@@ -79,14 +79,14 @@ Prefer a separate search box? Tick **Separate search box** in **Settings → Top
 | Do this | Keys |
 |---|---|
 | Move the selection | Up / Down, Page Up / Page Down, Home / End |
-| Open a folder or file | Right or Enter (double-click with the mouse) |
+| Open a folder or file | Right opens a folder, Enter opens either (double-click with the mouse) |
 | Close the folder and go back a level | Left or Backspace |
 | Go to the sidebar | Left in the first column, or Alt+Left (Alt+1) |
 | Go to the top bar / bottom bar | Alt+Up / Alt+Down (see below) |
 | Back / Forward | Ctrl+Left / Ctrl+Right, or the mouse's side buttons |
 | Up one level | Ctrl+Up |
 | Type a path | Ctrl+L (the whole path is selected, so just type) |
-| Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A |
+| Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
 Down, Left and Right. Left closes the folder you are in and puts you back on it in

@@ -412,6 +412,8 @@ struct Column {
     name_w: Option<(u64, f32)>,
     /// Widest name on screen when the column was last drawn.
     vis_name_w: Option<f32>,
+    /// Scroll to this offset on the next frame (rubber band near an edge).
+    force_offset: Option<f32>,
 }
 
 impl Column {
@@ -430,6 +432,7 @@ impl Column {
             last_view_h: 400.0,
             name_w: None,
             vis_name_w: None,
+            force_offset: None,
         }
     }
 }
@@ -446,6 +449,14 @@ fn list_key(view: &ColView) -> u64 {
         }
     }
     h.finish()
+}
+
+/// A rubber band: where it started (in the list's own coordinates, so it
+/// survives scrolling) and what was selected before, when adding to it.
+struct Marquee {
+    col: usize,
+    start: egui::Pos2,
+    base: HashSet<PathBuf>,
 }
 
 struct ColView {
@@ -715,6 +726,8 @@ pub struct App {
     field_w: HashMap<Field, f32>,
     /// Column divider being dragged: (column, width when the drag started).
     col_drag: Option<(usize, f32)>,
+    /// Rubber-band selection being dragged over blank space.
+    marquee: Option<Marquee>,
     /// Tiles per row in the Thumbnails layout, and rows on screen (last frame).
     grid_cols: usize,
     grid_rows: usize,
@@ -741,6 +754,8 @@ pub struct App {
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     scroll_columns_to_active: bool,
+    /// Width of the column area last frame (a resize keeps the active column in view).
+    miller_area_w: f32,
     pending_select: Option<PathBuf>,
     places: Vec<(String, PathBuf)>,
     actions: Vec<Action>,
@@ -1135,6 +1150,7 @@ impl App {
             back: Vec::new(),
             forward: Vec::new(),
             scroll_columns_to_active: true,
+            miller_area_w: 0.0,
             pending_select: None,
             places,
             actions: Vec::new(),
@@ -1185,6 +1201,7 @@ impl App {
             col_w: persisted.col_w.iter().cloned().collect(),
             field_w: persisted.field_w.iter().copied().collect(),
             col_drag: None,
+            marquee: None,
             packed_name_w: None,
             grid_cols: 1,
             grid_rows: 1,
@@ -3435,6 +3452,7 @@ impl App {
                 .and_then(|v| v.sel_pos)
                 .is_none_or(|p| p % gcols as usize == 0);
         let mut acts = Vec::new();
+        let mut right_only = false;
         let mut moves: Vec<isize> = Vec::new();
         let mut range_moves: Vec<isize> = Vec::new();
         let mut typed = String::new();
@@ -3503,10 +3521,11 @@ impl App {
             if i.consume_key(Modifiers::NONE, Key::End) {
                 moves.push(isize::MAX);
             }
-            if i.consume_key(Modifiers::NONE, Key::ArrowRight)
-                || i.consume_key(Modifiers::NONE, Key::Enter)
-            {
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
                 acts.push(Action::EditPath); // placeholder, replaced below
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                right_only = true;
+                acts.push(Action::EditPath);
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
                 acts.push(Action::LeftKey);
@@ -3547,6 +3566,10 @@ impl App {
                         if let Some(pos) = view.sel_pos {
                             let e = view.get(pos);
                             let (p, d) = (e.path.clone(), e.is_dir);
+                            // Right only goes into folders; files open with Enter.
+                            if right_only && !d {
+                                continue;
+                            }
                             self.activate(a, p, d);
                         }
                     }
@@ -7096,7 +7119,13 @@ impl App {
     }
 
     fn columns_view(&mut self, ui: &mut Ui) {
-        let scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
+        let mut scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
+        let area_w = ui.available_width();
+        if (area_w - self.miller_area_w).abs() > 0.5 {
+            self.miller_area_w = area_w;
+            scroll_to_active = true;
+        }
+        let mut active_rect = None;
         let n = self.columns.len();
         let height = ui.available_height();
         let auto_w = if self.split {
@@ -7115,6 +7144,10 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
+                        // A rubber band can close the columns after it.
+                        if i >= self.columns.len() {
+                            break;
+                        }
                         // Automatic width: wide enough for the longest name
                         // and the fields, within reason.
                         let col_w = match self.own_col_w(i) {
@@ -7183,10 +7216,25 @@ impl App {
                                 if i == n - 1 {
                                     ui.scroll_to_rect(rect, Some(egui::Align::Max));
                                 }
-                            } else if i == self.active || i == n - 1 {
-                                ui.scroll_to_rect(rect, None);
+                            } else {
+                                // The active column and everything after it
+                                // when they fit; otherwise the active column
+                                // wins (narrow windows).
+                                if i == self.active {
+                                    active_rect = Some(rect);
+                                }
+                                if i == n - 1 {
+                                    let r = active_rect.map_or(rect, |a| a.union(rect));
+                                    if r.width() <= area_w {
+                                        ui.scroll_to_rect(r, None);
+                                        active_rect = None;
+                                    }
+                                }
                             }
                         }
+                    }
+                    if let Some(r) = active_rect {
+                        ui.scroll_to_rect(r, None);
                     }
                 });
             });
@@ -7245,7 +7293,7 @@ impl App {
                 egui::StrokeKind::Inside,
             );
         }
-        let bg = body_ui.interact(body, body_ui.scope_id().with(("col_bg", i)), Sense::click());
+        let bg = body_ui.interact(body, body_ui.scope_id().with(("col_bg", i)), Sense::click_and_drag());
         if bg.clicked() {
             self.actions.push(Action::FocusColumn(i));
         }
@@ -7332,6 +7380,15 @@ impl App {
         self.packed_name_w = None;
         self.columns[i].last_offset = out.state.clamped_offset().y;
         self.columns[i].last_view_h = out.inner_rect.height();
+        let rh = self.row_h;
+        let band_right = self.columns[i].vis_name_w.map(|w| {
+            let fw: f32 = fields.iter().map(|f| f.width(true)).sum();
+            40.0 + w + theme::SP_M + fw + 10.0
+        });
+        self.rubber_band(&body_ui, &bg, i, body, &view, |k| {
+            let right = band_right.unwrap_or(body.width() - ROW_INSET).min(body.width() - ROW_INSET);
+            Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(right, (k + 1) as f32 * rh))
+        });
         if focused {
             painter.rect_stroke(
                 rect.shrink(0.5),
@@ -7342,10 +7399,77 @@ impl App {
         }
     }
 
+    /// Rubber-band selection: drag on blank space to select every item the
+    /// rectangle touches (Ctrl or Shift adds to the selection). `item` gives an
+    /// item's rectangle in the list's own coordinates (x from the body's left,
+    /// y from the top of the scrolled content).
+    fn rubber_band(&mut self, ui: &Ui, bg: &egui::Response, col: usize, body: Rect, view: &ColView, item: impl Fn(usize) -> Rect) {
+        let offset = self.columns[col].last_offset;
+        let to_list = |p: egui::Pos2| egui::pos2(p.x - body.left(), p.y - body.top() + offset);
+        if bg.drag_started_by(egui::PointerButton::Primary) {
+            let Some(origin) = ui.input(|i| i.pointer.press_origin()) else { return };
+            let adding = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+            let c = &self.columns[col];
+            let base = if !adding {
+                HashSet::new()
+            } else if c.marked.is_empty() {
+                c.selected.iter().cloned().collect()
+            } else {
+                c.marked.clone()
+            };
+            self.marquee = Some(Marquee { col, start: to_list(origin), base });
+        }
+        let Some(m) = self.marquee.as_ref().filter(|m| m.col == col) else { return };
+        if bg.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+            self.marquee = None;
+            self.collapse_single_mark(col);
+            return;
+        }
+        let Some(p) = ui.input(|i| i.pointer.latest_pos()) else { return };
+        let band = Rect::from_two_pos(m.start, to_list(p));
+        let hits: Vec<usize> = (0..view.len()).filter(|&k| item(k).intersects(band)).collect();
+        let mut marked = m.base.clone();
+        marked.extend(hits.iter().map(|&k| view.get(k).path.clone()));
+        let first = hits.first().map(|&k| view.get(k).path.clone());
+        let last = hits.last().map(|&k| view.get(k).path.clone());
+        self.active = col;
+        let c = &mut self.columns[col];
+        c.marked = marked;
+        if let Some(l) = last {
+            c.selected = Some(l);
+            c.anchor = first;
+        } else if c.marked.is_empty() {
+            c.selected = None;
+            c.anchor = None;
+        }
+        self.columns.truncate(col + 1);
+        // Near the top or bottom edge, the list scrolls along.
+        let edge = if p.y > body.bottom() - 8.0 {
+            (p.y - body.bottom() + 8.0).min(40.0)
+        } else if p.y < body.top() + 8.0 {
+            (p.y - body.top() - 8.0).max(-40.0)
+        } else {
+            0.0
+        };
+        if edge != 0.0 {
+            self.columns[col].force_offset = Some((offset + edge * 0.5).max(0.0));
+        }
+        ui.ctx().request_repaint();
+        // The band itself, drawn over the items.
+        let screen = band.translate(vec2(body.left(), body.top() - offset)).intersect(body);
+        let pal = self.pal;
+        let painter = ui.painter().with_clip_rect(body);
+        painter.rect_filled(screen, 2.0, pal.accent.gamma_multiply(0.12));
+        painter.rect_stroke(screen, 2.0, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+    }
+
     /// If the column asked to scroll its selection into view, compute the offset.
     fn scroll_offset_for(&mut self, i: usize, sel_pos: Option<usize>) -> Option<f32> {
         let rh = self.row_h;
         let c = &mut self.columns[i];
+        if let Some(o) = c.force_offset.take() {
+            return Some(o);
+        }
         if !std::mem::take(&mut c.scroll_to_sel) {
             return None;
         }
@@ -8052,7 +8176,7 @@ impl App {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         self.col_zones.push((body, self.columns[a].dir.clone()));
-        let bg = body_ui.interact(body, body_ui.scope_id().with("details_bg"), Sense::click());
+        let bg = body_ui.interact(body, body_ui.scope_id().with("details_bg"), Sense::click_and_drag());
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
@@ -8102,6 +8226,11 @@ impl App {
         });
         self.columns[a].last_offset = out.state.clamped_offset().y;
         self.columns[a].last_view_h = out.inner_rect.height();
+        let rh = self.row_h;
+        let w = body.width();
+        self.rubber_band(&body_ui, &bg, a, body, &view, |k| {
+            Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(w - ROW_INSET, (k + 1) as f32 * rh))
+        });
     }
 
     /// The Thumbnails layout: the folder in front as a grid of big previews.
@@ -8139,7 +8268,7 @@ impl App {
         );
         body_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         self.col_zones.push((body, self.columns[a].dir.clone()));
-        let bg = body_ui.interact(body, body_ui.scope_id().with("grid_bg"), Sense::click());
+        let bg = body_ui.interact(body, body_ui.scope_id().with("grid_bg"), Sense::click_and_drag());
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
@@ -8188,7 +8317,9 @@ impl App {
             .auto_shrink([false, false]);
         {
             let c = &mut self.columns[a];
-            if std::mem::take(&mut c.scroll_to_sel) {
+            if let Some(o) = c.force_offset.take() {
+                sa = sa.vertical_scroll_offset(o);
+            } else if std::mem::take(&mut c.scroll_to_sel) {
                 if let Some(pos) = view.sel_pos {
                     let top = (pos / cols) as f32 * tile_h + 6.0;
                     let (off, h) = (c.last_offset, c.last_view_h);
@@ -8230,6 +8361,14 @@ impl App {
         });
         self.columns[a].last_offset = out.state.clamped_offset().y;
         self.columns[a].last_view_h = out.inner_rect.height();
+        self.rubber_band(&body_ui, &bg, a, body, &view, |k| {
+            let (r, c) = (k / cols, k % cols);
+            Rect::from_min_size(
+                egui::pos2(8.0 + c as f32 * tile_w, theme::SP_S + r as f32 * tile_h),
+                vec2(tile_w, tile_h),
+            )
+            .shrink(4.0)
+        });
     }
 
     /// One tile of the Thumbnails layout.
