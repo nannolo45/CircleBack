@@ -8121,7 +8121,16 @@ impl App {
     fn details_view(&mut self, ui: &mut Ui) {
         let a = self.active;
         let full = ui.available_rect_before_wrap();
-        let fields = self.details_fields.clone();
+        // In a narrow window the names keep at least 160 points: the last
+        // fields step aside until they fit again.
+        let mut fields = self.details_fields.clone();
+        while !fields.is_empty() {
+            let used: f32 = fields.iter().map(|f| self.field_w.get(f).copied().unwrap_or(f.width(false))).sum();
+            if full.width() - 36.0 - 12.0 - used >= 160.0 {
+                break;
+            }
+            fields.pop();
+        }
 
         // Header
         let header = Rect::from_min_size(full.min, vec2(full.width(), 30.0));
