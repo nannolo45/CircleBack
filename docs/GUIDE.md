@@ -398,6 +398,11 @@ of eight colors, or **No color** to go back.
 **Special folders:** Desktop, Documents, Downloads, Pictures, Music and Videos have
 their own icons, wherever Windows keeps them (OneDrive included).
 
+**Programs (Linux):** double-click or Enter on an executable file (a program, an
+AppImage or a script marked executable) runs it. CircleBack asks first; tick
+**Don't ask again**, or untick **Settings → General → Ask before running a program**,
+to skip the question. Scripts can also be opened as a document from that prompt.
+
 ## 10. Copying, moving and drag and drop
 
 - **Ctrl+C / Ctrl+X / Ctrl+V** use the Windows clipboard, so you can copy in

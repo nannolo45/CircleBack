@@ -372,6 +372,8 @@ struct Persisted {
     custom_titlebar: bool,
     /// Close, minimize and maximize on the left of the title bar.
     buttons_left: bool,
+    /// Double-click or Enter on a program runs it without asking.
+    run_without_asking: bool,
     /// Searches open in a tab of their own.
     search_new_tab: bool,
     collapsed: Vec<String>,
@@ -406,6 +408,7 @@ impl Default for Persisted {
             pins: Vec::new(),
             custom_titlebar: true,
             buttons_left: false,
+            run_without_asking: false,
             search_new_tab: true,
             recent_dirs: Vec::new(),
             recent_files: Vec::new(),
@@ -562,6 +565,13 @@ enum Dialog {
     },
     #[cfg(not(windows))]
     Properties(Box<crate::props::Props>),
+    /// "Run this program?" before starting an executable file.
+    #[cfg(unix)]
+    RunFile {
+        path: PathBuf,
+        script: bool,
+        never_ask: bool,
+    },
 }
 
 /// The Properties dialog (Linux; Windows opens the Explorer one).
@@ -769,6 +779,12 @@ enum Action {
     Properties(PathBuf),
     /// Properties of the selected item, or of the folder in front.
     PropertiesOfSelection,
+    /// Start an executable file (after the user said yes; true: and stop asking).
+    #[cfg(unix)]
+    RunFile(PathBuf, bool),
+    /// Open a script with its app instead of running it.
+    #[cfg(unix)]
+    OpenAsDocument(PathBuf),
     OpenTerminal(PathBuf),
     /// Zip the selection into a new archive next to it.
     Compress,
@@ -955,6 +971,7 @@ pub struct App {
     pins: Vec<PathBuf>,
     custom_titlebar: bool,
     buttons_left: bool,
+    run_without_asking: bool,
     applied_titlebar: bool,
     collapsed: HashSet<String>,
     focus_search: bool,
@@ -983,6 +1000,9 @@ pub struct App {
     /// Where the keyboard was before Alt+Up/Down took it to a bar, so the
     /// opposite key brings it back there.
     ring_from: Option<Origin>,
+    /// Programs the user chose to run this session (not asked again).
+    #[cfg(unix)]
+    run_ok: HashSet<PathBuf>,
     /// Where the top bar had the keyboard last (the next visit starts there).
     ring_last_top: Option<egui::Pos2>,
     /// Reachable items of the bars, from the last frame.
@@ -1121,6 +1141,7 @@ struct General {
     term_follow: bool,
     custom_titlebar: bool,
     buttons_left: bool,
+    ask_to_run: bool,
 }
 
 /// Things the top bar can show, in the order the user chose.
@@ -1455,6 +1476,7 @@ impl App {
             path_tab: false,
             custom_titlebar: persisted.custom_titlebar,
             buttons_left: persisted.buttons_left,
+            run_without_asking: persisted.run_without_asking,
             search_new_tab: persisted.search_new_tab,
             applied_titlebar: persisted.custom_titlebar,
             collapsed: persisted.collapsed.into_iter().collect(),
@@ -1476,6 +1498,8 @@ impl App {
             ring_items: Vec::new(),
             ring_items_next: Vec::new(),
             ring_from: None,
+            #[cfg(unix)]
+            run_ok: HashSet::new(),
             ring_last_top: None,
             open_more: false,
             palette: None,
@@ -1737,6 +1761,36 @@ impl App {
     }
 
     /// Enter the selected folder, or open the selected file.
+    /// Open a file with its app, or run it when it is a program (Linux:
+    /// an executable binary, AppImage or script; asked once per file).
+    fn open_file(&mut self, path: &Path) {
+        #[cfg(unix)]
+        if let Some(kind) = crate::props::runnable(path) {
+            if self.run_ok.contains(path) || self.run_without_asking {
+                self.run_file(path);
+            } else {
+                self.dialog = Some(Dialog::RunFile {
+                    path: path.to_path_buf(),
+                    script: kind == crate::props::Runnable::Script,
+                    never_ask: false,
+                });
+            }
+            return;
+        }
+        if let Err(e) = open::that_detached(path) {
+            self.status = Some((format!("Could not open {}: {e}", path.display()), true));
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_file(&mut self, path: &Path) {
+        self.run_ok.insert(path.to_path_buf());
+        match crate::props::run(path) {
+            Ok(()) => self.status = Some((format!("Started {}", fs::display_name(path)), false)),
+            Err(e) => self.status = Some((format!("Could not run {}: {e}", fs::display_name(path)), true)),
+        }
+    }
+
     fn activate(&mut self, col: usize, path: PathBuf, is_dir: bool) {
         if is_dir {
             self.select(col, path, true);
@@ -1752,9 +1806,7 @@ impl App {
             self.scroll_columns_to_active = true;
         } else {
             self.remember_opened(&path);
-            if let Err(e) = open::that_detached(&path) {
-                self.status = Some((format!("Could not open {}: {e}", path.display()), true));
-            }
+            self.open_file(&path);
         }
     }
 
@@ -2041,6 +2093,19 @@ impl App {
             Action::OpenWith(p) => {
                 if let Err(e) = shell::open_with(self.hwnd.unwrap_or(0), &p) {
                     self.status = Some((format!("Open with failed: {e}"), true));
+                }
+            }
+            #[cfg(unix)]
+            Action::RunFile(p, never_ask) => {
+                if never_ask {
+                    self.run_without_asking = true;
+                }
+                self.run_file(&p);
+            }
+            #[cfg(unix)]
+            Action::OpenAsDocument(p) => {
+                if let Err(e) = open::that_detached(&p) {
+                    self.status = Some((format!("Could not open {}: {e}", p.display()), true));
                 }
             }
             Action::PropertiesOfSelection => {
@@ -2827,11 +2892,9 @@ impl App {
                         }
                         self.apply(Action::CloseSearch);
                         self.navigate(&e.path, true);
-                    } else if let Err(err) = {
+                    } else {
                         self.remember_opened(&e.path);
-                        open::that_detached(&e.path)
-                    } {
-                        self.status = Some((format!("Could not open {}: {err}", e.name), true));
+                        self.open_file(&e.path);
                     }
                 }
             }
@@ -3424,9 +3487,7 @@ impl App {
                                 continue;
                             }
                             Key::V => {
-                                let text = arboard::Clipboard::new()
-                                    .ok()
-                                    .and_then(|mut c| c.get_text().ok());
+                                let text = paste_text();
                                 if let Some(t) = text {
                                     i.events.push(egui::Event::Paste(t.replace("\r\n", "\n")));
                                 }
@@ -5849,9 +5910,7 @@ impl App {
                     return;
                 };
                 if a == GlobalAct::Open && !e.is_dir {
-                    if let Err(err) = open::that_detached(&e.path) {
-                        self.status = Some((format!("Could not open {}: {err}", e.name), true));
-                    }
+                    self.open_file(&e.path);
                     return;
                 }
                 // Folders open; files are shown in their folder.
@@ -6790,8 +6849,8 @@ impl App {
             if let Some(q) = self.quick_look.take() {
                 if q.entry.is_dir {
                     self.navigate(&q.entry.path, true);
-                } else if let Err(e) = open::that_detached(&q.entry.path) {
-                    self.status = Some((format!("Could not open {}: {e}", q.entry.name), true));
+                } else {
+                    self.open_file(&q.entry.path);
                 }
             }
             return;
@@ -6865,11 +6924,13 @@ impl App {
             term_follow: self.term_follow,
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
+            ask_to_run: !self.run_without_asking,
         };
         let mut tb = self.toolbar.clone();
         let mut ab = self.action_bar;
         let mut lk = self.look;
         let mut lks = self.looks;
+        let buttons_left = self.buttons_left;
         egui::Window::new("Settings")
             .title_bar(false)
             .collapsible(false)
@@ -6882,13 +6943,22 @@ impl App {
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 // Our own title row, so the X reacts to the mouse.
+                // The X sits on the side chosen for the window buttons.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Settings").size(theme::TEXT_XL).strong().color(pal.text));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if buttons_left {
                         if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
                             open = false;
                         }
-                    });
+                        ui.add_space(theme::SP_XS);
+                    }
+                    ui.label(RichText::new("Settings").size(theme::TEXT_XL).strong().color(pal.text));
+                    if !buttons_left {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
+                                open = false;
+                            }
+                        });
+                    }
                 });
                 ui.spacing_mut().interact_size.y = 24.0;
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -7100,6 +7170,7 @@ impl App {
         }
         self.custom_titlebar = g.custom_titlebar;
         self.buttons_left = g.buttons_left;
+        self.run_without_asking = !g.ask_to_run;
         if let Some(m) = msg {
             self.status = Some(m);
         }
@@ -9247,6 +9318,32 @@ impl App {
                         close = true;
                     }
                 }
+                #[cfg(unix)]
+                Dialog::RunFile { path, script, never_ask } => {
+                    ui.heading(format!("Run \u{201c}{}\u{201d}?", fs::display_name(path)));
+                    ui.add_space(theme::SP_S);
+                    ui.add(egui::Label::new(if *script {
+                        "This is an executable script. Run it, or open it as a document?"
+                    } else {
+                        "This is a program. Only run programs you trust."
+                    }).wrap());
+                    ui.add_space(theme::SP_XS);
+                    ui.checkbox(never_ask, "Don't ask again (Settings > General can turn it back on)");
+                    ui.add_space(theme::SP_S);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary_button(ui, "Run")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                            close = true;
+                            act = Some(Action::RunFile(path.clone(), *never_ask));
+                        }
+                        if *script && ui.button("Open as document").clicked() {
+                            close = true;
+                            act = Some(Action::OpenAsDocument(path.clone()));
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            close = true;
+                        }
+                    });
+                }
                 #[cfg(not(windows))]
                 Dialog::Properties(pr) => {
                     properties_ui(ui, pr, &mut close, &mut act);
@@ -9928,6 +10025,9 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     ui.checkbox(&mut g.git, "Show git status on icons");
     ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
     ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+    if cfg!(unix) {
+        ui.checkbox(&mut g.ask_to_run, "Ask before running a program (executable files, AppImages, scripts)");
+    }
 
     set_heading(ui, "Window");
     ui.checkbox(&mut g.custom_titlebar, "Tabs in the title bar (CircleBack draws the window buttons)");
@@ -10152,6 +10252,22 @@ fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
 }
 
 /// Whether a text box (not just any widget) has the keyboard.
+/// Text on the system clipboard, for Ctrl+V in text boxes.
+fn paste_text() -> Option<String> {
+    let t = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
+    // GNOME's Wayland has no data-control protocol, and the X11 bridge can
+    // miss text copied in Wayland apps: ask wl-paste then.
+    #[cfg(target_os = "linux")]
+    if t.as_deref().is_none_or(str::is_empty) && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if let Ok(o) = std::process::Command::new("wl-paste").args(["--no-newline", "--type", "text/plain;charset=utf-8"]).output() {
+            if o.status.success() && !o.stdout.is_empty() {
+                return Some(String::from_utf8_lossy(&o.stdout).into_owned());
+            }
+        }
+    }
+    t
+}
+
 fn text_has_focus(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused())
         .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
@@ -10698,6 +10814,7 @@ impl eframe::App for App {
             action_bar: self.action_bar,
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
+            run_without_asking: self.run_without_asking,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),
             folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),

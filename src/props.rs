@@ -246,3 +246,75 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+/// What kind of program a file is, if it can be run.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Runnable {
+    /// A compiled program or an AppImage.
+    Binary,
+    /// A text file with a #! line.
+    Script,
+}
+
+/// Whether double-click or Enter should run `path` instead of opening it:
+/// it must be executable and start like a program (ELF or #!).
+#[cfg(unix)]
+pub fn runnable(path: &Path) -> Option<Runnable> {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let m = std::fs::metadata(path).ok()?;
+    if !m.is_file() || m.permissions().mode() & 0o111 == 0 {
+        return None;
+    }
+    let mut head = [0u8; 4];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    if n >= 4 && head == *b"\x7fELF" {
+        Some(Runnable::Binary)
+    } else if n >= 2 && head[..2] == *b"#!" {
+        Some(Runnable::Script)
+    } else {
+        None
+    }
+}
+
+/// Start a program in its own folder, detached from CircleBack.
+#[cfg(unix)]
+pub fn run(path: &Path) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(path);
+    if let Some(dir) = path.parent() {
+        cmd.current_dir(dir);
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod run_tests {
+    use super::*;
+
+    #[test]
+    fn programs_are_told_from_documents() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("cb-run-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let script = d.join("go.sh");
+        std::fs::write(&script, "#!/bin/sh\ntrue\n").unwrap();
+        let doc = d.join("notes.txt");
+        std::fs::write(&doc, "hello").unwrap();
+        assert_eq!(runnable(&script), None, "not executable yet");
+        for p in [&script, &doc] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(runnable(&script), Some(Runnable::Script));
+        assert_eq!(runnable(&doc), None, "executable text without #! stays a document");
+        assert_eq!(runnable(Path::new("/bin/sh")), Some(Runnable::Binary));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
