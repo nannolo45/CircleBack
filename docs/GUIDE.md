@@ -1,0 +1,588 @@
+# CircleBack user guide
+
+CircleBack is a fast file manager built around **Miller columns**: every folder you
+open appears as a new column to the right, so you always see where you are and
+where you came from. Everything can be done from the keyboard, and the mouse works
+the way you expect.
+
+You can open this guide from **⋯ → User guide**, or from **Settings (F1) → Help and
+guide**. A copy (`GUIDE.md`) also comes in the download zip.
+
+Contents
+
+1. [The window](#1-the-window)
+2. [Moving around](#2-moving-around), including the sidebar from the keyboard
+   - [The command palette (Ctrl+K)](#2b-the-command-palette-ctrlk)
+3. [Columns, Details and Thumbnails layouts](#3-columns-details-and-thumbnails-layouts)
+4. [Sorting, including sorting within a sort](#4-sorting)
+5. [Filtering and searching](#5-filtering-and-searching)
+6. [Full-screen preview (Space)](#6-full-screen-preview-space)
+7. [Split view](#7-split-view)
+8. [Tabs and saved views](#8-tabs-and-saved-views)
+9. [Right-click menus, folder colors and special folders](#9-right-click-menus-folder-colors-and-special-folders)
+10. [Copying, moving and drag and drop](#10-copying-moving-and-drag-and-drop)
+    - [Undo (Ctrl+Z)](#undo-ctrlz)
+    - [The operations panel](#the-operations-panel)
+    - [Selecting without the mouse](#selecting-without-the-mouse)
+    - [Renaming many files at once](#renaming-many-files-at-once)
+    - [Recent, Starred, git, info and terminal](#10b-recent-starred-git-info-and-terminal)
+11. [Settings and keyboard shortcuts](#11-settings-and-keyboard-shortcuts)
+12. [All default shortcuts](#12-all-default-shortcuts)
+
+---
+
+## 1. The window
+
+![The main window](img/01-columns.png)
+
+- **Title bar:** your tabs, a **+** for a new tab, and the window buttons.
+- **Top bar:** Back, Forward and Up; the **path box**, which is also the search box
+  and the command line (see below); the Sort button; the layouts (Columns, Details,
+  Thumbnails); split view; the preview pane; and the **⋯** menu. Choose what it shows
+  in **Settings → Top bar**.
+- **Action bar** (above the files): New folder, and Cut, Copy, Paste, Rename, Delete
+  and Star for what is selected, with words next to the icons.
+- **Settings:** the cog at the bottom of the sidebar (or F1).
+
+### The path box: path, search and commands
+
+![Typing / in the path box lists folders](img/27-omnibox.png)
+
+The path box shows where you are; click a part to jump there. It also does three
+other jobs, depending on what you type into it:
+
+- **Words:** click the empty part (or press **Ctrl+F**, or just start typing in the
+  files) and type. The folder is filtered as you type; **Enter** searches all
+  subfolders.
+- **A path:** start with **/** (or `C:`, `\\server`, `~`, `smb://`). The path box
+  turns into a path editor with folder suggestions; **Tab** completes, **Enter** goes
+  there. On Windows a lone **/** starts from the folder you are in. **Ctrl+L** opens
+  it directly.
+- **A command:** start with **>** to get the command palette (the same as
+  **Ctrl+K**): every action, sort, filter, place and setting.
+
+Prefer a separate search box? Tick **Separate search box** in **Settings → Top bar**.
+- **Sidebar:** Home, your Favorites (Desktop, Documents, Downloads, Pictures, Music,
+  Videos and any folder you pin), saved views and drives with their free space.
+  Under the drives come your cloud and sync folders (MEGA, OneDrive, Dropbox,
+  Google Drive and others that Windows or Explorer knows about).
+- **Columns:** each open folder. Folders show how many items they hold; the open
+  path stays highlighted in the accent color.
+- **Preview pane** (right): a picture, the first page of a PDF, the start of a text
+  file, or a summary of the selection, with dates and location underneath. Turn it
+  on and off with the toolbar button or **Alt+P**.
+- **Status bar:** item counts, selection size, the active filter, progress of file
+  operations and free space.
+
+## 2. Moving around
+
+| Do this | Keys |
+|---|---|
+| Move the selection | Up / Down, Page Up / Page Down, Home / End |
+| Open a folder or file | Right opens a folder, Enter opens either (double-click with the mouse) |
+| Close the folder and go back a level | Left or Backspace |
+| Go to the sidebar | Left in the first column, or Alt+Left (Alt+1) |
+| Go to the top bar / bottom bar | Alt+Up / Alt+Down (see below) |
+| Back / Forward | Ctrl+Left / Ctrl+Right, or the mouse's side buttons |
+| Up one level | Ctrl+Up |
+| Type a path | Ctrl+L (the whole path is selected, so just type) |
+| Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
+
+Folders open as soon as you select them, so you can browse a tree just with Up,
+Down, Left and Right. Left closes the folder you are in and puts you back on it in
+the parent column.
+
+**The sidebar from the keyboard.** Press **Left** in the first column (or **Alt+Left**
+anywhere) and a ring appears on the sidebar entry for the current folder. Then:
+
+| Key | In the sidebar |
+|---|---|
+| Up / Down, Page Up / Page Down, Home / End | Move between Home, Favorites, saved views and drives |
+| A letter | Jump to the next entry starting with it |
+| Enter, Right or Space | Open it (a folder, or apply a saved view) |
+| Delete | Remove a pinned favorite |
+| Esc, Tab, Alt+Left or Alt+Right | Back to the files |
+| Alt+Up | To the top bar |
+
+![The sidebar with the keyboard ring on Pictures](img/11-sidebar.png)
+
+**The edges of the window (Alt+arrows).** Think of the window as the files in the
+middle and the bars around them. Hold **Alt** and press an arrow to jump to the
+edge on that side:
+
+| Keys | Goes to |
+|---|---|
+| Alt+Left | the sidebar |
+| Alt+Up | the top bar: tabs, Back/Forward/Up, the path, the file buttons, the layout switch, split view, preview, **⋯** and search |
+| Alt+Down | the bottom bar: the F-key bar in split view, the operations panel's Pause and Cancel, selection mode |
+| Alt+Right | back to the files |
+
+On a bar, **Left / Right** (or Tab) move between its items, **Enter** or **Space**
+presses the one with the ring, and **Esc** (or Down from the top bar, Up from the
+bottom bar) returns to the files. On the path or the search box, Enter starts
+typing there. All four keys can be changed in Settings.
+
+![The top bar with the keyboard ring on Cut](img/17-edges.png)
+
+**Typing a path.** Ctrl+L (or Alt+Up and Enter on the path) turns the path into a text
+box with suggestions underneath: the folders inside what you typed, then recent and
+favorite folders. **Up / Down** choose one, **Tab** completes it (ready for the next
+level), **Enter** goes there. `~` stands for your home folder, and a plain word such
+as `invoices` finds recent folders by name.
+
+![Address bar suggestions](img/16-address-bar.png)
+
+## 2b. The command palette (Ctrl+K)
+
+![The command palette showing sort commands](img/10-palette.png)
+
+**Ctrl+K** (or Shift+F10) opens a search box with every command CircleBack has, each
+with its shortcut. Type a few letters, move with **Up / Down**, press **Enter**. It is
+the keyboard way to reach anything that otherwise lives in a menu:
+
+- **Selection:** open, open with, full-screen preview, rename, delete, copy path,
+  compress, extract, properties, folder colors, add to Favorites, open in Terminal.
+- **Sort:** sort this folder by name, date, type or size, add *then by* levels,
+  clear them, or use the sort for all folders.
+- **Filter:** only folders, files, pictures, documents, videos, music or archives;
+  changed today, this week or this month; larger than 100 MB; clear the filter.
+- **Go to:** every favorite, drive and saved view; back, forward, parent, type a path.
+- **View:** layouts, preview pane, split view, hidden files, fields, theme, accent color.
+- **Tabs and app:** new, close and switch tabs; settings; this guide.
+
+Try `sort date`, `only pict`, `color red`, `theme light` or `downl`.
+
+## 3. Columns, Details and Thumbnails layouts
+
+![Details layout, sorted by date and then by type](img/02-details.png)
+
+- **Columns** (Ctrl+1) is the Miller-column layout.
+- **Details** (Ctrl+2) is one folder as a table, like Windows Explorer.
+- **Thumbnails** (Ctrl+3) is one folder as a grid of big pictures (see below).
+
+Each layout can show extra fields next to names: Date modified, Date created, Type
+and Size. Pick them in **⋯ → Fields**. Columns and Details remember their own set.
+
+**Column widths.** Drag the line between two columns to make a column wider or
+narrower; the row of columns grows and scrolls sideways when it no longer fits.
+Hold **Shift** while dragging to resize every column at once. From the keyboard,
+**Ctrl+Shift+Right** and **Ctrl+Shift+Left** widen and narrow the column you are in.
+To fit a column snugly around its names and data, press **Ctrl+Shift+W**
+(**Ctrl+Shift+A** fits all columns) or double-click its divider (**Shift+double-click**
+for all columns). **Reset column widths** in the command palette goes back to the
+automatic width. Inside a column, the name gets only as wide as the longest name on screen;
+date, size and the arrow follow it, and any extra width stays empty at the end.
+Columns you haven't resized wrap around their names and data on their own (up to a limit); a
+name that still doesn't fit ends with "…", and in a very narrow column the date
+and size step aside for the name. In Details,
+drag the left edge of a column title (Date modified, Type, Size); the Name column
+takes the rest. CircleBack remembers all of these after a restart: a column you
+resized keeps its width whenever that folder is open again. The window's size,
+position and maximized state are remembered too.
+
+### Thumbnails
+
+![Thumbnails layout](img/22-thumbnails.png)
+
+Images and PDFs show a picture of themselves without pressing Space:
+
+- In **Columns** and **Details**, a picture replaces the icon of every image and
+  PDF. Make the rows taller to make the pictures bigger: **Ctrl+mouse wheel** or
+  **Ctrl+Plus / Ctrl+Minus** over the files, or **Row height** in **Settings (F1) →
+  General → Thumbnails**. Turn the pictures off there too.
+
+![Columns with taller rows](img/26-big-rows.png)
+
+- The **Thumbnails** layout (Ctrl+3, or the grid button in the toolbar) shows big
+  ones. On Windows, videos, Office files and RAW photos get thumbnails too, when
+  Windows can make them.
+- **Change the size** with **Ctrl+mouse wheel**, **Ctrl+Plus / Ctrl+Minus**, or the
+  **Size** slider above the grid (also in Settings). The same keys change the row
+  height in Columns and Details.
+- Arrows move through the grid: Left/Right one item, Up/Down one row. Enter opens,
+  Backspace goes to the parent folder. Everything else (selecting, copying, the
+  right-click menu, drag and drop) works as in the other layouts.
+
+Pictures are made in the background, a few at a time, starting with what is on
+screen, and kept for as long as you scroll around, so big folders stay quick.
+
+## 4. Sorting
+
+![The sort menu (Ctrl+Shift+S)](img/23-sort-menu.png)
+
+The **Sort** button in the top bar always shows the current order and its
+direction (**Sort: Name ↑**; **+1** or **+2** means there are further levels).
+Click it, or press **Ctrl+Shift+S** from anywhere, to open the sort menu.
+
+**Order** at the top is the chain of levels, built like a sentence: *Date created,
+newest first, then Type, A to Z*. Each level is a pill:
+
+- **Click a pill** to flip its direction (the arrow shows which way it goes).
+- **×** on a pill removes that level.
+- **Drag a pill** left or right to change which level comes first.
+- **+ then by** adds another level (up to three).
+
+**Sort by** below lists the fields. The current one is ticked and shows its
+direction. Every line has a letter:
+
+| Key in the sort menu | Does |
+|---|---|
+| N / D / C / T / S | Sort by Name / Date modified / Date created / Type / Size (again: reverse) |
+| Shift+N / D / C / T / S | Add that field as the next level ("then by") |
+| Left / Right | Pick a pill in the chain |
+| Space or Enter | Flip the picked pill |
+| Shift+Left / Shift+Right | Move the picked pill earlier or later |
+| Delete or Backspace | Remove the picked pill |
+| A | Use this order for all folders |
+| G | Switch the setting below |
+| Up/Down, Esc | Move through the list, close |
+
+The toolbar button is also reachable from the keyboard: **Alt+Up** goes to the top
+bar, then Left/Right to the button and Enter.
+
+**This folder only, or all folders?** By default sorting belongs to a folder: when
+you sort a folder, only that folder changes, and CircleBack remembers it the next
+time you open it. Folders you never sorted use the default order. If you'd rather
+have one order everywhere, choose **Settings (F1) → General → Sorting → All
+folders** (or press G in the sort menu). Then any change of sort applies to every
+folder.
+
+![Settings, General page](img/24-settings-general.png)
+
+- **Change the sort:** the Sort button or Ctrl+Shift+S as above; right-click empty
+  space in a column (or open **⋯**) and use **Sort by**; or in Details click a
+  column title. Clicking the same title again
+  flips the direction. Names and types start A to Z, dates newest first, sizes
+  largest first.
+- **Sort within a sort:** the chain in the sort menu, as above; or in **Sort by →
+  Then by**; or **Shift+click** another column title in Details. Example: *Date modified, then
+  Type* groups files by the day they changed and orders each day by type. When a
+  date is followed by another level it is compared by day, so the next level has
+  something to work with. Column titles show small numbers (1, 2, 3) for the levels.
+  Click a level again to flip it; right-click it in the menu (or use **Clear further
+  levels**) to drop it.
+- **Use for all folders:** in **Sort by**, makes this folder's order the default and
+  forgets the per-folder choices.
+
+**Keys:** Ctrl+Shift+S opens the sort menu. Ctrl+Shift+1 sorts by name, Ctrl+Shift+2
+by date, Ctrl+Shift+3 by type, Ctrl+Shift+4 by size; pressing it again reverses the
+order. The palette (Ctrl+K,
+type `sort` or `then by`) does everything else.
+
+Folders are always listed before files.
+
+## 5. Filtering and searching
+
+![Filtering a folder with ext:rs](img/04-filter.png)
+
+**Filter the folder you're in:** just start typing. Only matching items stay, and
+the filter shows at the top of the column and in the status bar. Backspace removes
+letters; Esc clears it. Ctrl+F puts the cursor in the search box, which does the
+same.
+
+**Search subfolders:** press **Enter** in the search box (or in a column where
+nothing matches what you typed). The results open in a **new tab** (the tab shows the
+search words), so the folder you were in stays as it was. Results stream in while
+CircleBack walks the folders, and the best ones are kept at the top:
+
+1. names that are exactly what you typed (with or without the extension),
+2. names that start with it,
+3. names with a word that starts with it,
+4. names that merely contain it,
+
+and within each, **folders before files** and shallow before deep. So typing
+`tomma` puts a folder called *tomma* first, even when it was found after hundreds of
+*tommaso…* files.
+
+![Search results in their own tab, grouped by type](img/15-search-tab.png)
+
+Above the results, **Sort** switches between Best match, Name, Type, Date and Size
+(click again to reverse; the Ctrl+Shift+1…4 sort keys work too, Ctrl+Shift+0 for
+best match) and **Group** splits them into sections by type (Folders, Images,
+Documents…) or by date (Today, Yesterday, Earlier this week…); **Ctrl+G** cycles
+the groups. Up/Down move through the results and the preview follows, **Enter**
+goes to the item in its folder (the tab becomes that folder), **Ctrl+Enter** opens
+it, **Esc** closes the search tab. Typing more refines the search. Turn off
+"Open searches in a new tab" in the **⋯** menu to search in place instead.
+
+**Search everywhere:** press **Ctrl+Shift+F**. A large search bar opens over the
+window and shows the best results while you type, searching your own folders first
+and then every drive. The chips under it add quick filters (Folders, Documents,
+Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
+**Up / Down** choose, **Enter** shows the item in its folder in a new tab,
+**Ctrl+Enter** opens it, **Shift+Enter** opens all the results in a tab (with sorting
+and groups), **Esc** closes.
+
+![Searching everywhere](img/09-global.png)
+
+**Smart filters** work in both the filter and searches, and can be combined with
+words:
+
+| Filter | Meaning |
+|---|---|
+| `report 2026` | names containing both words |
+| `ext:pdf` or `ext:jpg,png` | by extension |
+| `type:image` | also `video`, `audio`, `doc`, `code`, `archive`, `program`, `folder`, `file` |
+| `size:>10MB` | also `<`, `>=`, `<=`, `=`; units B, KB, MB, GB |
+| `date:today` | also `yesterday`, `week`, `month`, `year`, `2026`, `2026-11`, `2026-11-30` |
+
+## 6. Full-screen preview (Space)
+
+![A PDF in the full-screen preview](img/06-quicklook.png)
+
+Select a file and press **Space**. Pictures, PDFs (all pages, the first 40 at most)
+and text files open over the window.
+
+- **Up / Down** (or Left / Right) show the next or previous item.
+- **Ctrl + mouse wheel** or the **+ / −** buttons zoom.
+- **Enter** opens the file in its usual app.
+- **Space**, **Esc** or a click outside closes the preview.
+
+The preview pane on the right shows the first page of a PDF too.
+
+## 7. Split view
+
+![Two panes side by side](img/03-split.png)
+
+**Ctrl+Shift+E** (or the toolbar button) shows two folders side by side. **Tab**
+switches between the panes, and the F-key bar at the bottom works on the active one:
+
+| Key | Action |
+|---|---|
+| F2 | Rename |
+| F5 | Copy the selection to the other pane |
+| F6 | Move the selection to the other pane |
+| F7 | New folder |
+| F8 | Delete |
+
+Right-click a folder and choose **Open in other pane** to send it across.
+
+## 8. Tabs and saved views
+
+- **Ctrl+T** opens a new tab, **Ctrl+W** closes it, **Ctrl+Tab** / **Ctrl+Shift+Tab**
+  switch. Right-click a folder → **Open in new tab**.
+- **Saved views** (sidebar or **⋯ → Save current view**) remember the layout, the
+  fields, the sort order, hidden files and your open tabs. Click a view to go back to
+  it. Right-click a view to rename it, delete it, or **open it at startup**. Without a
+  startup view, CircleBack reopens the tabs you had last time.
+
+## 9. Right-click menus, folder colors and special folders
+
+![The right-click menu with folder colors](img/07-menu.png)
+
+Right-click an item for: Open, Open with, Open in new tab, Open in other pane, Add to
+Favorites, Open in system Explorer, Open in Terminal, **Folder color**, Compress to
+ZIP file, Extract here (for .zip files), Cut, Copy, Paste, Copy path, Rename, Delete,
+New folder and Properties. **Show more options** (or Shift+right-click) opens the full
+Windows menu with everything your other apps add (7-Zip, Send to, ...).
+
+Right-click empty space in a column (there is always some below the last item and at
+the sides of each row) for: Paste, New folder or text document, Sort by, Refresh, Open
+in Terminal, Copy path and Properties.
+
+**Folder colors:** right-click one or more folders → **Folder color**, then pick one
+of eight colors, or **No color** to go back.
+
+**Special folders:** Desktop, Documents, Downloads, Pictures, Music and Videos have
+their own icons, wherever Windows keeps them (OneDrive included).
+
+## 10. Copying, moving and drag and drop
+
+- **Ctrl+C / Ctrl+X / Ctrl+V** use the Windows clipboard, so you can copy in
+  CircleBack and paste in Explorer, and the other way round.
+- **Drag** files onto a folder or a column to move them (copy when the target is on
+  another drive). Hold **Ctrl** to copy, **Shift** to move. You can also drag files
+  out to Explorer, the desktop or other apps, and drop files in from them.
+- **Delete** sends to the Recycle Bin; **Shift+Delete** deletes permanently after
+  asking.
+- Copies and moves run in the background in the operations panel (below).
+
+### Undo (Ctrl+Z)
+
+**Ctrl+Z** reverses the last file operation: a copy (the copies go to the Recycle
+Bin), a move (the items go back), a rename or batch rename, a new folder or file,
+compress and extract, and a delete to the Recycle Bin (the items come back). Press it
+again to go further back; CircleBack remembers the last 100 operations while it is
+open. A permanent delete (Shift+Delete) can't be undone, which is why it asks first.
+The command palette shows what Ctrl+Z will undo ("Undo move of 3 items").
+
+### The operations panel
+
+![The operations panel asking about a file that already exists](img/13-operations.png)
+
+While a copy or move runs, a panel above the status bar shows each job with a
+progress bar, speed and time left. **Pause** and **Resume** hold a job between
+files and blocks; **Cancel** stops it and removes a half-copied file. More jobs wait
+their turn underneath.
+
+When a name already exists, the job stops and asks once, showing both items with
+their sizes and dates (the newer one is marked):
+
+| Key | Choice |
+|---|---|
+| R | **Replace** (the existing item goes to the Recycle Bin, so Ctrl+Z brings it back) |
+| K | **Keep both** (the new one becomes "name - Copy") |
+| S | **Skip** |
+| A | Tick **Apply to all**, for every other clash in this job |
+| Shift+R / Shift+K / Shift+S | The choice, for all clashes at once |
+| Esc | Cancel the job |
+
+Copying into the same folder always keeps both.
+
+### Selecting without the mouse
+
+![Selection mode: marked items are filled, the cursor is an outline](img/14-selection.png)
+
+- **Ctrl+Space** marks or unmarks the item under the cursor; **Insert** marks it
+  and moves down (like Total Commander).
+- **Ctrl+M** turns on **selection mode**: the arrows move an outlined cursor without
+  changing the selection, **Space** marks or unmarks, and a click marks instead of
+  replacing the selection. The status bar shows SELECTION MODE; **Esc** or Ctrl+M
+  leaves it.
+- **Ctrl+S** selects by pattern: `*.jpg`, several at once (`*.jpg *.png`), `?` for
+  one character, or plain text to match part of the name. Tick "Add to the current
+  selection" to combine patterns.
+- **Ctrl+Shift+I** inverts the selection.
+
+### Renaming many files at once
+
+![Batch rename with a template](img/12-batch-rename.png)
+
+Select several items and press **F2**. **Ctrl+Tab** switches between the two modes:
+
+- **Find and replace:** replace text in every name (tick Match case if needed).
+- **Template and numbers:** build names from `{name}` (the old name), `{ext}`,
+  `{date}` (date modified, as 2026-12-07) and `#` for a number: `###` pads to three
+  digits. "Rome ##" gives Rome 01.jpg, Rome 02.jpg… Start at sets the first number;
+  "Keep the extension" leaves the extensions alone.
+
+The list shows every old and new name before anything happens, with problems in red
+(a name used twice, an empty name, a character Windows doesn't allow). Enter
+renames; names can be swapped safely, and Ctrl+Z puts them all back.
+
+## 10b. Recent, Starred, git, info and terminal
+
+**Recent** (in the sidebar under Home) lists the files you opened from CircleBack and
+the folders you spent time in, newest first and grouped by day. **Starred** lists
+everything you starred: press **Ctrl+D** (or right-click → Star) on any file or
+folder; starred items carry a small gold star on their icon. Both open like search
+results, so sorting and groups work there too.
+
+![Starred items](img/20-starred.png)
+
+**Git status.** Inside a git repository, icons get a dot: orange for changed files
+(and folders with changes inside), green for added, a green ring for new files git
+doesn't track yet, red for conflicts and deletions. Hover over the dot for the
+details. It needs git to be installed; turn it off in the **⋯** menu.
+
+![Git dots on changed files](img/21-git.png)
+
+**Info panel (F11).** The preview pane always lists what it knows about the item;
+F11 makes it an info panel with a small preview and all the details: picture size,
+date taken, camera, lens, exposure, focal length and GPS position for photos; title,
+artist, album, year, track, length and quality for music (MP3, FLAC, OGG, M4A, WAV
+and more). F11 again brings back the big preview.
+
+![The info panel for a photo](img/19-info.png)
+
+**Terminal (F4).** A terminal opens under the files (PowerShell on Windows, your
+shell elsewhere) in the folder you are in, and follows you as you move around
+(untick "Follow folder" to stop that). Click in it or press F4 to type; everything
+you type goes to the shell. **F4** hides it again when it has the keyboard; Alt+arrows
+or a click elsewhere go back to the files. Scroll with the mouse wheel to see
+earlier output. Ctrl+L is now the key for typing a path.
+
+![The terminal following the folder](img/18-terminal.png)
+
+**Network shares.** Type `\\server\share` (or `smb://server/share`) in the path bar to
+open a shared folder like any other; `\\server` alone lists its shared folders.
+Windows' own sign-in is used, so a share that asks for a password works once Windows
+knows it (open it once in Explorer or with `net use`).
+
+## 11. Settings and keyboard shortcuts
+
+![Settings: keyboard shortcuts](img/08-settings.png)
+
+Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bottom of the sidebar, or **⋯ → Settings and shortcuts**. Esc or the **×** closes it.
+
+- **General:** on Windows, CircleBack as the default file manager (see below); whether sorting applies to one folder or all folders, thumbnails
+  (small pictures in the lists, size in the Thumbnails layout), hidden files, git
+  status, searches in a new tab, and whether the terminal follows the folder.
+- **Top bar:** choose what the top bar shows and in what order. Tick or untick
+  each item (Back/Forward/Parent, path, file buttons, layouts, Sort, Split, Preview,
+  and extras such as Info panel, Terminal, Star, Hidden files and Settings). Drag a
+  row by its handle, or use **Up/Down** (Alt+Up/Down moves the picked row).
+  **Reset the top bar** goes back to the default. Right-clicking an empty part of
+  the top bar opens this page.
+
+  ![Settings, Top bar page](img/25-top-bar.png)
+- **Keyboard shortcuts:** every command and its keys. Click **+** and press the new
+  key combination to add one (Esc cancels). Click a key to remove it. **Reset**
+  restores one command; **Reset all** restores everything. If a key already belongs
+  to another command, it moves to the new one and the status bar says so. Plain
+  letters need Ctrl or Alt, so typing to filter keeps working.
+- The list at the bottom shows the few keys that can't be changed (arrows, Enter,
+  Esc, Backspace, Tab, typing, and Ctrl+C/X/V).
+- **Help and guide:** a link to this guide and some quick tips.
+
+Ctrl+Tab moves between the pages.
+
+**Install and pin to the taskbar (Windows):** CircleBack runs straight from the
+download, but Windows only offers **Pin to taskbar** for apps in the Start menu. In
+**Settings → General**, click **Install for this user**: CircleBack copies itself to
+`%LOCALAPPDATA%\Programs\CircleBack` (no administrator rights), adds a Start menu
+shortcut and restarts from there. Then open Start, find CircleBack, right-click it and
+choose **Pin to taskbar**. You can delete the downloaded folder afterwards. If
+something goes wrong at startup, CircleBack writes `%LOCALAPPDATA%\CircleBack\circleback.log`.
+
+**Default file manager (Windows):** at the top of the **General** page of Settings, tick
+**Open folders in CircleBack instead of File Explorer**. Folders you open from the
+desktop, shortcuts and other programs, and **Win+E**, then open in CircleBack. Only
+your own account is changed (no administrator rights needed). Untick it to go back to
+File Explorer; if you move CircleBack.exe to another folder, tick it again. Special
+places such as Control Panel and the Recycle Bin still open in Explorer.
+
+Look and feel lives in the **⋯** menu: theme (dark, light or match Windows), accent
+color, hidden files, fields, and whether the tabs sit in the title bar (turn it off
+to get the standard Windows title bar with Snap Layouts).
+
+## 12. All default shortcuts
+
+| Action | Default keys |
+|---|---|
+| Command palette | Ctrl+K, Shift+F10 |
+| Search / filter this folder | Ctrl+F |
+| Search everywhere | Ctrl+Shift+F |
+| Full-screen preview | Space |
+| Type a path | Ctrl+L |
+| Terminal panel | F4 |
+| Info panel | F11 |
+| Star / unstar | Ctrl+D |
+| Back / Forward / Parent | Ctrl+Left / Ctrl+Right / Ctrl+Up |
+| Sidebar / top bar / bottom bar / files | Alt+Left / Alt+Up / Alt+Down / Alt+Right |
+| Refresh | Ctrl+R, F5 |
+| New tab / Close tab | Ctrl+T / Ctrl+W |
+| Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Split view on/off | Ctrl+Shift+E |
+| Copy / Move to other pane | F5 / F6 (split view) |
+| Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
+| Wider / narrower column | Ctrl+Shift+Right / Ctrl+Shift+Left |
+| Fit column / all columns to content | Ctrl+Shift+W / Ctrl+Shift+A |
+| Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |
+| Preview pane on/off | Alt+P |
+| Show hidden files | Ctrl+H |
+| Select all | Ctrl+A |
+| Rename | F2 |
+| Delete / Delete permanently | Delete or F8 / Shift+Delete |
+| New folder | Ctrl+Shift+N, F7 |
+| Copy path | Ctrl+Shift+C |
+| Undo last file operation | Ctrl+Z |
+| Mark item / mark and move down | Ctrl+Space / Insert |
+| Selection mode | Ctrl+M |
+| Select by pattern / invert selection | Ctrl+S / Ctrl+Shift+I |
+| Batch rename | F2 with several items selected |
+| Sort menu | Ctrl+Shift+S |
+| Sort by name / date / type / size | Ctrl+Shift+1 / 2 / 3 / 4 |
+| Settings | F1, Ctrl+, |
+
+All of these can be changed in Settings.

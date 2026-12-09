@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Entry {
     pub name: String,
     /// Lowercased name, cached for filtering.
@@ -16,6 +16,7 @@ pub struct Entry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub created: Option<SystemTime>,
     pub hidden: bool,
 }
 
@@ -38,6 +39,9 @@ pub fn display_name(p: &Path) -> String {
     if p.as_os_str().is_empty() {
         return "This PC".to_owned();
     }
+    if let Some(name) = drive_name(p) {
+        return name;
+    }
     match p.file_name() {
         Some(n) => n.to_string_lossy().into_owned(),
         None => {
@@ -57,6 +61,15 @@ pub fn parent(p: &Path) -> Option<PathBuf> {
     if is_root(p) {
         return None;
     }
+    // Network places: \\server\share's parent is \\server (its list of shares).
+    if let Some(server) = unc_server(p) {
+        if is_unc_server(p) {
+            return None;
+        }
+        if p.parent().is_none() {
+            return Some(PathBuf::from(format!(r"\\{server}")));
+        }
+    }
     match p.parent() {
         Some(par) => Some(par.to_path_buf()),
         None => Some(root()),
@@ -75,16 +88,67 @@ pub fn ancestors_from_root(p: &Path) -> Vec<PathBuf> {
     chain
 }
 
+/// The entry for one path (None when it no longer exists).
+pub fn entry_of(path: &Path) -> Option<Entry> {
+    let meta = fs::metadata(path).ok()?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let is_dir = meta.is_dir();
+    Some(Entry {
+        name_lower: name.to_lowercase(),
+        hidden: is_hidden(&name, Some(&meta)),
+        name,
+        path: path.to_path_buf(),
+        is_dir,
+        size: if is_dir { 0 } else { meta.len() },
+        modified: meta.modified().ok(),
+        created: meta.created().ok(),
+    })
+}
+
 pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
+    list_dir_at(path, true)
+}
+
+fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
     if path.as_os_str().is_empty() {
         return Ok(list_drives());
     }
+    if is_unc_server(path) {
+        return list_shares(path);
+    }
     let mut out = Vec::new();
-    for de in fs::read_dir(path)? {
+    let rd = match fs::read_dir(path) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            // Old Windows compatibility junctions ("My Documents",
+            // "Application Data", ...) refuse listing but point at a real
+            // folder: show that folder instead.
+            if let Some(target) = fs::read_link(path).ok().filter(|_| follow) {
+                let target = if target.is_relative() { path.parent().map(|p| p.join(&target)).unwrap_or(target) } else { target };
+                if target != path {
+                    if let Ok(v) = list_dir_at(&target, false) {
+                        return Ok(v);
+                    }
+                }
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Access denied: this folder is protected by Windows (it needs administrator rights)",
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    for de in rd {
         let Ok(de) = de else { continue };
         let name = de.file_name().to_string_lossy().into_owned();
         let ft = de.file_type().ok();
         let mut meta = de.metadata().ok();
+        // Hidden/system flags belong to the link itself, not its target.
+        let own_hidden = is_hidden(&name, meta.as_ref());
+        if is_protected(meta.as_ref()) {
+            // Hidden system junctions: Explorer never shows them either.
+            continue;
+        }
         let is_symlink = ft.map(|t| t.is_symlink()).unwrap_or(false);
         if is_symlink {
             // Follow links so symlinked/junction directories behave like directories.
@@ -99,7 +163,8 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
             meta.as_ref().map(|m| m.len()).unwrap_or(0)
         };
         let modified = meta.as_ref().and_then(|m| m.modified().ok());
-        let hidden = is_hidden(&name, meta.as_ref());
+        let created = meta.as_ref().and_then(|m| m.created().ok());
+        let hidden = own_hidden || is_hidden(&name, meta.as_ref());
         out.push(Entry {
             name_lower: name.to_lowercase(),
             name,
@@ -107,6 +172,7 @@ pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
             is_dir,
             size,
             modified,
+            created,
             hidden,
         });
     }
@@ -123,19 +189,49 @@ fn is_hidden(_name: &str, meta: Option<&fs::Metadata>) -> bool {
         .unwrap_or(false)
 }
 
+/// A hidden + system reparse point, like the old "My Documents" or
+/// "Application Data" junctions Windows keeps for compatibility.
+#[cfg(windows)]
+fn is_protected(meta: Option<&fs::Metadata>) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    const REPARSE: u32 = 0x400;
+    meta.is_some_and(|m| m.file_attributes() & (HIDDEN | SYSTEM | REPARSE) == HIDDEN | SYSTEM | REPARSE)
+}
+
+#[cfg(not(windows))]
+fn is_protected(_meta: Option<&fs::Metadata>) -> bool {
+    false
+}
+
 #[cfg(not(windows))]
 fn is_hidden(name: &str, _meta: Option<&fs::Metadata>) -> bool {
     name.starts_with('.')
 }
 
+#[cfg(windows)]
+fn logical_drives() -> u32 {
+    unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() }
+}
+
+#[cfg(not(windows))]
+fn logical_drives() -> u32 {
+    0
+}
+
 fn list_drives() -> Vec<Entry> {
     let mut out = Vec::new();
     if cfg!(windows) {
+        let mask = logical_drives();
         for letter in b'A'..=b'Z' {
             let root = format!("{}:\\", letter as char);
             let p = PathBuf::from(&root);
-            if fs::metadata(&p).is_ok() {
-                let name = format!("{}:", letter as char);
+            // Letters Windows knows (local, mapped, network, virtual), that
+            // answer: an empty card reader or a dead network drive is left out.
+            let known = mask == 0 || mask & (1 << (letter - b'A')) != 0;
+            if known && fs::metadata(&p).is_ok() {
+                let name = drive_name(&p).unwrap_or_else(|| format!("{}:", letter as char));
                 out.push(Entry {
                     name_lower: name.to_lowercase(),
                     name,
@@ -143,6 +239,7 @@ fn list_drives() -> Vec<Entry> {
                     is_dir: true,
                     size: 0,
                     modified: None,
+                    created: None,
                     hidden: false,
                 });
             }
@@ -230,6 +327,28 @@ pub fn format_time(t: Option<SystemTime>) -> String {
     ts.to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%Y-%m-%d %H:%M")
         .to_string()
+}
+
+/// Compact date for the Miller columns: a time today, "Yesterday",
+/// "Dec 6" this year, "Mar 2024" before.
+pub fn format_short_time(t: Option<SystemTime>) -> String {
+    let Some(t) = t else { return String::new() };
+    let Ok(ts) = jiff::Timestamp::try_from(t) else {
+        return String::new();
+    };
+    let tz = jiff::tz::TimeZone::system();
+    let z = ts.to_zoned_datetime(tz.clone());
+    let today = jiff::ZonedDateTime::now().with_time_zone(tz).date();
+    let d = z.date();
+    if d == today {
+        z.strftime("%H:%M").to_string()
+    } else if today.yesterday().ok() == Some(d) {
+        "Yesterday".to_owned()
+    } else if d.year() == today.year() {
+        z.strftime("%b %-d").to_string()
+    } else {
+        z.strftime("%b %Y").to_string()
+    }
 }
 
 pub fn kind_label(e: &Entry) -> String {
@@ -372,4 +491,149 @@ mod tests {
             );
         }
     }
+}
+
+/// "Windows (C:)" for a drive root on Windows, like Explorer: the volume
+/// label, or the kind of drive when it has none. Cached (labels rarely change).
+pub fn drive_name(p: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        let s = p.to_string_lossy();
+        let b = s.as_bytes();
+        let is_root = (b.len() == 3 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || (b.len() == 2 && b[1] == b':');
+        if !is_root || !b[0].is_ascii_alphabetic() {
+            return None;
+        }
+        let letter = (b[0] as char).to_ascii_uppercase();
+        static CACHE: OnceLock<Mutex<HashMap<char, String>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some(n) = cache.lock().ok()?.get(&letter) {
+            return Some(n.clone());
+        }
+        let name = win_drive_name(letter);
+        cache.lock().ok()?.insert(letter, name.clone());
+        Some(name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = p;
+        None
+    }
+}
+
+#[cfg(windows)]
+fn win_drive_name(letter: char) -> String {
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
+    use windows::core::PCWSTR;
+    let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain(Some(0)).collect();
+    let mut name = [0u16; 261];
+    let label = unsafe { GetVolumeInformationW(PCWSTR(root.as_ptr()), Some(&mut name), None, None, None, None) }
+        .ok()
+        .map(|_| {
+            let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            String::from_utf16_lossy(&name[..n])
+        })
+        .filter(|l| !l.trim().is_empty());
+    let label = label.unwrap_or_else(|| {
+        // DRIVE_REMOVABLE 2, FIXED 3, REMOTE 4, CDROM 5
+        match unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } {
+            2 => "USB Drive".to_owned(),
+            4 => "Network Drive".to_owned(),
+            5 => "CD Drive".to_owned(),
+            _ => "Local Disk".to_owned(),
+        }
+    });
+    format!("{label} ({letter}:)")
+}
+
+/// The server of a network path (\\server or \\server\share\...), on Windows.
+pub fn unc_server(p: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let s = p.to_string_lossy();
+    let rest = s.strip_prefix(r"\\").or_else(|| s.strip_prefix("//"))?;
+    if rest.starts_with('?') || rest.starts_with('.') {
+        return None;
+    }
+    let server = rest.split(['\\', '/']).next().filter(|x| !x.is_empty())?;
+    Some(server.to_owned())
+}
+
+/// Just a server (\\server): its listing is the shared folders.
+pub fn is_unc_server(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    unc_server(p).is_some() && s.trim_end_matches(['\\', '/'])[2..].split(['\\', '/']).count() == 1
+}
+
+/// What was typed in the path bar, made into a path: smb://server/share
+/// becomes \\server\share on Windows.
+pub fn typed_path(t: &str) -> PathBuf {
+    let t = t.trim();
+    if let Some(rest) = t.strip_prefix("smb://").or_else(|| t.strip_prefix("SMB://")) {
+        if cfg!(windows) {
+            return PathBuf::from(format!(r"\\{}", rest.trim_end_matches('/').replace('/', r"\")));
+        }
+        // Linux: a share mounted by the desktop (GVfs).
+        let mut parts = rest.trim_end_matches('/').splitn(3, '/');
+        let (server, share, sub) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next());
+        let uid = std::env::var("UID").ok().or_else(|| {
+            std::process::Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        });
+        if let Some(uid) = uid {
+            let mut p = PathBuf::from(format!("/run/user/{uid}/gvfs/smb-share:server={server},share={share}"));
+            if let Some(sub) = sub {
+                p.push(sub);
+            }
+            return p;
+        }
+    }
+    PathBuf::from(t)
+}
+
+/// The shared folders of a server.
+#[cfg(windows)]
+fn list_shares(p: &Path) -> io::Result<Vec<Entry>> {
+    use windows::Win32::NetworkManagement::NetManagement::{MAX_PREFERRED_LENGTH, NetApiBufferFree};
+    use windows::Win32::Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_SPECIAL};
+    use windows::core::HSTRING;
+    let server = unc_server(p).unwrap_or_default();
+    let (mut buf, mut read, mut total) = (std::ptr::null_mut::<u8>(), 0u32, 0u32);
+    let r = unsafe {
+        NetShareEnum(&HSTRING::from(format!(r"\\{server}")), 1, &mut buf, MAX_PREFERRED_LENGTH, &mut read, &mut total, None)
+    };
+    if r != 0 {
+        return Err(io::Error::other(format!("can't list the shares of {server} (error {r})")));
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let items = std::slice::from_raw_parts(buf as *const SHARE_INFO_1, read as usize);
+        for it in items {
+            // Only folders; not hidden admin shares (C$, IPC$).
+            if it.shi1_type.0 & !STYPE_SPECIAL.0 != 0 || it.shi1_type.0 & STYPE_SPECIAL.0 != 0 {
+                continue;
+            }
+            let name = it.shi1_netname.to_string().unwrap_or_default();
+            if name.ends_with('$') {
+                continue;
+            }
+            out.push(Entry {
+                name_lower: name.to_lowercase(),
+                path: PathBuf::from(format!(r"\\{server}\{name}\")),
+                name,
+                is_dir: true,
+                ..Entry::default()
+            });
+        }
+        let _ = NetApiBufferFree(Some(buf as *const _));
+    }
+    sort_entries(&mut out);
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+fn list_shares(_p: &Path) -> io::Result<Vec<Entry>> {
+    Err(io::Error::other("network servers are listed on Windows only"))
 }

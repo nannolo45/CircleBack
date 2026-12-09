@@ -107,6 +107,11 @@ impl Loader {
         Some(l)
     }
 
+    /// The cached listing, without queueing a load.
+    pub fn peek(&self, path: &Path) -> Option<&Listing> {
+        self.cache.get(path)
+    }
+
     /// Queue a (re)load. The old listing stays visible until the new one arrives.
     pub fn request(&mut self, path: &Path) {
         if self.pending.insert(path.to_path_buf()) {
