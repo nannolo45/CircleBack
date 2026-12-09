@@ -175,6 +175,30 @@ pub fn svg(look: Look, accent: Color32) -> String {
     s + "</svg>\n"
 }
 
+/// An .ico file (PNG images at the usual sizes) of the mark.
+#[cfg(windows)]
+pub fn ico(look: Look, accent: Color32) -> Vec<u8> {
+    let sizes = [16u32, 24, 32, 48, 64, 256];
+    let pngs: Vec<Vec<u8>> = sizes.iter().map(|&px| png(look, accent, px)).collect();
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0, 0, 1, 0]);
+    out.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * sizes.len() as u32;
+    for (px, data) in sizes.iter().zip(&pngs) {
+        let d = if *px >= 256 { 0 } else { *px as u8 };
+        out.extend_from_slice(&[d, d, 0, 0]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset += data.len() as u32;
+    }
+    for d in pngs {
+        out.extend_from_slice(&d);
+    }
+    out
+}
+
 /// A PNG of the mark (for the Windows icon handle).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn png(look: Look, accent: Color32, size: u32) -> Vec<u8> {
@@ -192,6 +216,11 @@ pub fn apply(ctx: &egui::Context, hwnd: Option<isize>, look: Look, accent: Color
     #[cfg(windows)]
     if let Some(h) = hwnd {
         crate::shell::set_window_icons(h, &|px| png(look, accent, px));
+        // A pinned taskbar button and the Start menu show the shortcut's
+        // icon, not the window's: point CircleBack's shortcuts at an .ico in
+        // these colors.
+        let ico = ico(look, accent);
+        std::thread::spawn(move || crate::install::set_shortcut_icons(&ico));
         return;
     }
     let _ = hwnd;

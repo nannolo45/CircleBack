@@ -10254,6 +10254,12 @@ fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
 /// Whether a text box (not just any widget) has the keyboard.
 /// Text on the system clipboard, for Ctrl+V in text boxes.
 fn paste_text() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if let Ok(t) = clipboard_win::get_clipboard_string() {
+            return Some(t);
+        }
+    }
     let t = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
     // GNOME's Wayland has no data-control protocol, and the X11 bridge can
     // miss text copied in Wayland apps: ask wl-paste then.
@@ -10654,6 +10660,18 @@ impl eframe::App for App {
         if let Some(t) = self.copy_text.take() {
             ctx.copy_text(t);
         }
+        // Windows: put copied text on the clipboard ourselves, straight
+        // through Win32 (retrying while another app holds the clipboard),
+        // instead of leaving it to the window layer.
+        #[cfg(windows)]
+        ctx.output_mut(|o| {
+            o.commands.retain(|c| match c {
+                egui::OutputCommand::CopyText(t) => {
+                    clipboard_win::set_clipboard_string(t).is_err()
+                }
+                _ => true,
+            })
+        });
     }
 
     /// Tab switches panes in the split view. Take it before egui uses it to
