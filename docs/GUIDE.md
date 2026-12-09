@@ -101,26 +101,29 @@ anywhere) and a ring appears on the sidebar entry for the current folder. Then:
 | A letter | Jump to the next entry starting with it |
 | Enter, Right or Space | Open it (a folder, or apply a saved view) |
 | Delete | Remove a pinned favorite |
-| Esc, Tab, Alt+Left or Alt+Right | Back to the files |
-| Alt+Up | To the top bar |
+| Esc, Tab or Alt+Right | Back to the files |
+| Alt+Up / Alt+Down | To the top bar / the bottom bar (Settings); the opposite key comes back here |
 
 ![The sidebar with the keyboard ring on Pictures](img/11-sidebar.png)
 
-**The edges of the window (Alt+arrows).** Think of the window as the files in the
-middle and the bars around them. Hold **Alt** and press an arrow to jump to the
-edge on that side:
+**The edges of the window (Alt+arrows).** Think of the window as rows, top to
+bottom: the tabs, the top bar, the action bar, then the sidebar and the files side by
+side, then the bottom bar. Hold **Alt** and press an arrow to move one step that way;
+the opposite arrow always takes you back where you were:
 
 | Keys | Goes to |
 |---|---|
+| Alt+Up | from the files or the sidebar: the top bar (where you were last, else the path). Again: the row above, up to the tabs |
+| Alt+Down | on the top bar: the row below, then back to the files or sidebar you came from. From the files or the sidebar: the bottom bar (under the sidebar it starts on Settings) |
 | Alt+Left | the sidebar |
-| Alt+Up | the top bar: tabs, Back/Forward/Up, the path, the file buttons, the layout switch, split view, preview, **⋯** and search |
-| Alt+Down | the bottom bar: the F-key bar in split view, the operations panel's Pause and Cancel, selection mode |
-| Alt+Right | back to the files |
+| Alt+Right | the files |
 
-On a bar, **Left / Right** (or Tab) move between its items, **Enter** or **Space**
-presses the one with the ring, and **Esc** (or Down from the top bar, Up from the
-bottom bar) returns to the files. On the path or the search box, Enter starts
-typing there. All four keys can be changed in Settings.
+On a bar every item shows a **letter**: press it to go straight there (a tab, a
+button, the path or search box). **Left / Right** (or Tab) move between items,
+**Up / Down** between rows, **Enter** or **Space** presses the one with the ring, and
+**Esc** returns to where you came from. On the path or the search box, Enter starts
+typing there; while typing, Alt+Up goes to the tabs and Alt+Down back to the files.
+All four keys can be changed in Settings.
 
 ![The top bar with the keyboard ring on Cut](img/17-edges.png)
 
@@ -233,12 +236,13 @@ direction. Every line has a letter:
 | Space or Enter | Flip the picked pill |
 | Shift+Left / Shift+Right | Move the picked pill earlier or later |
 | Delete or Backspace | Remove the picked pill |
+| F | Folders first on or off (this folder) |
 | A | Use this order for all folders |
 | G | Switch the setting below |
 | Up/Down, Esc | Move through the list, close |
 
 The toolbar button is also reachable from the keyboard: **Alt+Up** goes to the top
-bar, then Left/Right to the button and Enter.
+bar, then press the letter shown on the Sort button.
 
 **This folder only, or all folders?** By default sorting belongs to a folder: when
 you sort a folder, only that folder changes, and CircleBack remembers it the next
@@ -269,7 +273,10 @@ by date, Ctrl+Shift+3 by type, Ctrl+Shift+4 by size; pressing it again reverses 
 order. The palette (Ctrl+K,
 type `sort` or `then by`) does everything else.
 
-Folders are always listed before files.
+**Folders first:** by default folders come before files, each group in the chosen
+order. Turn **Folders first** off in **Sort by** (or F in the sort menu, or the
+palette) to sort folders in with the files; like the rest of the sort it belongs to
+the folder, and **Settings → General → Sorting → Folders first** sets the default.
 
 ## 5. Filtering and searching
 
@@ -380,6 +387,11 @@ Right-click empty space in a column (there is always some below the last item an
 the sides of each row) for: Paste, New folder or text document, Sort by, Refresh, Open
 in Terminal, Copy path and Properties.
 
+**Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties
+window on Windows. On Linux CircleBack shows its own: type, size (a folder's total is
+counted while you watch), free space, dates, owner, and the permissions, which the
+owner can change there, including **Executable as program**.
+
 **Folder colors:** right-click one or more folders → **Folder color**, then pick one
 of eight colors, or **No color** to go back.
 
@@ -393,7 +405,8 @@ their own icons, wherever Windows keeps them (OneDrive included).
 - **Drag** files onto a folder or a column to move them (copy when the target is on
   another drive). Hold **Ctrl** to copy, **Shift** to move. You can also drag files
   out to Explorer, the desktop or other apps, and drop files in from them.
-- **Delete** sends to the Recycle Bin; **Shift+Delete** deletes permanently after
+- **Delete** sends to the Recycle Bin (the Trash on Linux). On a drive that has no
+  Trash, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
   asking.
 - Copies and moves run in the background in the operations panel (below).
 
@@ -554,9 +567,11 @@ your own account is changed (no administrator rights needed). Untick it to go ba
 File Explorer; if you move CircleBack.exe to another folder, tick it again. Special
 places such as Control Panel and the Recycle Bin still open in Explorer.
 
-Look and feel lives in the **⋯** menu: theme (dark, light or match Windows), accent
+Look and feel lives in the **⋯** menu: theme (dark, light or match the system), accent
 color, hidden files, fields, and whether the tabs sit in the title bar (turn it off
-to get the standard Windows title bar with Snap Layouts).
+to get the standard title bar; on Windows that keeps Snap Layouts).
+**Settings → General → Window** has the same switch and puts the close, minimize
+and maximize buttons on the left or the right.
 
 ## 12. All default shortcuts
 
@@ -571,7 +586,7 @@ to get the standard Windows title bar with Snap Layouts).
 | Info panel | F11 |
 | Star / unstar | Ctrl+D |
 | Back / Forward / Parent | Ctrl+Left / Ctrl+Right / Ctrl+Up |
-| Sidebar / top bar / bottom bar / files | Alt+Left / Alt+Up / Alt+Down / Alt+Right |
+| Sidebar / up a row / down a row / files | Alt+Left / Alt+Up / Alt+Down / Alt+Right |
 | Refresh | Ctrl+R, F5 |
 | New tab / Close tab | Ctrl+T / Ctrl+W |
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
@@ -588,6 +603,7 @@ to get the standard Windows title bar with Snap Layouts).
 | Delete / Delete permanently | Delete or F8 / Shift+Delete |
 | New folder | Ctrl+Shift+N, F7 |
 | Copy path | Ctrl+Shift+C |
+| Properties | Alt+Enter, Ctrl+I |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |
 | Selection mode | Ctrl+M |

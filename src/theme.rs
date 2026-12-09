@@ -967,13 +967,20 @@ pub fn paint_folder(p: &egui::Painter, r: Rect, color: Color32, emblem: Option<G
 /// The CircleBack logo (assets/icon/circleback.svg): a teal folder with a
 /// "go into" chevron, painted on the svg's 64-unit grid scaled into `r`.
 /// Brand colors are fixed so it matches the .exe icon whatever the accent.
+#[allow(dead_code)]
 pub fn paint_logo(p: &egui::Painter, r: Rect) {
+    paint_logo_in(p, r, Color32::from_rgb(0x2e, 0xc4, 0xb6));
+}
+
+/// The logo in another color (the accent): the back flap is a darker shade.
+pub fn paint_logo_in(p: &egui::Painter, r: Rect, color: Color32) {
     let s = r.width().min(r.height()) / 64.0;
     let o = r.center() - vec2(32.0, 32.0) * s;
     let pt = |x: f32, y: f32| o + vec2(x, y) * s;
     let rr = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pt(x0, y0), pt(x1, y1));
-    let back = Color32::from_rgb(0x0f, 0x8f, 0x83);
-    let front = Color32::from_rgb(0x2e, 0xc4, 0xb6);
+    let front = color;
+    let dark = |c: u8| (c as f32 * 0.62) as u8;
+    let back = Color32::from_rgb(dark(color.r()), dark(color.g()), dark(color.b()));
     let ink = Color32::from_rgb(0x0f, 0x11, 0x14);
     let rad = 5.0 * s;
     p.rect_filled(rr(4.0, 10.0, 27.0, 30.0), rad, back);

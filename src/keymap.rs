@@ -120,9 +120,9 @@ impl Command {
         match self {
             Command::Palette => "Command palette (every action, sort and filter)",
             Command::FocusSidebar => "Go to the sidebar (left edge)",
-            Command::FocusTop => "Go to the top bar: tabs, buttons, path, search",
-            Command::FocusBottom => "Go to the bottom bar: operations, F-keys",
-            Command::FocusFiles => "Back to the files",
+            Command::FocusTop => "Up a row: top bar, then tabs (letters jump to items)",
+            Command::FocusBottom => "Down a row: back toward the files, then the bottom bar",
+            Command::FocusFiles => "Go to the files",
             Command::Search => "Search / filter this folder",
             Command::GlobalSearch => "Search everywhere",
             Command::QuickLook => "Full-screen preview",
