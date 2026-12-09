@@ -365,6 +365,8 @@ struct Persisted {
     split_dir: Option<PathBuf>,
     pins: Vec<PathBuf>,
     custom_titlebar: bool,
+    /// Close, minimize and maximize on the left of the title bar.
+    buttons_left: bool,
     /// Searches open in a tab of their own.
     search_new_tab: bool,
     collapsed: Vec<String>,
@@ -398,6 +400,7 @@ impl Default for Persisted {
             split_dir: None,
             pins: Vec::new(),
             custom_titlebar: true,
+            buttons_left: false,
             search_new_tab: true,
             recent_dirs: Vec::new(),
             recent_files: Vec::new(),
@@ -527,6 +530,8 @@ enum Dialog {
     },
     ConfirmDelete {
         paths: Vec<PathBuf>,
+        /// Why the items are not going to the Trash, when that was the plan.
+        no_trash: bool,
     },
     SaveView {
         name: String,
@@ -550,6 +555,107 @@ enum Dialog {
         add: bool,
         focus: bool,
     },
+    #[cfg(not(windows))]
+    Properties(Box<crate::props::Props>),
+}
+
+/// The Properties dialog (Linux; Windows opens the Explorer one).
+#[cfg(not(windows))]
+fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, act: &mut Option<Action>) {
+    use std::sync::atomic::Ordering;
+    ui.heading(&pr.name);
+    ui.add_space(theme::SP_S);
+    let mut mode_change: Option<u32> = None;
+    egui::Grid::new("props").num_columns(2).spacing(vec2(theme::SP_L, 6.0)).show(ui, |ui| {
+        let row = |ui: &mut Ui, k: &str, v: String| {
+            ui.label(RichText::new(k).color(ui.visuals().weak_text_color()));
+            ui.add(egui::Label::new(v).wrap());
+            ui.end_row();
+        };
+        row(ui, "Type", pr.kind.clone());
+        if let Some(t) = &pr.link_target {
+            row(ui, "Link to", t.display().to_string());
+        }
+        row(ui, "Location", pr.path.parent().map(|d| d.display().to_string()).unwrap_or_else(|| "/".into()));
+        match &pr.tally {
+            Some(t) => {
+                let bytes = t.bytes.load(Ordering::Relaxed);
+                let files = t.files.load(Ordering::Relaxed);
+                let folders = t.folders.load(Ordering::Relaxed);
+                let done = t.done.load(Ordering::Relaxed);
+                let n = |v: u64, one: &str, many: &str| format!("{v} {}", if v == 1 { one } else { many });
+                row(
+                    ui,
+                    "Size",
+                    format!(
+                        "{} ({} bytes){}",
+                        fs::format_size(bytes),
+                        bytes,
+                        if done { "" } else { ", counting…" }
+                    ),
+                );
+                row(ui, "Contains", format!("{}, {}", n(files, "file", "files"), n(folders, "folder", "folders")));
+            }
+            None => row(ui, "Size", format!("{} ({} bytes)", fs::format_size(pr.size), pr.size)),
+        }
+        if let Some((free, total)) = pr.free {
+            row(ui, "Free space", format!("{} of {}", fs::format_size(free), fs::format_size(total)));
+        }
+        row(ui, "Modified", fs::format_time(pr.modified));
+        row(ui, "Accessed", fs::format_time(pr.accessed));
+        if pr.created.is_some() {
+            row(ui, "Created", fs::format_time(pr.created));
+        }
+        if !pr.owner.is_empty() {
+            row(ui, "Owner", format!("{} (group {})", pr.owner, pr.group));
+        }
+        if let Some(mode) = pr.mode {
+            ui.label(RichText::new("Permissions").color(ui.visuals().weak_text_color()));
+            ui.vertical(|ui| {
+                ui.label(RichText::new(format!("{}  ({:o})", crate::props::mode_string(mode), mode & 0o777)).monospace());
+                egui::Grid::new("perm-bits").spacing(vec2(theme::SP_M, 2.0)).show(ui, |ui| {
+                    ui.label("");
+                    for h in ["Read", "Write", if pr.is_dir { "Open" } else { "Run" }] {
+                        ui.label(RichText::new(h).size(theme::TEXT_S));
+                    }
+                    ui.end_row();
+                    for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                        ui.label(RichText::new(who).size(theme::TEXT_S));
+                        for bit in [4u32, 2, 1] {
+                            let mask = bit << shift;
+                            let mut on = mode & mask != 0;
+                            let r = ui.add_enabled(pr.can_chmod, egui::Checkbox::without_text(&mut on));
+                            if r.changed() {
+                                mode_change = Some(if on { mode | mask } else { mode & !mask });
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+                if !pr.can_chmod {
+                    ui.label(RichText::new("Only the owner can change these.").size(theme::TEXT_S).color(ui.visuals().weak_text_color()));
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if let Some(m) = mode_change {
+        if let Err(e) = pr.set_mode(m) {
+            pr.error = Some(format!("Could not change permissions: {e}"));
+        }
+    }
+    if let Some(e) = &pr.error {
+        ui.label(RichText::new(e).color(ui.visuals().warn_fg_color));
+    }
+    ui.add_space(theme::SP_S);
+    ui.horizontal(|ui| {
+        if ui.button("Copy path").clicked() {
+            *act = Some(Action::CopyPath(pr.path.clone()));
+        }
+        if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)) {
+            *close = true;
+        }
+    });
 }
 
 /// UI interactions are collected while drawing and applied afterwards, which
@@ -645,6 +751,8 @@ enum Action {
     CopySelectedPaths,
     OpenWith(PathBuf),
     Properties(PathBuf),
+    /// Properties of the selected item, or of the folder in front.
+    PropertiesOfSelection,
     OpenTerminal(PathBuf),
     /// Zip the selection into a new archive next to it.
     Compress,
@@ -826,6 +934,7 @@ pub struct App {
     drawing_focused: bool,
     pins: Vec<PathBuf>,
     custom_titlebar: bool,
+    buttons_left: bool,
     applied_titlebar: bool,
     collapsed: HashSet<String>,
     focus_search: bool,
@@ -965,6 +1074,8 @@ struct General {
     git: bool,
     search_new_tab: bool,
     term_follow: bool,
+    custom_titlebar: bool,
+    buttons_left: bool,
 }
 
 /// Things the top bar can show, in the order the user chose.
@@ -1297,6 +1408,7 @@ impl App {
             path_drop: None,
             path_tab: false,
             custom_titlebar: persisted.custom_titlebar,
+            buttons_left: persisted.buttons_left,
             search_new_tab: persisted.search_new_tab,
             applied_titlebar: persisted.custom_titlebar,
             collapsed: persisted.collapsed.into_iter().collect(),
@@ -1883,7 +1995,16 @@ impl App {
                     self.status = Some((format!("Open with failed: {e}"), true));
                 }
             }
+            Action::PropertiesOfSelection => {
+                let p = self.selected_path().unwrap_or_else(|| self.current_dir());
+                self.apply(Action::Properties(p));
+            }
             Action::Properties(p) => {
+                #[cfg(not(windows))]
+                {
+                    self.dialog = Some(Dialog::Properties(Box::new(crate::props::Props::load(&p, &self.ctx))));
+                }
+                #[cfg(windows)]
                 if let Err(e) = shell::properties(self.hwnd.unwrap_or(0), &p) {
                     self.status = Some((format!("Properties failed: {e}"), true));
                 }
@@ -2330,7 +2451,7 @@ impl App {
                     }
                 }
                 if permanent {
-                    self.dialog = Some(Dialog::ConfirmDelete { paths });
+                    self.dialog = Some(Dialog::ConfirmDelete { paths, no_trash: false });
                 } else {
                     self.select_after_delete(&paths);
                     self.ops.submit(Op::Trash { paths });
@@ -2876,16 +2997,19 @@ impl App {
         let cy = full.center().y;
 
         // Logo: the folder-and-chevron mark, same as the .exe icon.
-        let lc = egui::pos2(full.left() + 20.0, cy);
+        let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
+        let left_buttons = self.custom_titlebar && self.buttons_left;
+        // With the buttons on the left, everything else moves right of them.
+        let (lead, trail) = if left_buttons { (caption_w, 0.0) } else { (0.0, caption_w) };
+        let lc = egui::pos2(full.left() + lead + 20.0, cy);
         crate::theme::paint_logo(&painter, Rect::from_center_size(lc, vec2(18.0, 18.0)));
         let _ = ui
             .interact(Rect::from_center_size(lc, vec2(22.0, 22.0)), ui.scope_id().with("logo"), Sense::hover())
             .on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
-        let mut x = full.left() + 38.0;
+        let mut x = full.left() + lead + 38.0;
 
-        let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
         let n = self.tabs.len();
-        let avail = full.right() - caption_w - 48.0 - x;
+        let avail = full.right() - trail - 48.0 - x;
         let tab_w = (avail / n as f32).clamp(72.0, 210.0);
         let top = full.top() + 6.0;
         for k in 0..n {
@@ -2972,7 +3096,7 @@ impl App {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let drag = Rect::from_min_max(
             egui::pos2(pr.right() + 4.0, full.top()),
-            egui::pos2(full.right() - caption_w, full.bottom()),
+            egui::pos2(full.right() - trail, full.bottom()),
         );
         let d = ui.interact(drag, ui.scope_id().with("caption_drag"), Sense::click_and_drag());
         if d.double_clicked() {
@@ -2980,7 +3104,7 @@ impl App {
         } else if d.drag_started_by(egui::PointerButton::Primary) {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        let buttons = [
+        let mut buttons = vec![
             (Glyph::Minimize, "Minimize"),
             (
                 if maximized {
@@ -2992,9 +3116,17 @@ impl App {
             ),
             (Glyph::Close, "Close"),
         ];
+        // On the left, close comes first (the outer corner), as on GNOME and macOS.
+        let start = if left_buttons {
+            buttons.reverse();
+            buttons.swap(1, 2);
+            full.left()
+        } else {
+            full.right() - caption_w
+        };
         for (k, (g, tip)) in buttons.into_iter().enumerate() {
             let r = Rect::from_min_size(
-                egui::pos2(full.right() - caption_w + 46.0 * k as f32, full.top()),
+                egui::pos2(start + 46.0 * k as f32, full.top()),
                 vec2(46.0, full.height()),
             );
             let b = ui.interact(r, ui.scope_id().with(("caption", k)), Sense::click());
@@ -3502,6 +3634,7 @@ impl App {
                     C::DeletePermanently => Action::Delete { permanent: true },
                     C::NewFolder => Action::NewFolder(dir0.clone()),
                     C::CopyPath => Action::CopySelectedPaths,
+                    C::Properties => Action::PropertiesOfSelection,
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -4045,7 +4178,11 @@ impl App {
             self.actions.push(Action::ToggleSearchTab);
         }
         if menu_toggle(ui, &pal, "Tabs in the title bar", self.custom_titlebar, "")
-            .on_hover_text("Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)")
+            .on_hover_text(if cfg!(windows) {
+                "Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)"
+            } else {
+                "Off: use the desktop's standard title bar"
+            })
             .clicked()
         {
             self.actions.push(Action::ToggleTitlebar);
@@ -4825,7 +4962,7 @@ impl App {
             add("Selection", "Open in Terminal".into(), String::new(), vec![Action::OpenTerminal(t)]);
             if !at_root {
                 add("Selection", "Rename".into(), k(C::Rename), vec![Action::Rename]);
-                add("Selection", "Delete (Recycle Bin)".into(), k(C::Delete), vec![Action::Delete { permanent: false }]);
+                add("Selection", format!("Delete ({})", crate::ops::TRASH_NAME), k(C::Delete), vec![Action::Delete { permanent: false }]);
                 add("Selection", "Delete permanently".into(), k(C::DeletePermanently), vec![Action::Delete { permanent: true }]);
                 add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
                 add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
@@ -4839,9 +4976,7 @@ impl App {
                 }
             }
             add("Selection", if nsel > 1 { "Copy paths".into() } else { "Copy path".into() }, k(C::CopyPath), vec![Action::CopySelectedPaths]);
-            if shell::NATIVE {
-                add("Selection", "Properties".into(), String::new(), vec![Action::Properties(p.clone())]);
-            }
+            add("Selection", "Properties".into(), k(C::Properties), vec![Action::Properties(p.clone())]);
         }
 
         // This folder.
@@ -6097,7 +6232,7 @@ impl App {
                         ui.horizontal(|ui| {
                             use crate::ops::Choice;
                             let all = self.conflict_all;
-                            if ui.button("Replace (R)").on_hover_text("The existing item goes to the Recycle Bin").clicked() {
+                            if ui.button("Replace (R)").on_hover_text(format!("The existing item goes to the {}", crate::ops::TRASH_NAME)).clicked() {
                                 acts.push(Action::AnswerConflict(id, Choice::Replace, all));
                             }
                             if ui.button("Keep both (K)").clicked() {
@@ -6482,6 +6617,8 @@ impl App {
             git: self.git.enabled,
             search_new_tab: self.search_new_tab,
             term_follow: self.term_follow,
+            custom_titlebar: self.custom_titlebar,
+            buttons_left: self.buttons_left,
         };
         let mut tb = self.toolbar.clone();
         let mut ab = self.action_bar;
@@ -6712,6 +6849,8 @@ impl App {
         self.git.enabled = g.git;
         self.search_new_tab = g.search_new_tab;
         self.term_follow = g.term_follow;
+        self.custom_titlebar = g.custom_titlebar;
+        self.buttons_left = g.buttons_left;
         if let Some(m) = msg {
             self.status = Some(m);
         }
@@ -8059,9 +8198,9 @@ impl App {
                 ui.close();
             }
         }
-        if shell::NATIVE {
+        {
             ui.separator();
-            if ui.button("Properties").clicked() {
+            if self.menu_item(ui, "Properties", keymap::Command::Properties).clicked() {
                 self.actions.push(Action::Properties(path.to_path_buf()));
                 ui.close();
             }
@@ -8199,7 +8338,7 @@ impl App {
             self.actions.push(Action::CopyPath(dir.to_path_buf()));
             ui.close();
         }
-        if shell::NATIVE && !at_root {
+        if !at_root || !cfg!(windows) {
             ui.separator();
             if ui.button("Properties").clicked() {
                 self.actions.push(Action::Properties(dir.to_path_buf()));
@@ -8855,9 +8994,21 @@ impl App {
                         close = true;
                     }
                 }
-                Dialog::ConfirmDelete { paths } => {
+                #[cfg(not(windows))]
+                Dialog::Properties(pr) => {
+                    properties_ui(ui, pr, &mut close, &mut act);
+                }
+                Dialog::ConfirmDelete { paths, no_trash } => {
                     ui.heading("Delete permanently?");
                     ui.add_space(theme::SP_S);
+                    if *no_trash {
+                        let what = if paths.len() == 1 { "This item" } else { "These items" };
+                        ui.label(format!(
+                            "{what} can't be moved to the {}: this drive has none, or you can't create one on it.",
+                            crate::ops::TRASH_NAME
+                        ));
+                        ui.add_space(theme::SP_XS);
+                    }
                     for p in paths.iter().take(6) {
                         ui.label(p.display().to_string());
                     }
@@ -9522,6 +9673,25 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     ui.checkbox(&mut g.git, "Show git status on icons");
     ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
     ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+
+    set_heading(ui, "Window");
+    ui.checkbox(&mut g.custom_titlebar, "Tabs in the title bar (CircleBack draws the window buttons)");
+    ui.add_enabled_ui(g.custom_titlebar, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Close, minimize and maximize:");
+            ui.radio_value(&mut g.buttons_left, true, "On the left");
+            ui.radio_value(&mut g.buttons_left, false, "On the right");
+        });
+    });
+    set_hint(
+        ui,
+        pal,
+        if cfg!(windows) {
+            "With tabs off, Windows draws its usual title bar, with Snap Layouts on the maximize button."
+        } else {
+            "With tabs off, the desktop draws its usual title bar and buttons."
+        },
+    );
 }
 
 /// A section title on a Settings page. The first one on a page sits right
@@ -9849,6 +10019,12 @@ impl eframe::App for App {
                 if self.undo_stack.len() > 100 {
                     self.undo_stack.remove(0);
                 }
+            }
+            if !r.no_trash.is_empty() {
+                self.dialog = Some(Dialog::ConfirmDelete {
+                    paths: r.no_trash,
+                    no_trash: true,
+                });
             }
             self.status = Some((r.message, r.is_error));
             let dir = self.current_dir();
@@ -10262,6 +10438,7 @@ impl eframe::App for App {
             toolbar_v: 3,
             action_bar: self.action_bar,
             custom_titlebar: self.custom_titlebar,
+            buttons_left: self.buttons_left,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),
             folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),

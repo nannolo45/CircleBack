@@ -19,7 +19,7 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeChoice::System => "Match Windows",
+            ThemeChoice::System => if cfg!(windows) { "Match Windows" } else { "Match system" },
             ThemeChoice::Dark => "Dark",
             ThemeChoice::Light => "Light",
         }

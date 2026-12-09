@@ -69,7 +69,7 @@ impl Op {
             Op::Move { sources, dest_dir } => {
                 format!("Moving {} to {}", n(sources.len()), fs::display_name(dest_dir))
             }
-            Op::Trash { paths } => format!("Moving {} to the Recycle Bin", n(paths.len())),
+            Op::Trash { paths } => format!("Moving {} to the {TRASH_NAME}", n(paths.len())),
             Op::DeletePermanently { paths } => format!("Deleting {}", n(paths.len())),
             Op::Rename { .. } => "Renaming".to_owned(),
             Op::RenameMany { pairs } => format!("Renaming {}", n(pairs.len())),
@@ -106,7 +106,13 @@ pub struct OpResult {
     pub select: Option<PathBuf>,
     /// How to reverse what was done (None when nothing can be undone).
     pub undo: Option<UndoEntry>,
+    /// Items that could not go to the Trash (the drive has none, or it can't
+    /// be created there). The app offers to delete them permanently.
+    pub no_trash: Vec<PathBuf>,
 }
+
+/// What the Trash is called on this platform.
+pub const TRASH_NAME: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
 
 /// The answer to "this name already exists".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -192,6 +198,7 @@ impl Ops {
                             is_error: false,
                             select: None,
                             undo: None,
+                            no_trash: Vec::new(),
                         }
                     } else {
                         let mut w = Worker {
@@ -385,6 +392,7 @@ impl Worker<'_> {
         let mut steps: Vec<UndoStep> = Vec::new();
         let mut undo_label = summary.clone();
         let mut undoable = true;
+        let mut no_trash: Vec<PathBuf> = Vec::new();
         match op {
             Op::Copy { sources, dest_dir } | Op::Move { sources, dest_dir }
                 if sources.is_empty() || dest_dir.as_os_str().is_empty() =>
@@ -410,7 +418,17 @@ impl Worker<'_> {
                     self.update(|p| p.current = fs::display_name(&chunk[0]));
                     match trash::delete_all(chunk) {
                         Ok(()) => steps.extend(chunk.iter().cloned().map(UndoStep::Restore)),
-                        Err(e) => errors.push(e.to_string()),
+                        // One item can sink the whole batch: try them one by
+                        // one, and keep those that can't be trashed apart.
+                        Err(_) => {
+                            for p in chunk {
+                                match trash::delete(p) {
+                                    Ok(()) => steps.push(UndoStep::Restore(p.clone())),
+                                    Err(_) if p.symlink_metadata().is_ok() => no_trash.push(p.clone()),
+                                    Err(e) => errors.push(e.to_string()),
+                                }
+                            }
+                        }
                     }
                     self.update(|p| p.done_items += chunk.len() as u64);
                 }
@@ -532,12 +550,31 @@ impl Worker<'_> {
             steps,
         });
         let cancelled = errors.iter().any(|e| e.contains(CANCELLED));
+        if !no_trash.is_empty() {
+            let what = if no_trash.len() == 1 {
+                format!("\u{201c}{}\u{201d}", fs::display_name(&no_trash[0]))
+            } else {
+                count(no_trash.len())
+            };
+            let mut message = format!("{what} can't go to the {TRASH_NAME} on this drive");
+            if !errors.is_empty() {
+                message.push_str(&format!("; also: {}", errors.join("; ")));
+            }
+            return OpResult {
+                message,
+                is_error: !errors.is_empty(),
+                select,
+                undo,
+                no_trash,
+            };
+        }
         if errors.is_empty() {
             OpResult {
                 message: format!("{summary}: done"),
                 is_error: false,
                 select,
                 undo,
+                no_trash,
             }
         } else if cancelled && errors.len() == 1 {
             OpResult {
@@ -545,6 +582,7 @@ impl Worker<'_> {
                 is_error: false,
                 select,
                 undo,
+                no_trash,
             }
         } else {
             OpResult {
@@ -552,6 +590,7 @@ impl Worker<'_> {
                 is_error: true,
                 select,
                 undo,
+                no_trash,
             }
         }
     }
@@ -973,7 +1012,7 @@ fn zip_paths(sources: &[PathBuf], dest: &std::path::Path) -> zip::result::ZipRes
 mod tests {
     use super::*;
 
-    fn run(op: Op) -> OpResult {
+    pub(super) fn run(op: Op) -> OpResult {
         let ctrl = Ctrl {
             paused: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
@@ -1084,5 +1123,22 @@ mod tests {
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("x/src/sub/b.txt")).unwrap(), "world");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod trash_fallback {
+    use super::*;
+
+    /// Run by hand as a normal user on a drive without a Trash:
+    /// CB_TRASH_TEST=/mnt/vol/sub/f.txt cargo test -- --ignored no_trash
+    #[test]
+    #[ignore]
+    fn no_trash_items_are_handed_back() {
+        let p = PathBuf::from(std::env::var("CB_TRASH_TEST").unwrap());
+        let r = tests::run(Op::Trash { paths: vec![p.clone()] });
+        println!("message: {}", r.message);
+        assert_eq!(r.no_trash, vec![p]);
+        assert!(!r.is_error);
     }
 }

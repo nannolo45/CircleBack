@@ -1338,3 +1338,25 @@ mod default_fm_tests {
         }
     }
 }
+
+/// The readable name of a MIME type ("PDF document"), from shared-mime-info.
+pub fn mime_comment(mime: &str) -> Option<String> {
+    let mime = mime_chain(mime).into_iter().next().unwrap_or_else(|| mime.to_owned());
+    for d in data_dirs() {
+        let Ok(xml) = fs::read_to_string(d.join("mime").join(format!("{mime}.xml"))) else {
+            continue;
+        };
+        // The untranslated comment is the one without xml:lang.
+        let start = xml.find("<comment>")? + "<comment>".len();
+        let end = start + xml[start..].find("</comment>")?;
+        let text = xml[start..end]
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"");
+        let mut c = text.chars();
+        return c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str());
+    }
+    None
+}
