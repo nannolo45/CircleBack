@@ -615,3 +615,33 @@ pub fn icon_is_per_file(name: &str) -> bool {
         "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr"
     ) || (cfg!(target_os = "linux") && ext == "desktop")
 }
+
+/// Sets the window's title-bar (small) and taskbar / Alt+Tab (big) icons from
+/// `render(px)`, a PNG of the mark at that many pixels.
+#[cfg(windows)]
+pub fn set_window_icons(hwnd: isize, render: &dyn Fn(u32) -> Vec<u8>) {
+    use std::sync::Mutex;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR,
+        SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+    };
+    // Our icons from the last call, freed once replaced (never winit's own).
+    static OURS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    let hwnd = HWND(hwnd as *mut std::ffi::c_void);
+    let mut made = Vec::new();
+    for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        let px = unsafe { GetSystemMetrics(metric) }.clamp(16, 256);
+        let png = render(px as u32);
+        let Ok(icon) = (unsafe { CreateIconFromResourceEx(&png, true, 0x0003_0000, px, px, LR_DEFAULTCOLOR) }) else {
+            continue;
+        };
+        unsafe { SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize))) };
+        made.push(icon.0 as isize);
+    }
+    let mut ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
+    for old in ours.drain(..) {
+        let _ = unsafe { DestroyIcon(HICON(old as *mut std::ffi::c_void)) };
+    }
+    *ours = made;
+}
