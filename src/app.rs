@@ -25,7 +25,7 @@ use crate::ops::{Op, Ops};
 use crate::preview::Preview;
 use crate::search::Search;
 use crate::shell;
-use crate::theme::{self, Glyph, Palette, ThemeChoice, paint_glyph};
+use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_glyph};
 
 #[cfg(target_os = "linux")]
 mod linux_ui;
@@ -357,6 +357,9 @@ struct Persisted {
     last_active_tab: usize,
     theme: ThemeChoice,
     accent: usize,
+    /// The visual language in use, and each one's own settings.
+    look: Look,
+    looks: Vec<(Look, LookPrefs)>,
     show_preview: bool,
     split: bool,
     split_dir: Option<PathBuf>,
@@ -388,6 +391,8 @@ impl Default for Persisted {
             last_active_tab: 0,
             theme: ThemeChoice::System,
             accent: 0,
+            look: Look::Classic,
+            looks: Vec::new(),
             show_preview: true,
             split: false,
             split_dir: None,
@@ -446,6 +451,8 @@ struct Column {
     name_w: Option<(u64, f32)>,
     /// Widest name on screen when the column was last drawn.
     vis_name_w: Option<f32>,
+    /// Scroll to this offset on the next frame (rubber band near an edge).
+    force_offset: Option<f32>,
 }
 
 impl Column {
@@ -464,6 +471,7 @@ impl Column {
             last_view_h: 400.0,
             name_w: None,
             vis_name_w: None,
+            force_offset: None,
         }
     }
 }
@@ -480,6 +488,14 @@ fn list_key(view: &ColView) -> u64 {
         }
     }
     h.finish()
+}
+
+/// A rubber band: where it started (in the list's own coordinates, so it
+/// survives scrolling) and what was selected before, when adding to it.
+struct Marquee {
+    col: usize,
+    start: egui::Pos2,
+    base: HashSet<PathBuf>,
 }
 
 struct ColView {
@@ -661,7 +677,8 @@ enum Action {
         mv: bool,
     },
     SetTheme(ThemeChoice),
-    SetAccent(usize),
+    SetLook(Look),
+    SetAccent(theme::AccentChoice),
     Pin(PathBuf),
     Unpin(PathBuf),
     ToggleTitlebar,
@@ -749,6 +766,8 @@ pub struct App {
     field_w: HashMap<Field, f32>,
     /// Column divider being dragged: (column, width when the drag started).
     col_drag: Option<(usize, f32)>,
+    /// Rubber-band selection being dragged over blank space.
+    marquee: Option<Marquee>,
     /// Tiles per row in the Thumbnails layout, and rows on screen (last frame).
     grid_cols: usize,
     grid_rows: usize,
@@ -775,6 +794,8 @@ pub struct App {
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     scroll_columns_to_active: bool,
+    /// Width of the column area last frame (a resize keeps the active column in view).
+    miller_area_w: f32,
     pending_select: Option<PathBuf>,
     places: Vec<(String, PathBuf)>,
     actions: Vec<Action>,
@@ -788,8 +809,11 @@ pub struct App {
     drives: Drives,
     /// MEGA, OneDrive, Dropbox, ... (found in the background at startup).
     cloud: std::sync::Arc<std::sync::Mutex<Vec<crate::places::Place>>>,
-    theme: ThemeChoice,
-    accent: usize,
+    /// The visual language in use, and the settings of every look.
+    look: Look,
+    looks: [LookPrefs; 4],
+    /// Look and font choice the loaded fonts were made for.
+    fonts_for: (Look, bool),
     /// Colors for this frame (follows the system theme when set to).
     pal: Palette,
     show_preview: bool,
@@ -925,6 +949,7 @@ enum GlobalAct {
 enum SettingsPage {
     #[default]
     General,
+    Appearance,
     Toolbar,
     Keys,
     Help,
@@ -1096,9 +1121,33 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
-        theme::load_fonts(&ctx);
-        theme::apply(&ctx, persisted.theme, persisted.accent);
-        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(system_theme(persisted.theme)));
+        let mut looks = Look::ALL.map(LookPrefs::defaults);
+        // Settings from before looks existed belong to Classic.
+        looks[0].mode = persisted.theme;
+        if persisted.accent != 0 {
+            looks[0].accent = theme::AccentChoice::Preset(persisted.accent);
+        }
+        for (l, p) in &persisted.looks {
+            looks[l.index()] = *p;
+        }
+        let mut look = persisted.look;
+        // For screenshots and tests: CIRCLEBACK_LOOK=swiss, or swiss:dark.
+        if let Ok(v) = std::env::var("CIRCLEBACK_LOOK") {
+            let mut it = v.split(':');
+            let name = it.next().unwrap_or("");
+            if let Some(l) = Look::ALL.iter().find(|l| l.label().eq_ignore_ascii_case(name)) {
+                look = *l;
+            }
+            match it.next() {
+                Some("dark") => looks[look.index()].mode = ThemeChoice::Dark,
+                Some("light") => looks[look.index()].mode = ThemeChoice::Light,
+                _ => {}
+            }
+        }
+        let prefs = looks[look.index()];
+        theme::load_fonts(&ctx, look, prefs.theme_font);
+        theme::apply(&ctx, look, &prefs);
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(system_theme(prefs.mode)));
         if persisted.custom_titlebar {
             ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
         }
@@ -1175,6 +1224,7 @@ impl App {
             back: Vec::new(),
             forward: Vec::new(),
             scroll_columns_to_active: true,
+            miller_area_w: 0.0,
             pending_select: None,
             places,
             actions: Vec::new(),
@@ -1198,9 +1248,10 @@ impl App {
                 });
                 cell
             },
-            theme: persisted.theme,
-            accent: persisted.accent,
-            pal: Palette::new(true, persisted.accent),
+            look,
+            looks,
+            fonts_for: (look, prefs.theme_font),
+            pal: Palette::new(true, look, &prefs),
             show_preview: persisted.show_preview,
             split: false,
             pane: 0,
@@ -1225,6 +1276,7 @@ impl App {
             col_w: persisted.col_w.iter().cloned().collect(),
             field_w: persisted.field_w.iter().copied().collect(),
             col_drag: None,
+            marquee: None,
             packed_name_w: None,
             grid_cols: 1,
             grid_rows: 1,
@@ -2356,12 +2408,16 @@ impl App {
                 });
             }
             Action::SetTheme(t) => {
-                self.theme = t;
-                theme::apply(&self.ctx, t, self.accent);
+                self.looks[self.look.index()].mode = t;
+                self.restyle();
             }
             Action::SetAccent(k) => {
-                self.accent = k;
-                theme::apply(&self.ctx, self.theme, k);
+                self.looks[self.look.index()].accent = k;
+                self.restyle();
+            }
+            Action::SetLook(l) => {
+                self.look = l;
+                self.restyle();
             }
             Action::Pin(p) => {
                 if !self.pins.contains(&p) {
@@ -3493,6 +3549,7 @@ impl App {
                 .and_then(|v| v.sel_pos)
                 .is_none_or(|p| p % gcols as usize == 0);
         let mut acts = Vec::new();
+        let mut right_only = false;
         let mut moves: Vec<isize> = Vec::new();
         let mut range_moves: Vec<isize> = Vec::new();
         let mut typed = String::new();
@@ -3561,10 +3618,11 @@ impl App {
             if i.consume_key(Modifiers::NONE, Key::End) {
                 moves.push(isize::MAX);
             }
-            if i.consume_key(Modifiers::NONE, Key::ArrowRight)
-                || i.consume_key(Modifiers::NONE, Key::Enter)
-            {
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
                 acts.push(Action::EditPath); // placeholder, replaced below
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                right_only = true;
+                acts.push(Action::EditPath);
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
                 acts.push(Action::LeftKey);
@@ -3605,6 +3663,10 @@ impl App {
                         if let Some(pos) = view.sel_pos {
                             let e = view.get(pos);
                             let (p, d) = (e.path.clone(), e.is_dir);
+                            // Right only goes into folders; files open with Enter.
+                            if right_only && !d {
+                                continue;
+                            }
                             self.activate(a, p, d);
                         }
                     }
@@ -3817,6 +3879,32 @@ impl App {
 
     /// File actions above the files, with words: what you can do with the
     /// selection, or in the folder when nothing is picked.
+    /// The big folder name above the files (Swiss look; any look can turn it on).
+    fn title_header(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let dir = self.current_dir();
+        let parts: Vec<String> = dir
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().trim_end_matches(['\\', '/']).to_owned())
+            .filter(|c| !c.is_empty())
+            .collect();
+        let (name, parents) = match parts.split_last() {
+            Some((n, rest)) => (n.clone(), rest.to_vec()),
+            None => (dir.to_string_lossy().into_owned(), Vec::new()),
+        };
+        let crumbs = if parents.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("{} /", parents.join(" / "))
+        };
+        ui.label(RichText::new(crumbs.to_uppercase()).size(theme::TEXT_S).color(pal.muted));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add(egui::Label::new(RichText::new(name).font(theme::heading(42.0)).color(pal.text)).truncate());
+            ui.label(RichText::new(".").font(theme::heading(42.0)).color(pal.accent));
+        });
+    }
+
     fn action_bar_ui(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let km = self.keymap.clone();
@@ -3918,19 +4006,35 @@ impl App {
             self.actions.push(Action::ToggleHidden);
         }
         ui.separator();
+        let prefs = self.prefs();
+        ui.menu_button("Design", |ui| {
+            menu_look(ui);
+            for l in Look::ALL {
+                if menu_pick(ui, &pal, l.label(), self.look == l).clicked() {
+                    self.actions.push(Action::SetLook(l));
+                }
+            }
+            ui.separator();
+            if menu_pick(ui, &pal, "Customize…", false).clicked() {
+                self.actions.push(Action::OpenSettingsAt(SettingsPage::Appearance));
+            }
+        });
         ui.menu_button("Theme", |ui| {
             menu_look(ui);
             for t in ThemeChoice::ALL {
-                if menu_pick(ui, &pal, t.label(), self.theme == t).clicked() {
+                if menu_pick(ui, &pal, t.label(), prefs.mode == t).clicked() {
                     self.actions.push(Action::SetTheme(t));
                 }
             }
         });
         ui.menu_button("Accent color", |ui| {
             menu_look(ui);
+            if menu_pick(ui, &pal, &format!("{} default", self.look.label()), prefs.accent == theme::AccentChoice::Theme).clicked() {
+                self.actions.push(Action::SetAccent(theme::AccentChoice::Theme));
+            }
             for (k, (name, ..)) in theme::ACCENTS.iter().enumerate() {
-                if menu_pick(ui, &pal, name, self.accent == k).clicked() {
-                    self.actions.push(Action::SetAccent(k));
+                if menu_pick(ui, &pal, name, prefs.accent == theme::AccentChoice::Preset(k)).clicked() {
+                    self.actions.push(Action::SetAccent(theme::AccentChoice::Preset(k)));
                 }
             }
         });
@@ -4173,7 +4277,7 @@ impl App {
                                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                                     let on = self.path_sel == Some(k);
                                     if on {
-                                        ui.painter().rect_filled(r, 5.0, pal.sel_fill());
+                                        ui.painter().rect_filled(r, pal.r, pal.sel_fill());
                                     } else if resp.hovered() {
                                         ui.painter().rect_filled(r, 5.0, pal.hover);
                                     }
@@ -4875,8 +4979,12 @@ impl App {
             add("View", format!("Theme: {}", t.label()), String::new(), vec![Action::SetTheme(t)]);
         }
         for (i, (name, ..)) in theme::ACCENTS.iter().enumerate() {
-            add("View", format!("Accent color: {name}"), String::new(), vec![Action::SetAccent(i)]);
+            add("View", format!("Accent color: {name}"), String::new(), vec![Action::SetAccent(theme::AccentChoice::Preset(i))]);
         }
+        for l in Look::ALL {
+            add("View", format!("Design: {}", l.label()), String::new(), vec![Action::SetLook(l)]);
+        }
+        add("View", "Customize the design".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Appearance)]);
         add("View", "Tabs in the title bar on/off".into(), String::new(), vec![Action::ToggleTitlebar]);
         add("Search", if self.search_new_tab { "Open searches in this tab".into() } else { "Open searches in a new tab".into() }, String::new(), vec![Action::ToggleSearchTab]);
 
@@ -5272,7 +5380,7 @@ impl App {
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                     let sel = k == p.row && p.pill.is_none();
                     if sel {
-                        ui.painter().rect_filled(r, 5.0, pal.sel_fill());
+                        ui.painter().rect_filled(r, pal.r, pal.sel_fill());
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 5.0, pal.hover);
                     }
@@ -6344,6 +6452,18 @@ impl App {
         }
     }
 
+    /// Settings of the look in use.
+    fn prefs(&self) -> LookPrefs {
+        self.looks[self.look.index()]
+    }
+
+    /// Install the colors of the look in use (fonts follow on the next frame).
+    fn restyle(&mut self) {
+        let p = self.prefs();
+        theme::apply(&self.ctx, self.look, &p);
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(system_theme(p.mode)));
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         let Some(st) = self.settings.as_mut() else {
             return;
@@ -6365,6 +6485,8 @@ impl App {
         };
         let mut tb = self.toolbar.clone();
         let mut ab = self.action_bar;
+        let mut lk = self.look;
+        let mut lks = self.looks;
         egui::Window::new("Settings")
             .title_bar(false)
             .collapsible(false)
@@ -6395,6 +6517,7 @@ impl App {
                     ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
                     for (p, label) in [
                         (SettingsPage::General, "General"),
+                        (SettingsPage::Appearance, "Design"),
                         (SettingsPage::Toolbar, "Top bar"),
                         (SettingsPage::Keys, "Keyboard shortcuts"),
                         (SettingsPage::Help, "Help and guide"),
@@ -6410,7 +6533,8 @@ impl App {
                 });
                 if st.capture.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                     st.page = match st.page {
-                        SettingsPage::General => SettingsPage::Toolbar,
+                        SettingsPage::General => SettingsPage::Appearance,
+                        SettingsPage::Appearance => SettingsPage::Toolbar,
                         SettingsPage::Toolbar => SettingsPage::Keys,
                         SettingsPage::Keys => SettingsPage::Help,
                         SettingsPage::Help => SettingsPage::General,
@@ -6421,6 +6545,14 @@ impl App {
                 ui.add_space(theme::SP_M);
                 if st.page == SettingsPage::Toolbar {
                     toolbar_page(ui, &pal, &mut tb, &mut st.tb_drag, &mut st.tb_sel, &mut ab);
+                    return;
+                }
+                if st.page == SettingsPage::Appearance {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_max_width(620.0);
+                        appearance_page(ui, &pal, &mut lk, &mut lks);
+                        ui.add_space(theme::SP_L);
+                    });
                     return;
                 }
                 if st.page == SettingsPage::General {
@@ -6565,6 +6697,11 @@ impl App {
         }
         self.toolbar = normalize_toolbar(&tb);
         self.action_bar = ab;
+        if lk != self.look || lks != self.looks {
+            self.look = lk;
+            self.looks = lks;
+            self.restyle();
+        }
         if g.sort_global != self.sort_global {
             self.apply(Action::SetSortGlobal(g.sort_global));
         }
@@ -7156,7 +7293,13 @@ impl App {
     }
 
     fn columns_view(&mut self, ui: &mut Ui) {
-        let scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
+        let mut scroll_to_active = std::mem::take(&mut self.scroll_columns_to_active);
+        let area_w = ui.available_width();
+        if (area_w - self.miller_area_w).abs() > 0.5 {
+            self.miller_area_w = area_w;
+            scroll_to_active = true;
+        }
+        let mut active_rect = None;
         let n = self.columns.len();
         let height = ui.available_height();
         let auto_w = if self.split {
@@ -7175,6 +7318,10 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for i in 0..n {
+                        // A rubber band can close the columns after it.
+                        if i >= self.columns.len() {
+                            break;
+                        }
                         // Automatic width: wide enough for the longest name
                         // and the fields, within reason.
                         let col_w = match self.own_col_w(i) {
@@ -7234,7 +7381,7 @@ impl App {
                         ui.painter().vline(
                             rect.right(),
                             rect.y_range(),
-                            Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { self.pal.accent } else { self.pal.divider }),
+                            Stroke::new(if hot { 2.0 } else { self.pal.rule }, if hot { self.pal.accent } else { self.pal.divider }),
                         );
                         if scroll_to_active {
                             if self.split {
@@ -7243,10 +7390,25 @@ impl App {
                                 if i == n - 1 {
                                     ui.scroll_to_rect(rect, Some(egui::Align::Max));
                                 }
-                            } else if i == self.active || i == n - 1 {
-                                ui.scroll_to_rect(rect, None);
+                            } else {
+                                // The active column and everything after it
+                                // when they fit; otherwise the active column
+                                // wins (narrow windows).
+                                if i == self.active {
+                                    active_rect = Some(rect);
+                                }
+                                if i == n - 1 {
+                                    let r = active_rect.map_or(rect, |a| a.union(rect));
+                                    if r.width() <= area_w {
+                                        ui.scroll_to_rect(r, None);
+                                        active_rect = None;
+                                    }
+                                }
                             }
                         }
+                    }
+                    if let Some(r) = active_rect {
+                        ui.scroll_to_rect(r, None);
                     }
                 });
             });
@@ -7305,7 +7467,7 @@ impl App {
                 egui::StrokeKind::Inside,
             );
         }
-        let bg = body_ui.interact(body, body_ui.scope_id().with(("col_bg", i)), Sense::click());
+        let bg = body_ui.interact(body, body_ui.scope_id().with(("col_bg", i)), Sense::click_and_drag());
         if bg.clicked() {
             self.actions.push(Action::FocusColumn(i));
         }
@@ -7392,6 +7554,15 @@ impl App {
         self.packed_name_w = None;
         self.columns[i].last_offset = out.state.clamped_offset().y;
         self.columns[i].last_view_h = out.inner_rect.height();
+        let rh = self.row_h;
+        let band_right = self.columns[i].vis_name_w.map(|w| {
+            let fw: f32 = fields.iter().map(|f| f.width(true)).sum();
+            40.0 + w + theme::SP_M + fw + 10.0
+        });
+        self.rubber_band(&body_ui, &bg, i, body, &view, |k| {
+            let right = band_right.unwrap_or(body.width() - ROW_INSET).min(body.width() - ROW_INSET);
+            Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(right, (k + 1) as f32 * rh))
+        });
         if focused {
             painter.rect_stroke(
                 rect.shrink(0.5),
@@ -7402,10 +7573,77 @@ impl App {
         }
     }
 
+    /// Rubber-band selection: drag on blank space to select every item the
+    /// rectangle touches (Ctrl or Shift adds to the selection). `item` gives an
+    /// item's rectangle in the list's own coordinates (x from the body's left,
+    /// y from the top of the scrolled content).
+    fn rubber_band(&mut self, ui: &Ui, bg: &egui::Response, col: usize, body: Rect, view: &ColView, item: impl Fn(usize) -> Rect) {
+        let offset = self.columns[col].last_offset;
+        let to_list = |p: egui::Pos2| egui::pos2(p.x - body.left(), p.y - body.top() + offset);
+        if bg.drag_started_by(egui::PointerButton::Primary) {
+            let Some(origin) = ui.input(|i| i.pointer.press_origin()) else { return };
+            let adding = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+            let c = &self.columns[col];
+            let base = if !adding {
+                HashSet::new()
+            } else if c.marked.is_empty() {
+                c.selected.iter().cloned().collect()
+            } else {
+                c.marked.clone()
+            };
+            self.marquee = Some(Marquee { col, start: to_list(origin), base });
+        }
+        let Some(m) = self.marquee.as_ref().filter(|m| m.col == col) else { return };
+        if bg.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+            self.marquee = None;
+            self.collapse_single_mark(col);
+            return;
+        }
+        let Some(p) = ui.input(|i| i.pointer.latest_pos()) else { return };
+        let band = Rect::from_two_pos(m.start, to_list(p));
+        let hits: Vec<usize> = (0..view.len()).filter(|&k| item(k).intersects(band)).collect();
+        let mut marked = m.base.clone();
+        marked.extend(hits.iter().map(|&k| view.get(k).path.clone()));
+        let first = hits.first().map(|&k| view.get(k).path.clone());
+        let last = hits.last().map(|&k| view.get(k).path.clone());
+        self.active = col;
+        let c = &mut self.columns[col];
+        c.marked = marked;
+        if let Some(l) = last {
+            c.selected = Some(l);
+            c.anchor = first;
+        } else if c.marked.is_empty() {
+            c.selected = None;
+            c.anchor = None;
+        }
+        self.columns.truncate(col + 1);
+        // Near the top or bottom edge, the list scrolls along.
+        let edge = if p.y > body.bottom() - 8.0 {
+            (p.y - body.bottom() + 8.0).min(40.0)
+        } else if p.y < body.top() + 8.0 {
+            (p.y - body.top() - 8.0).max(-40.0)
+        } else {
+            0.0
+        };
+        if edge != 0.0 {
+            self.columns[col].force_offset = Some((offset + edge * 0.5).max(0.0));
+        }
+        ui.ctx().request_repaint();
+        // The band itself, drawn over the items.
+        let screen = band.translate(vec2(body.left(), body.top() - offset)).intersect(body);
+        let pal = self.pal;
+        let painter = ui.painter().with_clip_rect(body);
+        painter.rect_filled(screen, 2.0, pal.accent.gamma_multiply(0.12));
+        painter.rect_stroke(screen, 2.0, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+    }
+
     /// If the column asked to scroll its selection into view, compute the offset.
     fn scroll_offset_for(&mut self, i: usize, sel_pos: Option<usize>) -> Option<f32> {
         let rh = self.row_h;
         let c = &mut self.columns[i];
+        if let Some(o) = c.force_offset.take() {
+            return Some(o);
+        }
         if !std::mem::take(&mut c.scroll_to_sel) {
             return None;
         }
@@ -7486,26 +7724,34 @@ impl App {
         let pal = self.pal;
         let strong_sel = selected && active_col && self.drawing_focused;
         let painter = ui.painter();
+        let rr = pal.r;
         if strong_sel {
-            painter.rect_filled(row, 5.0, pal.sel_fill());
+            painter.rect_filled(row, rr, pal.sel_fill());
+            if pal.sel_bar {
+                painter.rect_filled(
+                    Rect::from_min_size(row.min + vec2(0.0, row.height() * 0.28), vec2(3.0, row.height() * 0.44)),
+                    1.5,
+                    pal.accent,
+                );
+            }
         } else if selected {
             // The open path through the other columns.
-            painter.rect_filled(row, 5.0, pal.path_fill());
+            painter.rect_filled(row, rr, pal.path_fill());
             painter.rect_filled(
                 Rect::from_min_size(row.min + vec2(0.0, 4.0), vec2(2.0, row.height() - 8.0)),
                 1.0,
                 pal.accent,
             );
         } else if resp.hovered() {
-            painter.rect_filled(row, 5.0, pal.hover);
+            painter.rect_filled(row, rr, pal.hover);
         }
         if std::mem::take(&mut self.cursor_outline) {
-            painter.rect_stroke(row, 5.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
+            painter.rect_stroke(row, rr, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
         }
         if drop_target {
             painter.rect_stroke(
                 row,
-                5.0,
+                rr,
                 Stroke::new(1.5, pal.accent),
                 egui::StrokeKind::Inside,
             );
@@ -8059,7 +8305,16 @@ impl App {
     fn details_view(&mut self, ui: &mut Ui) {
         let a = self.active;
         let full = ui.available_rect_before_wrap();
-        let fields = self.details_fields.clone();
+        // In a narrow window the names keep at least 160 points: the last
+        // fields step aside until they fit again.
+        let mut fields = self.details_fields.clone();
+        while !fields.is_empty() {
+            let used: f32 = fields.iter().map(|f| self.field_w.get(f).copied().unwrap_or(f.width(false))).sum();
+            if full.width() - 36.0 - 12.0 - used >= 160.0 {
+                break;
+            }
+            fields.pop();
+        }
 
         // Header
         let header = Rect::from_min_size(full.min, vec2(full.width(), 30.0));
@@ -8114,7 +8369,7 @@ impl App {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         self.col_zones.push((body, self.columns[a].dir.clone()));
-        let bg = body_ui.interact(body, body_ui.scope_id().with("details_bg"), Sense::click());
+        let bg = body_ui.interact(body, body_ui.scope_id().with("details_bg"), Sense::click_and_drag());
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
@@ -8164,6 +8419,11 @@ impl App {
         });
         self.columns[a].last_offset = out.state.clamped_offset().y;
         self.columns[a].last_view_h = out.inner_rect.height();
+        let rh = self.row_h;
+        let w = body.width();
+        self.rubber_band(&body_ui, &bg, a, body, &view, |k| {
+            Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(w - ROW_INSET, (k + 1) as f32 * rh))
+        });
     }
 
     /// The Thumbnails layout: the folder in front as a grid of big previews.
@@ -8201,7 +8461,7 @@ impl App {
         );
         body_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         self.col_zones.push((body, self.columns[a].dir.clone()));
-        let bg = body_ui.interact(body, body_ui.scope_id().with("grid_bg"), Sense::click());
+        let bg = body_ui.interact(body, body_ui.scope_id().with("grid_bg"), Sense::click_and_drag());
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
@@ -8250,7 +8510,9 @@ impl App {
             .auto_shrink([false, false]);
         {
             let c = &mut self.columns[a];
-            if std::mem::take(&mut c.scroll_to_sel) {
+            if let Some(o) = c.force_offset.take() {
+                sa = sa.vertical_scroll_offset(o);
+            } else if std::mem::take(&mut c.scroll_to_sel) {
                 if let Some(pos) = view.sel_pos {
                     let top = (pos / cols) as f32 * tile_h + 6.0;
                     let (off, h) = (c.last_offset, c.last_view_h);
@@ -8292,6 +8554,14 @@ impl App {
         });
         self.columns[a].last_offset = out.state.clamped_offset().y;
         self.columns[a].last_view_h = out.inner_rect.height();
+        self.rubber_band(&body_ui, &bg, a, body, &view, |k| {
+            let (r, c) = (k / cols, k % cols);
+            Rect::from_min_size(
+                egui::pos2(8.0 + c as f32 * tile_w, theme::SP_S + r as f32 * tile_h),
+                vec2(tile_w, tile_h),
+            )
+            .shrink(4.0)
+        });
     }
 
     /// One tile of the Thumbnails layout.
@@ -8308,9 +8578,9 @@ impl App {
         let strong_sel = selected && self.drawing_focused;
         let painter = ui.painter().clone();
         if strong_sel {
-            painter.rect_filled(rect, 8.0, pal.sel_fill());
+            painter.rect_filled(rect, pal.r + 3.0, pal.sel_fill());
         } else if selected {
-            painter.rect_filled(rect, 8.0, pal.path_fill());
+            painter.rect_filled(rect, pal.r + 3.0, pal.path_fill());
         } else if resp.hovered() {
             painter.rect_filled(rect, 8.0, pal.hover);
         }
@@ -9035,6 +9305,193 @@ fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>)
     );
 }
 
+/// The Design page of Settings: pick a look and change its own settings.
+fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [LookPrefs; 4]) {
+    use theme::{AccentChoice, Edge, PreviewAt, SelStyle, Side};
+    set_heading(ui, "Design");
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::SP_M;
+        for l in Look::ALL {
+            let p = looks[l.index()];
+            let dark = match p.mode {
+                ThemeChoice::Dark => true,
+                ThemeChoice::Light => false,
+                ThemeChoice::System => ui.ctx().theme() == egui::Theme::Dark,
+            };
+            let lp = Palette::new(dark, l, &p);
+            ui.vertical(|ui| {
+                let (r, resp) = ui.allocate_exact_size(vec2(136.0, 88.0), Sense::click());
+                let painter = ui.painter();
+                let cr = 8.0;
+                painter.rect_filled(r, cr, lp.canvas);
+                let g = (lp.gap * 0.4).min(5.0);
+                let inner = r.shrink(g.max(0.0));
+                let side = Rect::from_min_max(inner.min, egui::pos2(inner.left() + 34.0, inner.bottom()));
+                let main = Rect::from_min_max(egui::pos2(side.right() + g, inner.top()), inner.max);
+                let tr = if g > 0.0 { 4.0 } else { 0.0 };
+                painter.rect_filled(side, tr, lp.sidebar);
+                painter.rect_filled(main, tr, lp.bg);
+                if g == 0.0 {
+                    painter.vline(side.right(), side.y_range(), Stroke::new(lp.rule, lp.border));
+                }
+                for k in 0..4 {
+                    let y = main.top() + 12.0 + k as f32 * 15.0;
+                    let row = Rect::from_min_size(egui::pos2(main.left() + 6.0, y), vec2(main.width() - 12.0, 12.0));
+                    if k == 1 {
+                        painter.rect_filled(row, lp.r.min(4.0), lp.sel_bg);
+                        if lp.sel_bar {
+                            painter.rect_filled(Rect::from_min_size(row.min + vec2(0.0, 3.0), vec2(2.0, 6.0)), 1.0, lp.accent);
+                        }
+                    }
+                    let c = if k == 1 { lp.sel_text } else { lp.muted };
+                    painter.rect_filled(Rect::from_min_size(row.min + vec2(6.0, 4.0), vec2(40.0 - k as f32 * 5.0, 4.0)), 2.0, c);
+                }
+                for k in 0..3 {
+                    painter.rect_filled(Rect::from_min_size(side.min + vec2(6.0, 12.0 + k as f32 * 12.0), vec2(20.0, 4.0)), 2.0, lp.muted);
+                }
+                painter.circle_filled(main.right_bottom() - vec2(12.0, 12.0), 5.0, lp.accent);
+                let on = *look == l;
+                painter.rect_stroke(
+                    r,
+                    cr,
+                    Stroke::new(if on { 2.0 } else { 1.0 }, if on { pal.accent } else { pal.border }),
+                    egui::StrokeKind::Outside,
+                );
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    *look = l;
+                }
+                ui.label(RichText::new(l.label()).size(theme::TEXT_M).color(if on { pal.accent } else { pal.text }));
+            });
+        }
+    });
+    set_hint(ui, pal, look.blurb());
+
+    let l = *look;
+    let p = &mut looks[l.index()];
+    ui.add_space(theme::SP_S);
+    ui.horizontal(|ui| {
+        set_heading(ui, &format!("Customize {}", l.label()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Reset to defaults").clicked() {
+                *p = LookPrefs::defaults(l);
+            }
+        });
+    });
+    set_hint(ui, pal, "Every design keeps its own settings, so you can switch back and forth.");
+    ui.add_space(theme::SP_XS);
+    egui::Grid::new("look_grid")
+        .num_columns(2)
+        .spacing(vec2(theme::SP_L, theme::SP_S))
+        .min_col_width(150.0)
+        .show(ui, |ui| {
+            ui.label("Theme");
+            ui.horizontal(|ui| {
+                for t in ThemeChoice::ALL {
+                    ui.radio_value(&mut p.mode, t, t.label());
+                }
+            });
+            ui.end_row();
+
+            ui.label("Accent color");
+            ui.horizontal(|ui| {
+                let dark = ui.ctx().theme() == egui::Theme::Dark;
+                let mut choices: Vec<(AccentChoice, Color32, String)> =
+                    vec![(AccentChoice::Theme, LookPrefs { accent: AccentChoice::Theme, ..*p }.accent_color(l, dark), format!("{} default", l.label()))];
+                for (i, (name, d, li)) in theme::ACCENTS.iter().enumerate() {
+                    let c = if dark { *d } else { *li };
+                    choices.push((AccentChoice::Preset(i), Color32::from_rgb(c[0], c[1], c[2]), (*name).to_owned()));
+                }
+                for (choice, c, name) in choices {
+                    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                    ui.painter().circle_filled(r.center(), 9.0, c);
+                    if p.accent == choice {
+                        ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.5, pal.text));
+                    }
+                    if resp.on_hover_text(name).clicked() {
+                        p.accent = choice;
+                    }
+                }
+                let mut rgb = match p.accent {
+                    AccentChoice::Custom(c) => c,
+                    _ => {
+                        let c = p.accent_color(l, dark);
+                        [c.r(), c.g(), c.b()]
+                    }
+                };
+                ui.add_space(theme::SP_XS);
+                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).on_hover_text("Any color").changed() {
+                    p.accent = AccentChoice::Custom(rgb);
+                }
+            });
+            ui.end_row();
+
+            ui.label("Selected row");
+            ui.horizontal(|ui| {
+                for s in SelStyle::ALL {
+                    ui.radio_value(&mut p.sel, s, s.label());
+                }
+            });
+            ui.end_row();
+
+            ui.label("Corner radius");
+            ui.add(egui::Slider::new(&mut p.radius, 0.0..=14.0).suffix(" px").fixed_decimals(0));
+            ui.end_row();
+
+            ui.label("Space between panels");
+            ui.add(egui::Slider::new(&mut p.gap, 0.0..=20.0).suffix(" px").fixed_decimals(0))
+                .on_hover_text("0 joins the panels; more turns each panel into a rounded tile");
+            ui.end_row();
+
+            ui.label("Lines");
+            ui.checkbox(&mut p.bold_rules, "Bold ink lines between panels");
+            ui.end_row();
+
+            ui.label("Folder title");
+            ui.checkbox(&mut p.title_header, "Big folder name above the files");
+            ui.end_row();
+
+            ui.label("Font");
+            let font = match l {
+                Look::Classic => "Segoe UI",
+                Look::Swiss => "Inter and Inter Display",
+                Look::Fluent => "Segoe UI Variable",
+                Look::Bento => "Space Grotesk",
+            };
+            ui.checkbox(&mut p.theme_font, format!("Use the design's font ({font}); off: the system font"));
+            ui.end_row();
+        });
+
+    set_heading(ui, "Layout");
+    egui::Grid::new("look_layout")
+        .num_columns(2)
+        .spacing(vec2(theme::SP_L, theme::SP_S))
+        .min_col_width(150.0)
+        .show(ui, |ui| {
+            ui.label("Sidebar");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut p.sidebar, Side::Left, "Left");
+                ui.radio_value(&mut p.sidebar, Side::Right, "Right");
+            });
+            ui.end_row();
+            ui.label("Preview pane");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut p.preview, PreviewAt::Right, "Right");
+                ui.radio_value(&mut p.preview, PreviewAt::Bottom, "Below the files");
+            });
+            ui.end_row();
+            ui.label("Top bar (path, search, views)");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut p.toolbar, Edge::Top, "Top");
+                ui.radio_value(&mut p.toolbar, Edge::Bottom, "Bottom");
+            });
+            ui.end_row();
+        });
+    set_hint(ui, pal, "Layout choices also belong to the design they were made in.");
+}
+
 /// The General page of Settings.
 fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     set_heading(ui, "Sorting");
@@ -9406,7 +9863,12 @@ impl eframe::App for App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(60));
             }
         }
-        self.pal = Palette::of(&ctx, self.accent);
+        let prefs = self.prefs();
+        if self.fonts_for != (self.look, prefs.theme_font) {
+            self.fonts_for = (self.look, prefs.theme_font);
+            theme::load_fonts(&ctx, self.look, prefs.theme_font);
+        }
+        self.pal = Palette::of(&ctx, self.look, &prefs);
         let pal = self.pal;
         self.resize_edges(&ctx);
         self.text_clipboard_shortcuts(&ctx);
@@ -9424,28 +9886,70 @@ impl eframe::App for App {
         self.fixups();
         self.track_recent();
 
+        // Every look is drawn with the same panels; a look's settings move
+        // them around (sidebar side, preview below, top bar at the bottom) and,
+        // with a gap, turn each one into a rounded tile on a canvas.
+        let prefs = self.prefs();
+        let g = pal.gap.round().clamp(0.0, 40.0);
+        let tiled = g > 0.0;
+        let half = (g / 2.0).round() as i8;
+        let rt = pal.r_tile().round() as u8;
+        let seps = !tiled;
+        // Fluent: the files sit on a white sheet with a rounded corner over the mica.
+        let sheet = pal.look == Look::Fluent && !tiled;
+        let sheet_r = (pal.r + 4.0).round() as u8;
+        if tiled || sheet {
+            ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.content_rect(), 0.0, pal.canvas);
+        }
         let bar = |fill: Color32, x: i8, y: i8| {
-            egui::Frame::new()
+            let f = egui::Frame::new()
                 .fill(fill)
-                .inner_margin(egui::Margin::symmetric(x, y))
+                .inner_margin(egui::Margin::symmetric(x, y));
+            if tiled {
+                f.outer_margin(egui::Margin::same(half)).corner_radius(rt)
+            } else {
+                f
+            }
         };
         egui::Panel::top("tabs")
-            .frame(egui::Frame::new().fill(pal.tabbar))
+            .frame(egui::Frame::new().fill(if tiled { pal.canvas } else { pal.tabbar }))
             .exact_size(TAB_STRIP_H)
             .show_separator_line(false)
             .show(ui, |ui| self.tab_strip(ui));
-        egui::Panel::top("toolbar")
-            .frame(bar(pal.chrome, 8, 7))
-            .show(ui, |ui| self.toolbar(ui));
+        if tiled {
+            // The window edges get the same gap as the space between tiles.
+            for (id, side) in [("pad_l", 0), ("pad_r", 1), ("pad_b", 2)] {
+                let f = egui::Frame::new();
+                match side {
+                    0 => egui::Panel::left(id).frame(f).exact_size(half as f32).show_separator_line(false).resizable(false).show(ui, |_| {}),
+                    1 => egui::Panel::right(id).frame(f).exact_size(half as f32).show_separator_line(false).resizable(false).show(ui, |_| {}),
+                    _ => egui::Panel::bottom(id).frame(f).exact_size(half as f32).show_separator_line(false).resizable(false).show(ui, |_| {}),
+                };
+            }
+        }
+        if prefs.toolbar == theme::Edge::Top {
+            egui::Panel::top("toolbar")
+                .frame(bar(pal.chrome, 8, 7))
+                .show_separator_line(seps)
+                .show(ui, |ui| self.toolbar(ui));
+        }
         egui::Panel::bottom("status")
-            .frame(bar(pal.tabbar, 12, 2))
+            .frame(bar(if tiled { pal.chrome } else { pal.tabbar }, 12, 2))
+            .show_separator_line(seps)
             .show(ui, |ui| self.status_bar(ui));
+        if prefs.toolbar == theme::Edge::Bottom {
+            egui::Panel::bottom("toolbar")
+                .frame(bar(pal.chrome, 8, 7))
+                .show_separator_line(seps)
+                .show(ui, |ui| self.toolbar(ui));
+        }
         if self.show_term {
             egui::Panel::bottom("terminal")
                 .resizable(true)
                 .default_size(230.0)
                 .size_range(90.0..=700.0)
-                .frame(egui::Frame::new().fill(pal.chrome))
+                .frame(bar(pal.chrome, 0, 0))
+                .show_separator_line(seps)
                 .show(ui, |ui| self.terminal_panel(ui));
         } else {
             self.term_rect = None;
@@ -9453,35 +9957,110 @@ impl eframe::App for App {
         if !self.ops.jobs.is_empty() {
             egui::Panel::bottom("ops")
                 .frame(bar(pal.chrome, 12, 6))
+                .show_separator_line(seps)
                 .show(ui, |ui| self.ops_panel(ui));
         }
         if self.split {
             egui::Panel::bottom("fkeys")
-                .frame(bar(pal.tabbar, 6, 3))
+                .frame(bar(if tiled { pal.chrome } else { pal.tabbar }, 6, 3))
                 .show_separator_line(false)
                 .show(ui, |ui| self.fkey_bar(ui));
         }
-        egui::Panel::left("sidebar")
-            .resizable(true)
+        let side = if prefs.sidebar == theme::Side::Left {
+            egui::Panel::left("sidebar")
+        } else {
+            egui::Panel::right("sidebar")
+        };
+        side.resizable(true)
             .default_size(212.0)
             .size_range(150.0..=360.0)
             .frame(bar(pal.sidebar, 8, 6))
+            .show_separator_line(seps && !sheet)
             .show(ui, |ui| self.sidebar(ui));
         if self.show_preview {
-            egui::Panel::right("preview")
-                .resizable(true)
-                .default_size(300.0)
-                .size_range(if self.info_mode { 380.0..=640.0 } else { 200.0..=640.0 })
-                .frame(egui::Frame::new().fill(pal.chrome))
-                .show(ui, |ui| self.preview_pane(ui));
+            let lo = if self.info_mode { 380.0 } else { 200.0 };
+            if prefs.preview == theme::PreviewAt::Right {
+                egui::Panel::right("preview")
+                    .resizable(true)
+                    .default_size(300.0)
+                    .size_range(lo..=640.0)
+                    .frame(bar(pal.chrome, 0, 0))
+                    .show_separator_line(seps)
+                    .show(ui, |ui| self.preview_pane(ui));
+            } else {
+                egui::Panel::bottom("preview_b")
+                    .resizable(true)
+                    .default_size(260.0)
+                    .size_range(140.0..=640.0)
+                    .frame(bar(pal.chrome, 0, 0))
+                    .show_separator_line(seps)
+                    .show(ui, |ui| self.preview_pane(ui));
+            }
+        }
+        // The folder title, the action bar and the files make one tile.
+        let title = pal.title_header && self.search.is_none();
+        let stack = [title, self.action_bar];
+        let first = stack.iter().position(|x| *x);
+        let part = |k: usize, fill: Color32, x: i8, y: i8| {
+            let f = egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(x, y));
+            if sheet && first == Some(k) {
+                let mut c = egui::CornerRadius::ZERO;
+                if prefs.sidebar == theme::Side::Left {
+                    c.nw = sheet_r;
+                } else {
+                    c.ne = sheet_r;
+                }
+                return f.corner_radius(c);
+            }
+            if !tiled {
+                return f;
+            }
+            let top = first == Some(k);
+            let mut m = egui::Margin::same(half);
+            if !top {
+                m.top = 0;
+            }
+            m.bottom = 0;
+            let mut c = egui::CornerRadius::ZERO;
+            if top {
+                c.nw = rt;
+                c.ne = rt;
+            }
+            f.outer_margin(m).corner_radius(c)
+        };
+        if title {
+            egui::Panel::top("title")
+                .frame(part(0, pal.bg, 22, 12))
+                .show_separator_line(seps)
+                .show(ui, |ui| self.title_header(ui));
         }
         if self.action_bar {
             egui::Panel::top("actionbar")
-                .frame(bar(pal.bg, 8, 4))
+                .frame(part(1, pal.bg, 8, 4))
+                .show_separator_line(seps)
                 .show(ui, |ui| self.action_bar_ui(ui));
         }
+        let mut center = egui::Frame::new().fill(pal.bg);
+        if tiled {
+            let mut m = egui::Margin::same(half);
+            let mut c = egui::CornerRadius::same(rt);
+            if first.is_some() {
+                m.top = 0;
+                c.nw = 0;
+                c.ne = 0;
+            }
+            center = center.outer_margin(m).corner_radius(c);
+        } else if sheet && first.is_none() {
+            let mut c = egui::CornerRadius::ZERO;
+            if prefs.sidebar == theme::Side::Left {
+                c.nw = sheet_r;
+            } else {
+                c.ne = sheet_r;
+            }
+            center = center.corner_radius(c);
+        }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(pal.bg))
+            .frame(center)
             .show(ui, |ui| {
                 if self.split {
                     self.split_view(ui);
@@ -9655,8 +10234,13 @@ impl eframe::App for App {
             default_view: self.default_view.clone(),
             last_tabs: self.tab_dirs(),
             last_active_tab: self.tab,
-            theme: self.theme,
-            accent: self.accent,
+            theme: self.looks[0].mode,
+            accent: match self.looks[0].accent {
+                theme::AccentChoice::Preset(i) => i,
+                _ => 0,
+            },
+            look: self.look,
+            looks: Look::ALL.iter().map(|l| (*l, self.looks[l.index()])).collect(),
             show_preview: self.show_preview,
             split: self.split,
             split_dir: if self.split { self.pane_dir(1) } else { None },
@@ -9718,7 +10302,7 @@ fn result_row(ui: &mut Ui, pal: &Palette, e: &Entry, root: &Path, on: bool) -> e
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let row = rect.shrink2(vec2(6.0, 1.0));
     if on {
-        ui.painter().rect_filled(row, 5.0, pal.sel_fill());
+        ui.painter().rect_filled(row, pal.r, pal.sel_fill());
     } else if resp.hovered() {
         ui.painter().rect_filled(row, 5.0, pal.hover);
     }

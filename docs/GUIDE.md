@@ -79,14 +79,14 @@ Prefer a separate search box? Tick **Separate search box** in **Settings → Top
 | Do this | Keys |
 |---|---|
 | Move the selection | Up / Down, Page Up / Page Down, Home / End |
-| Open a folder or file | Right or Enter (double-click with the mouse) |
+| Open a folder or file | Right opens a folder, Enter opens either (double-click with the mouse) |
 | Close the folder and go back a level | Left or Backspace |
 | Go to the sidebar | Left in the first column, or Alt+Left (Alt+1) |
 | Go to the top bar / bottom bar | Alt+Up / Alt+Down (see below) |
 | Back / Forward | Ctrl+Left / Ctrl+Right, or the mouse's side buttons |
 | Up one level | Ctrl+Up |
 | Type a path | Ctrl+L (the whole path is selected, so just type) |
-| Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A |
+| Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
 Down, Left and Right. Left closes the folder you are in and puts you back on it in
@@ -508,6 +508,18 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
 - **General:** on Windows, CircleBack as the default file manager (see below); whether sorting applies to one folder or all folders, thumbnails
   (small pictures in the lists, size in the Thumbnails layout), hidden files, git
   status, searches in a new tab, and whether the terminal follows the folder.
+- **Design:** pick the look of the whole app. **Classic** is the original dark
+  slate and teal; **Swiss** is white with black rules, one red accent and a big bold
+  folder title; **Fluent** feels native on Windows 11 (mica sidebar, white rounded
+  sheet, blue accent bars); **Bento** turns every panel into a rounded tile with a
+  lime focus color. Each design keeps its own settings: theme (match Windows, dark
+  or light), accent color (the design's own, a preset or any color), how the
+  selected row looks (tint, bar, solid accent, solid ink), corner radius, space
+  between panels (above 0 every panel is a tile), bold lines, the big folder title,
+  the design's font, and the layout: sidebar left or right, preview pane at the
+  right or below the files, top bar at the top or the bottom. **Reset to defaults**
+  puts one design back as it ships. The **⋯ → Design** menu and the command palette
+  (type "design") switch designs too.
 - **Top bar:** choose what the top bar shows and in what order. Tick or untick
   each item (Back/Forward/Parent, path, file buttons, layouts, Sort, Split, Preview,
   and extras such as Info panel, Terminal, Star, Hidden files and Settings). Drag a
