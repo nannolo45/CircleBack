@@ -19,6 +19,7 @@ mod keymap;
 #[cfg(target_os = "linux")]
 mod linux;
 mod loader;
+mod logo;
 mod meta;
 mod ops;
 mod places;

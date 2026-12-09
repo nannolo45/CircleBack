@@ -712,6 +712,8 @@ pub struct App {
     icons: Icons,
     /// Native window handle (Windows), for shell menus and drag and drop.
     hwnd: Option<isize>,
+    /// Design and accent the window icon was last drawn for.
+    logo_key: Option<(Look, Color32)>,
     /// In-app drag in progress (platforms without native drag and drop).
     dragging: Option<Vec<PathBuf>>,
     /// Where things can be dropped, recorded while drawing: folder rows first,
@@ -1202,6 +1204,7 @@ impl App {
             ops: Ops::new(ctx.clone()),
             icons: Icons::new(&ctx),
             hwnd: None,
+            logo_key: None,
             dragging: None,
             row_zones: Vec::new(),
             col_zones: Vec::new(),
@@ -9869,6 +9872,10 @@ impl eframe::App for App {
             theme::load_fonts(&ctx, self.look, prefs.theme_font);
         }
         self.pal = Palette::of(&ctx, self.look, &prefs);
+        if self.logo_key != Some((self.look, self.pal.accent)) {
+            self.logo_key = Some((self.look, self.pal.accent));
+            crate::logo::apply(&ctx, self.hwnd, self.look, self.pal.accent);
+        }
         let pal = self.pal;
         self.resize_edges(&ctx);
         self.text_clipboard_shortcuts(&ctx);
