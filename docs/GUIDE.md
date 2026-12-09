@@ -508,6 +508,18 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
 - **General:** on Windows, CircleBack as the default file manager (see below); whether sorting applies to one folder or all folders, thumbnails
   (small pictures in the lists, size in the Thumbnails layout), hidden files, git
   status, searches in a new tab, and whether the terminal follows the folder.
+- **Design:** pick the look of the whole app. **Classic** is the original dark
+  slate and teal; **Swiss** is white with black rules, one red accent and a big bold
+  folder title; **Fluent** feels native on Windows 11 (mica sidebar, white rounded
+  sheet, blue accent bars); **Bento** turns every panel into a rounded tile with a
+  lime focus color. Each design keeps its own settings: theme (match Windows, dark
+  or light), accent color (the design's own, a preset or any color), how the
+  selected row looks (tint, bar, solid accent, solid ink), corner radius, space
+  between panels (above 0 every panel is a tile), bold lines, the big folder title,
+  the design's font, and the layout: sidebar left or right, preview pane at the
+  right or below the files, top bar at the top or the bottom. **Reset to defaults**
+  puts one design back as it ships. The **⋯ → Design** menu and the command palette
+  (type "design") switch designs too.
 - **Top bar:** choose what the top bar shows and in what order. Tick or untick
   each item (Back/Forward/Parent, path, file buttons, layouts, Sort, Split, Preview,
   and extras such as Info panel, Terminal, Star, Hidden files and Settings). Drag a

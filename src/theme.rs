@@ -34,7 +34,6 @@ impl ThemeChoice {
     }
 }
 
-/// Accent colors offered in the menu: (name, on dark, on light).
 // One scale for the whole UI. Text sizes, in points:
 /// Uppercase section labels and tiny badges.
 pub const TEXT_XS: f32 = 10.5;
@@ -56,18 +55,211 @@ pub const SP_XL: f32 = 24.0;
 
 /// Corner radius of controls (buttons, fields, menu items) and of windows.
 pub const RADIUS: u8 = 6;
-pub const RADIUS_WINDOW: u8 = 10;
 
-pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 4] = [
+/// Accent colors offered in the menu: (name, on dark, on light).
+pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 6] = [
     ("Teal", [46, 196, 182], [15, 143, 131]),
     ("Amber", [245, 158, 66], [196, 104, 14]),
     ("Blue", [106, 169, 255], [43, 111, 214]),
     ("Violet", [192, 132, 252], [139, 79, 209]),
+    ("Red", [255, 92, 77], [211, 38, 27]),
+    ("Lime", [198, 243, 107], [79, 122, 18]),
 ];
+
+/// A whole visual language: colors, type, shapes and where things go.
+/// Each one keeps its own settings (`LookPrefs`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Look {
+    #[default]
+    Classic,
+    Swiss,
+    Fluent,
+    Bento,
+}
+
+impl Look {
+    pub const ALL: [Look; 4] = [Look::Classic, Look::Swiss, Look::Fluent, Look::Bento];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Look::Classic => "Classic",
+            Look::Swiss => "Swiss",
+            Look::Fluent => "Fluent",
+            Look::Bento => "Bento",
+        }
+    }
+
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Look::Classic => "The original CircleBack look: dark slate, teal, soft rows.",
+            Look::Swiss => "International style: black rules, one red accent, a big bold folder title.",
+            Look::Fluent => "Native Windows 11 feel: mica chrome, a rounded white sheet, blue accent bars.",
+            Look::Bento => "Tiled dashboard: every panel is its own rounded tile, lime marks focus.",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Look::ALL.iter().position(|l| *l == self).unwrap_or(0)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AccentChoice {
+    /// The look's own accent.
+    Theme,
+    /// One of `ACCENTS`.
+    Preset(usize),
+    /// Any color (used on dark and light).
+    Custom([u8; 3]),
+}
+
+/// How the selected row of the focused column is drawn.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SelStyle {
+    /// A see-through wash of the accent.
+    Tint,
+    /// A light wash with a short accent bar at the left.
+    Bar,
+    /// Solid accent with contrasting text.
+    Accent,
+    /// Solid ink (the text color) with inverted text.
+    Ink,
+}
+
+impl SelStyle {
+    pub const ALL: [SelStyle; 4] = [SelStyle::Tint, SelStyle::Bar, SelStyle::Accent, SelStyle::Ink];
+    pub fn label(self) -> &'static str {
+        match self {
+            SelStyle::Tint => "Tint",
+            SelStyle::Bar => "Bar",
+            SelStyle::Accent => "Solid accent",
+            SelStyle::Ink => "Solid ink",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edge {
+    Top,
+    Bottom,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PreviewAt {
+    Right,
+    Bottom,
+}
+
+/// Everything about a look that the user can change, kept per look.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+pub struct LookPrefs {
+    pub mode: ThemeChoice,
+    pub accent: AccentChoice,
+    /// Corner radius of rows, buttons and fields.
+    pub radius: f32,
+    /// Space between panels; above 0 every panel becomes a rounded tile.
+    pub gap: f32,
+    pub sel: SelStyle,
+    /// Thick ink lines between panels and columns.
+    pub bold_rules: bool,
+    /// Big folder name above the files.
+    pub title_header: bool,
+    /// The look's own typeface (off: the system font).
+    pub theme_font: bool,
+    pub sidebar: Side,
+    pub preview: PreviewAt,
+    pub toolbar: Edge,
+}
+
+impl Default for LookPrefs {
+    fn default() -> Self {
+        Self::defaults(Look::Classic)
+    }
+}
+
+impl LookPrefs {
+    pub fn defaults(look: Look) -> Self {
+        let base = Self {
+            mode: ThemeChoice::System,
+            accent: AccentChoice::Theme,
+            radius: 5.0,
+            gap: 0.0,
+            sel: SelStyle::Tint,
+            bold_rules: false,
+            title_header: false,
+            theme_font: true,
+            sidebar: Side::Left,
+            preview: PreviewAt::Right,
+            toolbar: Edge::Top,
+        };
+        match look {
+            Look::Classic => base,
+            Look::Swiss => Self {
+                mode: ThemeChoice::Light,
+                radius: 0.0,
+                sel: SelStyle::Ink,
+                bold_rules: true,
+                title_header: true,
+                ..base
+            },
+            Look::Fluent => Self {
+                radius: 5.0,
+                sel: SelStyle::Bar,
+                ..base
+            },
+            Look::Bento => Self {
+                mode: ThemeChoice::Dark,
+                radius: 9.0,
+                gap: 10.0,
+                sel: SelStyle::Accent,
+                ..base
+            },
+        }
+    }
+
+    /// The accent on a dark or a light background.
+    pub fn accent_color(&self, look: Look, dark: bool) -> Color32 {
+        let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+        match self.accent {
+            AccentChoice::Preset(i) => {
+                let (_, d, l) = ACCENTS[i.min(ACCENTS.len() - 1)];
+                rgb(if dark { d } else { l })
+            }
+            AccentChoice::Custom(c) => rgb(c),
+            AccentChoice::Theme => {
+                let (d, l) = match look {
+                    Look::Classic => (0x2ec4b6, 0x0f8f83),
+                    Look::Swiss => (0xff4b3e, 0xd3261b),
+                    Look::Fluent => (0x60cdff, 0x005fb8),
+                    Look::Bento => (0xc6f36b, 0x4f7a12),
+                };
+                hex(if dark { d } else { l })
+            }
+        }
+    }
+}
+
+fn hex(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// Black or white, whichever reads better on `bg`.
+pub fn on_color(bg: Color32) -> Color32 {
+    let l = 0.2126 * bg.r() as f32 + 0.7152 * bg.g() as f32 + 0.0722 * bg.b() as f32;
+    if l > 150.0 { hex(0x111311) } else { Color32::WHITE }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub dark: bool,
+    pub look: Look,
     pub accent: Color32,
     /// Tab strip / title bar.
     pub tabbar: Color32,
@@ -88,17 +280,35 @@ pub struct Palette {
     pub hover: Color32,
     /// Text on the selected row of the focused column.
     pub sel_text: Color32,
+    /// Fill of the selected row of the focused column.
+    pub sel_bg: Color32,
+    /// Fill of the open folders in the other columns.
+    pub path_bg: Color32,
+    /// Draw a short accent bar at the left of the selected row.
+    pub sel_bar: bool,
+    /// Behind tiles (when `gap` > 0).
+    pub canvas: Color32,
+    /// Space between tiles; 0 joins the panels.
+    pub gap: f32,
+    /// Corner radius of rows and controls.
+    pub r: f32,
+    /// Width of lines between panels and columns.
+    pub rule: f32,
+    pub title_header: bool,
 }
 
 impl Palette {
-    pub fn new(dark: bool, accent_idx: usize) -> Self {
-        let (_, d, l) = ACCENTS[accent_idx.min(ACCENTS.len() - 1)];
-        let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
-        let hex = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
-        if dark {
+    pub fn new(dark: bool, look: Look, prefs: &LookPrefs) -> Self {
+        let accent = prefs.accent_color(look, dark);
+        let a = |alpha: f32| {
+            let alpha = if dark { alpha } else { alpha * 0.75 };
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), (alpha * 255.0) as u8)
+        };
+        let mut p = if dark {
             Self {
                 dark,
-                accent: rgb(d),
+                look,
+                accent,
                 tabbar: hex(0x0f1114),
                 chrome: hex(0x1c1f24),
                 sidebar: hex(0x131518),
@@ -112,11 +322,20 @@ impl Palette {
                 faint: hex(0x5a6069),
                 hover: Color32::from_white_alpha(10),
                 sel_text: Color32::WHITE,
+                sel_bg: a(0.34),
+                path_bg: a(0.15),
+                sel_bar: false,
+                canvas: hex(0x0f1114),
+                gap: 0.0,
+                r: 5.0,
+                rule: 1.0,
+                title_header: false,
             }
         } else {
             Self {
                 dark,
-                accent: rgb(l),
+                look,
+                accent,
                 tabbar: hex(0xe8ebee),
                 chrome: hex(0xf6f7f8),
                 sidebar: hex(0xf3f4f6),
@@ -130,12 +349,148 @@ impl Palette {
                 faint: hex(0xa3a9b1),
                 hover: Color32::from_black_alpha(10),
                 sel_text: hex(0x0d1514),
+                sel_bg: a(0.34),
+                path_bg: a(0.15),
+                sel_bar: false,
+                canvas: hex(0xe8ebee),
+                gap: 0.0,
+                r: 5.0,
+                rule: 1.0,
+                title_header: false,
+            }
+        };
+        match (look, dark) {
+            (Look::Classic, _) => {}
+            (Look::Swiss, false) => {
+                let ink = hex(0x111111);
+                p.tabbar = Color32::WHITE;
+                p.chrome = Color32::WHITE;
+                p.sidebar = Color32::WHITE;
+                p.bg = Color32::WHITE;
+                p.focus_bg = Color32::WHITE;
+                p.field = Color32::WHITE;
+                p.border = ink;
+                p.divider = hex(0xe2e2e2);
+                p.text = ink;
+                p.muted = hex(0x5c5c5c);
+                p.faint = hex(0x9a9a9a);
+                p.hover = Color32::from_black_alpha(14);
+                p.path_bg = Color32::from_black_alpha(16);
+                p.canvas = Color32::WHITE;
+            }
+            (Look::Swiss, true) => {
+                let ink = hex(0xf2f2f2);
+                let bg = hex(0x0b0b0b);
+                p.tabbar = bg;
+                p.chrome = bg;
+                p.sidebar = bg;
+                p.bg = bg;
+                p.focus_bg = bg;
+                p.field = bg;
+                p.border = ink;
+                p.divider = hex(0x2a2a2a);
+                p.text = ink;
+                p.muted = hex(0xa3a3a3);
+                p.faint = hex(0x6b6b6b);
+                p.hover = Color32::from_white_alpha(16);
+                p.path_bg = Color32::from_white_alpha(22);
+                p.canvas = bg;
+            }
+            (Look::Fluent, false) => {
+                p.tabbar = hex(0xeef2f7);
+                p.chrome = hex(0xf9fafc);
+                p.sidebar = hex(0xeef2f7);
+                p.bg = Color32::WHITE;
+                p.focus_bg = Color32::WHITE;
+                p.field = Color32::WHITE;
+                p.border = hex(0xe1e3e6);
+                p.divider = hex(0xebebeb);
+                p.text = hex(0x1b1b1b);
+                p.muted = hex(0x5d5d5d);
+                p.faint = hex(0x9a9a9a);
+                p.hover = Color32::from_black_alpha(9);
+                p.path_bg = Color32::from_black_alpha(10);
+                p.canvas = hex(0xeef2f7);
+            }
+            (Look::Fluent, true) => {
+                p.tabbar = hex(0x1c1c1c);
+                p.chrome = hex(0x272727);
+                p.sidebar = hex(0x1c1c1c);
+                p.bg = hex(0x2b2b2b);
+                p.focus_bg = hex(0x2b2b2b);
+                p.field = hex(0x1f1f1f);
+                p.border = hex(0x3b3b3b);
+                p.divider = hex(0x363636);
+                p.text = Color32::WHITE;
+                p.muted = hex(0xc5c5c5);
+                p.faint = hex(0x8a8a8a);
+                p.hover = Color32::from_white_alpha(12);
+                p.path_bg = Color32::from_white_alpha(14);
+                p.canvas = hex(0x1c1c1c);
+            }
+            (Look::Bento, true) => {
+                let tile = hex(0x181b19);
+                p.canvas = hex(0x0e100f);
+                p.tabbar = p.canvas;
+                p.chrome = tile;
+                p.sidebar = tile;
+                p.bg = tile;
+                p.focus_bg = tile;
+                p.field = hex(0x0e100f);
+                p.border = hex(0x2a2f2b);
+                p.divider = hex(0x262a27);
+                p.text = hex(0xeef1ea);
+                p.muted = hex(0x949b92);
+                p.faint = hex(0x5d635b);
+                p.hover = Color32::from_white_alpha(10);
+                p.path_bg = hex(0x232825);
+            }
+            (Look::Bento, false) => {
+                p.canvas = hex(0xe4e7df);
+                p.tabbar = p.canvas;
+                p.chrome = Color32::WHITE;
+                p.sidebar = Color32::WHITE;
+                p.bg = Color32::WHITE;
+                p.focus_bg = Color32::WHITE;
+                p.field = hex(0xf1f3ee);
+                p.border = hex(0xd6dbd1);
+                p.divider = hex(0xe6e9e2);
+                p.text = hex(0x151813);
+                p.muted = hex(0x5d6559);
+                p.faint = hex(0x9aa196);
+                p.hover = Color32::from_black_alpha(9);
+                p.path_bg = hex(0xedf0e8);
             }
         }
+        p.r = prefs.radius;
+        p.gap = prefs.gap;
+        p.title_header = prefs.title_header;
+        if prefs.bold_rules {
+            p.rule = 2.0;
+            p.divider = p.text;
+            p.border = p.text;
+        }
+        match prefs.sel {
+            SelStyle::Tint => {}
+            SelStyle::Bar => {
+                p.sel_bg = a(0.16);
+                p.sel_text = p.text;
+                p.sel_bar = true;
+            }
+            SelStyle::Accent => {
+                p.sel_bg = accent;
+                p.sel_text = on_color(accent);
+            }
+            SelStyle::Ink => {
+                p.sel_bg = p.text;
+                p.sel_text = p.bg;
+            }
+        }
+        p
     }
 
-    pub fn of(ctx: &egui::Context, accent_idx: usize) -> Self {
-        Self::new(ctx.theme() == Theme::Dark, accent_idx)
+    pub fn of(ctx: &egui::Context, look: Look, prefs: &LookPrefs) -> Self {
+        Self::new(ctx.theme() == Theme::Dark, look, prefs)
     }
 
     /// The accent at some opacity, pre-blended for egui's premultiplied colors.
@@ -151,12 +506,17 @@ impl Palette {
 
     /// Fill of the selected row in the focused column.
     pub fn sel_fill(&self) -> Color32 {
-        self.tint(0.34)
+        self.sel_bg
     }
 
     /// Fill of the open folder in the other columns (the "lit-up path").
     pub fn path_fill(&self) -> Color32 {
-        self.tint(0.15)
+        self.path_bg
+    }
+
+    /// Corner radius of tiles and windows.
+    pub fn r_tile(&self) -> f32 {
+        if self.gap > 0.0 { (self.r * 1.6 + 4.0).min(22.0) } else { 0.0 }
     }
 
     fn visuals(&self) -> egui::Visuals {
@@ -173,11 +533,10 @@ impl Palette {
         v.selection.bg_fill = self.tint(0.4);
         v.selection.stroke = Stroke::new(1.0, self.sel_text);
         v.window_stroke = Stroke::new(1.0, self.border);
-        v.window_corner_radius = 8.into();
-        v.menu_corner_radius = 8.into();
         v.override_text_color = None;
+        let r = self.r.round().clamp(0.0, 20.0) as u8;
         let w = &mut v.widgets;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, self.border);
+        w.noninteractive.bg_stroke = Stroke::new(self.rule, self.border);
         w.noninteractive.fg_stroke = Stroke::new(1.0, self.text);
         w.noninteractive.bg_fill = self.bg;
         w.noninteractive.weak_bg_fill = self.chrome;
@@ -187,7 +546,6 @@ impl Palette {
             (&mut w.active, self.tint(0.3)),
             (&mut w.open, self.hover_solid()),
         ] {
-            wv.corner_radius = 6.into();
             wv.bg_fill = fill;
             wv.weak_bg_fill = fill;
         }
@@ -200,56 +558,95 @@ impl Palette {
         w.hovered.fg_stroke = Stroke::new(1.5, self.text);
         w.active.bg_stroke = Stroke::new(1.0, self.accent);
         for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            wv.corner_radius = RADIUS.into();
+            wv.corner_radius = r.into();
             wv.expansion = 0.0;
         }
-        v.window_corner_radius = RADIUS_WINDOW.into();
-        v.menu_corner_radius = RADIUS_WINDOW.into();
+        let rw = (self.r + 4.0).round().clamp(0.0, 24.0) as u8;
+        v.window_corner_radius = rw.into();
+        v.menu_corner_radius = rw.into();
         v.slider_trailing_fill = true;
         v
     }
 
     pub fn hover_solid(&self) -> Color32 {
-        if self.dark {
-            Color32::from_rgb(0x2a, 0x2e, 0x35)
-        } else {
-            Color32::from_rgb(0xe9, 0xec, 0xef)
-        }
+        let base = self.chrome;
+        let d = if self.dark { 18i16 } else { -14i16 };
+        let f = |c: u8| (c as i16 + d).clamp(0, 255) as u8;
+        Color32::from_rgb(f(base.r()), f(base.g()), f(base.b()))
     }
 }
 
 /// Install both palettes so egui can follow the system theme by itself.
-pub fn apply(ctx: &egui::Context, choice: ThemeChoice, accent_idx: usize) {
-    ctx.set_visuals_of(Theme::Dark, Palette::new(true, accent_idx).visuals());
-    ctx.set_visuals_of(Theme::Light, Palette::new(false, accent_idx).visuals());
-    ctx.options_mut(|o| o.theme_preference = choice.preference());
+pub fn apply(ctx: &egui::Context, look: Look, prefs: &LookPrefs) {
+    ctx.set_visuals_of(Theme::Dark, Palette::new(true, look, prefs).visuals());
+    ctx.set_visuals_of(Theme::Light, Palette::new(false, look, prefs).visuals());
+    ctx.options_mut(|o| o.theme_preference = prefs.mode.preference());
 }
 
-/// Use Segoe UI (the Windows UI font) when it's there; egui's bundled fonts
-/// stay as fallback for anything it lacks.
-pub fn load_fonts(ctx: &egui::Context) {
+static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+static INTER_SEMI: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+static INTER_DISPLAY: &[u8] = include_bytes!("../assets/fonts/InterDisplay-Bold.ttf");
+static GROTESK: &[u8] = include_bytes!("../assets/fonts/SpaceGrotesk-Regular.ttf");
+static GROTESK_BOLD: &[u8] = include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf");
+
+/// The family used for big titles (`heading`).
+pub fn heading(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("heading".into()))
+}
+
+fn system_font(file: &str) -> Option<Vec<u8>> {
     if !cfg!(windows) {
-        return;
+        return None;
     }
     let dir = std::env::var_os("WINDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| "C:\\Windows".into())
         .join("Fonts");
-    let Ok(bytes) = std::fs::read(dir.join("segoeui.ttf")) else {
-        return;
-    };
+    std::fs::read(dir.join(file)).ok()
+}
+
+/// Body and heading fonts of a look. Segoe UI (the Windows UI font) is the
+/// system font; egui's bundled fonts stay as fallback for anything missing.
+pub fn load_fonts(ctx: &egui::Context, look: Look, theme_font: bool) {
+    use egui::{FontData, FontFamily};
+    use std::sync::Arc;
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "segoe".to_owned(),
-        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-    );
-    if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        list.insert(0, "segoe".to_owned());
+    let mut add = |name: &str, bytes: Vec<u8>| {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_owned(bytes)));
+        name.to_owned()
+    };
+    let sys = system_font("segoeui.ttf").map(|b| add("segoe", b));
+    let sys_bold = system_font("seguisb.ttf").map(|b| add("segoe-sb", b));
+    let (body, head): (Option<String>, Option<String>) = if !theme_font {
+        (sys.clone(), sys_bold.clone().or_else(|| Some(add("inter-sb", INTER_SEMI.to_vec()))))
+    } else {
+        match look {
+            Look::Classic => (sys.clone(), sys_bold.clone().or_else(|| Some(add("inter-sb", INTER_SEMI.to_vec())))),
+            Look::Swiss => (Some(add("inter", INTER.to_vec())), Some(add("inter-display", INTER_DISPLAY.to_vec()))),
+            Look::Fluent => {
+                let var = system_font("SegUIVar.ttf").map(|b| add("segoe-var", b));
+                (
+                    var.or(sys.clone()).or_else(|| Some(add("inter", INTER.to_vec()))),
+                    sys_bold.clone().or_else(|| Some(add("inter-sb", INTER_SEMI.to_vec()))),
+                )
+            }
+            Look::Bento => (Some(add("grotesk", GROTESK.to_vec())), Some(add("grotesk-bold", GROTESK_BOLD.to_vec()))),
+        }
+    };
+    let prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut body_list = prop.clone();
+    if let Some(b) = &body {
+        body_list.insert(0, b.clone());
     }
+    let mut head_list = body_list.clone();
+    if let Some(h) = &head {
+        head_list.insert(0, h.clone());
+    }
+    fonts.families.insert(FontFamily::Proportional, body_list);
+    fonts.families.insert(FontFamily::Name("heading".into()), head_list);
     ctx.set_fonts(fonts);
 }
 
-/// Line-art glyphs drawn on a 16×16 grid, like the mockups' icons.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glyph {
     Back,
