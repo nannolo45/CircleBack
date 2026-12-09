@@ -258,7 +258,8 @@ mod tests {
         if std::env::var_os("CIRCLEBACK_WRITE_ICON").is_some() {
             std::fs::write(path, default_svg()).unwrap();
         }
-        assert_eq!(std::fs::read_to_string(path).unwrap(), default_svg());
+        // Git may check it out with CRLF line ends on Windows.
+        assert_eq!(std::fs::read_to_string(path).unwrap().replace("\r\n", "\n"), default_svg());
     }
 
     /// Writes every design x accent as an SVG to the directory in
