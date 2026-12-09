@@ -125,13 +125,33 @@ in CircleBack instead of File Explorer** (per user, no admin rights; untick to u
 Grab `circleback.exe` from the [Releases](../../releases) page. To publish a new
 release, run the **release** workflow from the Actions tab (or push a `v*` tag).
 
+### Linux (Fedora / GNOME)
+
+Releases also carry a Linux build:
+
+- `circleback-<version>-1.x86_64.rpm`: `sudo dnf install ./circleback-*.rpm`
+- `circleback-<version>-linux-x86_64.tar.gz`: unpack and run `./install.sh`
+  (installs to `~/.local`, no root; `./install.sh --remove` uninstalls)
+
+On Linux CircleBack uses your icon theme (Adwaita), your XDG folders (even
+localized ones), mounted USB drives, "Open With" for installed apps (Flatpaks
+included), Show in Files, Set as Wallpaper, and GNOME Files' clipboard format,
+so files copied in Files paste here and the other way round. Clipboard sharing
+needs `wl-clipboard` (the RPM pulls it in) or `xclip` on X11.
+
 ## Building
 
 ```sh
 cargo build --release          # on Windows: target/release/circleback.exe
 ```
 
-Cross-compiling from Linux:
+Linux packages (needs `rpmbuild`, from the `rpm` package):
+
+```sh
+packaging/linux/package.sh 0.6.0     # dist/*.tar.gz and dist/*.rpm
+```
+
+Cross-compiling for Windows from Linux:
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
@@ -139,7 +159,7 @@ sudo apt install mingw-w64
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-Every push to `main` is built on Windows by GitHub Actions, and the `.exe` is
+Every push to `main` is built on Windows and Linux by GitHub Actions, and the `.exe` is
 attached to the run as an artifact.
 
 ## Layout
@@ -152,6 +172,8 @@ attached to the run as an artifact.
 - `src/clipboard.rs`: Explorer-compatible file clipboard
 - `src/preview.rs`: image and text preview
 - `src/thumbs.rs`: thumbnails for the lists and the Thumbnails layout (background decoding, cache)
+- `src/linux.rs`, `src/app/linux_ui.rs`: Linux icon theme, MIME types, apps
+  for Open With, mounts, GNOME file clipboard, Linux menu entries
 
 ## Roadmap
 

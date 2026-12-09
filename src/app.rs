@@ -27,6 +27,40 @@ use crate::search::Search;
 use crate::shell;
 use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_glyph};
 
+#[cfg(target_os = "linux")]
+mod linux_ui;
+
+/// Accept file:// URIs on the command line too (some launchers pass them).
+fn cli_uri_to_path(p: PathBuf) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(local) = p.to_str().and_then(crate::linux::uri_to_path) {
+        return local;
+    }
+    p
+}
+
+/// A drive's sidebar name: "Fedora Linux" for / on Linux.
+fn platform_drive_name(d: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if d == Path::new("/") {
+        return crate::linux::os_name();
+    }
+    fs::display_name(d)
+}
+
+/// Volumes for the sidebar's Drives section, other than Windows.
+fn platform_drives(root: &Path) -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = root;
+        crate::linux::mounts().into_iter().map(|m| m.path).collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        vec![root.to_path_buf()]
+    }
+}
+
 const ROW_H: f32 = 26.0;
 const MIN_THUMB: f32 = 56.0;
 const MAX_ROW_H: f32 = 96.0;
@@ -1130,6 +1164,12 @@ impl App {
                 let t = a.to_string_lossy().trim().trim_end_matches('"').to_owned();
                 if t.len() == 2 && t.ends_with(':') { PathBuf::from(format!("{t}\\")) } else { PathBuf::from(t) }
             })
+            .map(|p| cli_uri_to_path(p));
+        // A file on the command line (e.g. "show in folder"): open its folder
+        // with the file selected.
+        let cli_select = cli_dir.clone().filter(|p| p.is_file());
+        let cli_dir = cli_dir
+            .and_then(|p| if p.is_file() { p.parent().map(Path::to_path_buf) } else { Some(p) })
             .filter(|p| p.is_dir());
         let has_cli_dir = cli_dir.is_some();
         let start = cli_dir
@@ -1307,6 +1347,24 @@ impl App {
                 .filter(|d| d.is_dir())
                 .unwrap_or_else(|| app.current_dir());
             app.open_split(&dir);
+        }
+        if cli_select.is_some() {
+            app.pending_select = cli_select;
+        }
+        // `circleback --search <terms>` (GNOME's overview search, "more
+        // results"): open with a search everywhere for those terms.
+        let mut args = std::env::args().skip(1);
+        if args.next().as_deref() == Some("--search") {
+            let q = args.collect::<Vec<_>>().join(" ").trim().to_owned();
+            if !q.is_empty() {
+                let search = Search::start_global(&app.ctx, home_dir(), q.clone(), app.show_hidden);
+                app.global_bar = Some(GlobalBar {
+                    query: q,
+                    focus: true,
+                    search: Some(search),
+                    changed: None,
+                });
+            }
         }
         app
     }
@@ -4679,13 +4737,13 @@ impl App {
                             .map(|l| l.entries.iter().map(|e| e.path.clone()).collect())
                             .unwrap_or_default()
                     } else {
-                        vec![root.clone()]
+                        platform_drives(&root)
                     };
                     self.drives.refresh(&drives);
                     for d in drives {
                         let info = self.drives.get(&d).cloned();
                         // "Windows (C:)": label, or the kind of drive.
-                        let name = fs::display_name(&d);
+                        let name = platform_drive_name(&d);
                         let meta = info
                             .as_ref()
                             .map(|i| fs::format_size(i.free))
@@ -6502,6 +6560,8 @@ impl App {
                         ui.set_max_width(620.0);
                         if cfg!(windows) {
                             install_section(ui, &pal, &mut msg);
+                        }
+                        if cfg!(any(windows, target_os = "linux")) {
                             default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
                         }
                         general_page(ui, &pal, &mut g);
@@ -7925,6 +7985,8 @@ impl App {
             self.actions.push(Action::OpenWith(path.to_path_buf()));
             ui.close();
         }
+        #[cfg(target_os = "linux")]
+        self.linux_item_menu(ui, path, is_dir);
         if is_dir && ui.button(if cfg!(windows) { "Open in system Explorer" } else { "Open in system file manager" }).clicked() {
             let _ = open::that_detached(path);
             ui.close();
@@ -9158,11 +9220,12 @@ fn close_x(ui: &mut Ui, pal: &Palette) -> egui::Response {
     resp
 }
 
-/// Windows only: make CircleBack open folders instead of File Explorer.
+/// Make CircleBack open folders instead of File Explorer / GNOME Files.
 fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg: &mut Option<(String, bool)>) {
     set_heading(ui, "Default file manager");
     let mut on = *cached.get_or_insert_with(crate::default_fm::is_default);
-    if ui.checkbox(&mut on, "Open folders in CircleBack instead of File Explorer").changed() {
+    let other = if cfg!(windows) { "File Explorer" } else { "GNOME Files" };
+    if ui.checkbox(&mut on, format!("Open folders in CircleBack instead of {other}")).changed() {
         let r = if on { crate::default_fm::enable() } else { crate::default_fm::disable() };
         match r {
             Ok(()) => {
@@ -9171,7 +9234,7 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
                     if on {
                         "CircleBack is now the default file manager".to_owned()
                     } else {
-                        "File Explorer is the default file manager again".to_owned()
+                        format!("{other} is the default file manager again")
                     },
                     false,
                 ));
@@ -9182,9 +9245,15 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
     set_hint(
         ui,
         pal,
-        "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
-         in CircleBack. Only your own account is changed and no administrator rights are \
-         needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again.",
+        if cfg!(windows) {
+            "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
+             in CircleBack. Only your own account is changed and no administrator rights are \
+             needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again."
+        } else {
+            "Folders you open from Activities, other apps and \"Show in folder\" in browsers \
+             open in CircleBack. Only your own account is changed (no root needed). Untick to go \
+             back to GNOME Files. If you move the circleback program, tick it again."
+        },
     );
 }
 

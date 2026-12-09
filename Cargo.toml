@@ -1,7 +1,7 @@
 [package]
 name = "circleback"
 version = "0.17.0"
-description = "A fast, lightweight file manager for Windows with Miller columns"
+description = "A fast, lightweight file manager for Windows and Linux with Miller columns"
 edition = "2024"
 
 [dependencies]
@@ -43,6 +43,13 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+resvg = { version = "0.50.0", default-features = false }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
 
 [profile.release]
 opt-level = 3

@@ -1,6 +1,6 @@
 name: release
 
-# Publishes circleback.exe on the repo's Releases page.
+# Publishes circleback.exe and the Linux tarball + RPM on the repo's Releases page.
 # Run it from the Actions tab ("release" -> "Run workflow"), or push a tag like v0.2.0.
 on:
   workflow_dispatch:
@@ -39,3 +39,23 @@ jobs:
             --target "${{ github.sha }}" \
             --title "CircleBack ${TAG}" \
             --generate-notes
+
+  linux:
+    needs: release
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -y -q rpm
+      - name: Build and upload Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          packaging/linux/package.sh "$VERSION"
+          gh release upload "v$VERSION" dist/*.tar.gz dist/*.rpm --clobber

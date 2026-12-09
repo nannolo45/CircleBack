@@ -9,11 +9,15 @@ mod default_fm;
 mod filter;
 mod fs;
 mod git;
+#[cfg(target_os = "linux")]
+mod gnome_search;
 mod guide;
 mod icons;
 mod info;
 mod install;
 mod keymap;
+#[cfg(target_os = "linux")]
+mod linux;
 mod loader;
 mod meta;
 mod ops;
@@ -27,6 +31,19 @@ mod theme;
 mod thumbs;
 
 fn main() -> eframe::Result {
+    // Started by D-Bus to answer "show this folder/file" requests from other
+    // apps while CircleBack is the default file manager. No window.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--file-manager-service") {
+        linux::serve_file_manager1(std::env::args().any(|a| a == "--resident"));
+        return Ok(());
+    }
+    // Started by D-Bus for GNOME's overview search. No window.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--search-provider") {
+        gnome_search::serve();
+        return Ok(());
+    }
     crash::install();
     // Opened by Windows as the default file manager with something that is
     // not a folder on disk (Control Panel, Recycle Bin, ...): Explorer handles it.
@@ -43,6 +60,9 @@ fn main() -> eframe::Result {
             .with_title("CircleBack")
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([600.0, 360.0])
+            // Wayland matches this to io.github.nannolo45.CircleBack.desktop
+            // for the dock icon and window grouping.
+            .with_app_id("io.github.nannolo45.CircleBack")
             .with_icon(std::sync::Arc::new(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/circleback-256.png"))
                     .unwrap_or_default(),

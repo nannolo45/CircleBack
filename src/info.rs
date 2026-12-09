@@ -173,7 +173,18 @@ fn query(root: &Path) -> Option<Drive> {
     Some(Drive { label, free, total })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn query(root: &Path) -> Option<Drive> {
+    let (free, total) = crate::linux::disk_space(root)?;
+    let label = if root == Path::new("/") {
+        crate::linux::os_name()
+    } else {
+        String::new()
+    };
+    Some(Drive { label, free, total })
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn query(root: &Path) -> Option<Drive> {
     // No statvfs without libc; `df` is good enough for the Linux dev build.
     let out = std::process::Command::new("df")
