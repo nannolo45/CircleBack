@@ -838,6 +838,8 @@ pub struct App {
     icons: Icons,
     /// Native window handle (Windows), for shell menus and drag and drop.
     hwnd: Option<isize>,
+    /// Design and accent the window icon was last drawn for.
+    logo_key: Option<(Look, Color32)>,
     /// In-app drag in progress (platforms without native drag and drop).
     dragging: Option<Vec<PathBuf>>,
     /// Where things can be dropped, recorded while drawing: folder rows first,
@@ -1356,6 +1358,7 @@ impl App {
             ops: Ops::new(ctx.clone()),
             icons: Icons::new(&ctx),
             hwnd: None,
+            logo_key: None,
             dragging: None,
             row_zones: Vec::new(),
             col_zones: Vec::new(),
@@ -6607,7 +6610,7 @@ impl App {
             let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
             // The logo, in the accent color; hover shows the version.
             let (lr, lresp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-            theme::paint_logo_in(ui.painter(), lr, pal.accent);
+            crate::logo::paint(ui.painter(), lr, self.look, pal.accent);
             lresp.on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
             let a = self.active;
             if let Some(view) = self.column_view(a) {
@@ -10297,6 +10300,10 @@ impl eframe::App for App {
             theme::load_fonts(&ctx, self.look, prefs.theme_font);
         }
         self.pal = Palette::of(&ctx, self.look, &prefs);
+        if self.logo_key != Some((self.look, self.pal.accent)) {
+            self.logo_key = Some((self.look, self.pal.accent));
+            crate::logo::apply(&ctx, self.hwnd, self.look, self.pal.accent);
+        }
         let pal = self.pal;
         self.resize_edges(&ctx);
         self.text_clipboard_shortcuts(&ctx);
