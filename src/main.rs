@@ -23,6 +23,8 @@ mod logo;
 mod meta;
 mod ops;
 mod places;
+#[cfg(not(windows))]
+mod props;
 mod preview;
 mod quicklook;
 mod search;

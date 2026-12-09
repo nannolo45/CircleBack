@@ -475,9 +475,6 @@ mod imp {
     pub fn open_with(_hwnd: isize, _path: &Path) -> Result<(), String> {
         Err("not available on this platform".into())
     }
-    pub fn properties(_hwnd: isize, _path: &Path) -> Result<(), String> {
-        Err("not available on this platform".into())
-    }
 
     /// XDG user directories (~/.config/user-dirs.dirs), else ~/Name.
     pub fn known_folder(kind: super::Special) -> Option<PathBuf> {
@@ -512,9 +509,10 @@ mod imp {
 pub const NATIVE: bool = cfg!(windows);
 
 pub use imp::{
-    context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with,
-    properties, thumbnail,
+    context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with, thumbnail,
 };
+#[cfg(windows)]
+pub use imp::properties;
 
 /// Folders that get their own icon.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

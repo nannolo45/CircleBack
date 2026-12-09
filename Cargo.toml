@@ -1,13 +1,13 @@
 [package]
 name = "circleback"
-version = "0.17.2"
+version = "0.17.4"
 description = "A fast, lightweight file manager for Windows and Linux with Miller columns"
 edition = "2024"
 
 [dependencies]
 arboard = "3.7.0"
 crossbeam-channel = "0.5.17"
-eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui = "0.38"
 egui_extras = { version = "0.38", default-features = false, features = ["file", "image"] }
 hayro = "0.9"

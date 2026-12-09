@@ -41,6 +41,7 @@ pub enum Command {
     DeletePermanently,
     NewFolder,
     CopyPath,
+    Properties,
     Undo,
     ToggleMark,
     MarkAndDown,
@@ -61,7 +62,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 50] = [
+    pub const ALL: [Command; 51] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -95,6 +96,7 @@ impl Command {
         Command::DeletePermanently,
         Command::NewFolder,
         Command::CopyPath,
+        Command::Properties,
         Command::Undo,
         Command::ToggleMark,
         Command::MarkAndDown,
@@ -118,9 +120,9 @@ impl Command {
         match self {
             Command::Palette => "Command palette (every action, sort and filter)",
             Command::FocusSidebar => "Go to the sidebar (left edge)",
-            Command::FocusTop => "Go to the top bar: tabs, buttons, path, search",
-            Command::FocusBottom => "Go to the bottom bar: operations, F-keys",
-            Command::FocusFiles => "Back to the files",
+            Command::FocusTop => "Up a row: top bar, then tabs (letters jump to items)",
+            Command::FocusBottom => "Down a row: back toward the files, then the bottom bar",
+            Command::FocusFiles => "Go to the files",
             Command::Search => "Search / filter this folder",
             Command::GlobalSearch => "Search everywhere",
             Command::QuickLook => "Full-screen preview",
@@ -145,10 +147,11 @@ impl Command {
             Command::ToggleHidden => "Show hidden files",
             Command::SelectAll => "Select all",
             Command::Rename => "Rename",
-            Command::Delete => "Delete (to Recycle Bin)",
+            Command::Delete => if cfg!(windows) { "Delete (to Recycle Bin)" } else { "Delete (to Trash)" },
             Command::DeletePermanently => "Delete permanently",
             Command::NewFolder => "New folder",
             Command::CopyPath => "Copy path",
+            Command::Properties => "Properties",
             Command::Undo => "Undo the last file operation",
             Command::ToggleMark => "Select / unselect the item at the cursor",
             Command::MarkAndDown => "Select / unselect and move down",
@@ -183,6 +186,7 @@ impl Command {
                 | Command::DeletePermanently
                 | Command::NewFolder
                 | Command::CopyPath
+                | Command::Properties
                 | Command::Undo
                 | Command::ToggleMark
                 | Command::MarkAndDown
@@ -245,6 +249,7 @@ impl Command {
             Command::DeletePermanently => vec![s(K::Delete)],
             Command::NewFolder => vec![cs(K::N), n(K::F7)],
             Command::CopyPath => vec![cs(K::C)],
+            Command::Properties => vec![a(K::Enter), c(K::I)],
             Command::Undo => vec![c(K::Z)],
             Command::ToggleMark => vec![c(K::Space)],
             Command::MarkAndDown => vec![n(K::Insert)],

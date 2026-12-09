@@ -198,6 +198,9 @@ pub struct Sort {
     /// ("by date, then by name, then by type").
     #[serde(default)]
     then: [Option<(SortKey, bool)>; 2],
+    /// Folders sort in with the files instead of coming first.
+    #[serde(default)]
+    mix_folders: bool,
 }
 
 impl Default for Sort {
@@ -206,6 +209,7 @@ impl Default for Sort {
             key: SortKey::Name,
             ascending: true,
             then: [None; 2],
+            mix_folders: false,
         }
     }
 }
@@ -274,6 +278,7 @@ impl Sort {
             .map(|(k, asc)| format!("{} ({})", k.label(), k.direction(*asc)))
             .collect::<Vec<_>>()
             .join(", then ")
+            + if self.mix_folders { ", folders mixed in" } else { "" }
     }
 }
 
@@ -365,6 +370,10 @@ struct Persisted {
     split_dir: Option<PathBuf>,
     pins: Vec<PathBuf>,
     custom_titlebar: bool,
+    /// Close, minimize and maximize on the left of the title bar.
+    buttons_left: bool,
+    /// Double-click or Enter on a program runs it without asking.
+    run_without_asking: bool,
     /// Searches open in a tab of their own.
     search_new_tab: bool,
     collapsed: Vec<String>,
@@ -398,6 +407,8 @@ impl Default for Persisted {
             split_dir: None,
             pins: Vec::new(),
             custom_titlebar: true,
+            buttons_left: false,
+            run_without_asking: false,
             search_new_tab: true,
             recent_dirs: Vec::new(),
             recent_files: Vec::new(),
@@ -527,6 +538,8 @@ enum Dialog {
     },
     ConfirmDelete {
         paths: Vec<PathBuf>,
+        /// Why the items are not going to the Trash, when that was the plan.
+        no_trash: bool,
     },
     SaveView {
         name: String,
@@ -550,6 +563,123 @@ enum Dialog {
         add: bool,
         focus: bool,
     },
+    #[cfg(not(windows))]
+    Properties(Box<crate::props::Props>),
+    /// "Run this program?" before starting an executable file.
+    #[cfg(unix)]
+    RunFile {
+        path: PathBuf,
+        script: bool,
+        never_ask: bool,
+    },
+}
+
+/// The Properties dialog (Linux; Windows opens the Explorer one).
+#[cfg(not(windows))]
+fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, act: &mut Option<Action>) {
+    use std::sync::atomic::Ordering;
+    ui.heading(&pr.name);
+    ui.add_space(theme::SP_S);
+    let mut mode_change: Option<u32> = None;
+    egui::Grid::new("props").num_columns(2).spacing(vec2(theme::SP_L, 6.0)).show(ui, |ui| {
+        let row = |ui: &mut Ui, k: &str, v: String| {
+            ui.label(RichText::new(k).color(ui.visuals().weak_text_color()));
+            ui.add(egui::Label::new(v).wrap());
+            ui.end_row();
+        };
+        row(ui, "Type", pr.kind.clone());
+        if let Some(t) = &pr.link_target {
+            row(ui, "Link to", t.display().to_string());
+        }
+        row(ui, "Location", pr.path.parent().map(|d| d.display().to_string()).unwrap_or_else(|| "/".into()));
+        match &pr.tally {
+            Some(t) => {
+                let bytes = t.bytes.load(Ordering::Relaxed);
+                let files = t.files.load(Ordering::Relaxed);
+                let folders = t.folders.load(Ordering::Relaxed);
+                let done = t.done.load(Ordering::Relaxed);
+                let n = |v: u64, one: &str, many: &str| format!("{v} {}", if v == 1 { one } else { many });
+                row(
+                    ui,
+                    "Size",
+                    format!(
+                        "{} ({} bytes){}",
+                        fs::format_size(bytes),
+                        bytes,
+                        if done { "" } else { ", counting…" }
+                    ),
+                );
+                row(ui, "Contains", format!("{}, {}", n(files, "file", "files"), n(folders, "folder", "folders")));
+            }
+            None => row(ui, "Size", format!("{} ({} bytes)", fs::format_size(pr.size), pr.size)),
+        }
+        if let Some((free, total)) = pr.free {
+            row(ui, "Free space", format!("{} of {}", fs::format_size(free), fs::format_size(total)));
+        }
+        row(ui, "Modified", fs::format_time(pr.modified));
+        row(ui, "Accessed", fs::format_time(pr.accessed));
+        if pr.created.is_some() {
+            row(ui, "Created", fs::format_time(pr.created));
+        }
+        if !pr.owner.is_empty() {
+            row(ui, "Owner", format!("{} (group {})", pr.owner, pr.group));
+        }
+        if let Some(mode) = pr.mode {
+            ui.label(RichText::new("Permissions").color(ui.visuals().weak_text_color()));
+            ui.vertical(|ui| {
+                if !pr.is_dir {
+                    // Like GNOME Files: run for whoever can read it, or for nobody.
+                    let mut exec = mode & 0o111 != 0;
+                    let r = ui.add_enabled(pr.can_chmod, egui::Checkbox::new(&mut exec, "Executable as program"));
+                    if r.changed() {
+                        mode_change = Some(if exec { mode | ((mode & 0o444) >> 2) | 0o100 } else { mode & !0o111 });
+                    }
+                    ui.add_space(theme::SP_XS);
+                }
+                ui.label(RichText::new(format!("{}  ({:o})", crate::props::mode_string(mode), mode & 0o777)).monospace());
+                egui::Grid::new("perm-bits").spacing(vec2(theme::SP_M, 2.0)).show(ui, |ui| {
+                    ui.label("");
+                    for h in ["Read", "Write", if pr.is_dir { "Open" } else { "Run" }] {
+                        ui.label(RichText::new(h).size(theme::TEXT_S));
+                    }
+                    ui.end_row();
+                    for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                        ui.label(RichText::new(who).size(theme::TEXT_S));
+                        for bit in [4u32, 2, 1] {
+                            let mask = bit << shift;
+                            let mut on = mode & mask != 0;
+                            let r = ui.add_enabled(pr.can_chmod, egui::Checkbox::without_text(&mut on));
+                            if r.changed() {
+                                mode_change = Some(if on { mode | mask } else { mode & !mask });
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+                if !pr.can_chmod {
+                    ui.label(RichText::new("Only the owner can change these.").size(theme::TEXT_S).color(ui.visuals().weak_text_color()));
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if let Some(m) = mode_change {
+        if let Err(e) = pr.set_mode(m) {
+            pr.error = Some(format!("Could not change permissions: {e}"));
+        }
+    }
+    if let Some(e) = &pr.error {
+        ui.label(RichText::new(e).color(ui.visuals().warn_fg_color));
+    }
+    ui.add_space(theme::SP_S);
+    ui.horizontal(|ui| {
+        if ui.button("Copy path").clicked() {
+            *act = Some(Action::CopyPath(pr.path.clone()));
+        }
+        if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)) {
+            *close = true;
+        }
+    });
 }
 
 /// UI interactions are collected while drawing and applied afterwards, which
@@ -626,6 +756,8 @@ enum Action {
     LeftKey,
     FocusSidebar,
     FocusZone(Zone),
+    /// Alt+arrow: move the keyboard to the area in that direction.
+    AltMove(Dir),
     ShowRecent,
     ToggleInfo,
     SortPicker,
@@ -645,6 +777,14 @@ enum Action {
     CopySelectedPaths,
     OpenWith(PathBuf),
     Properties(PathBuf),
+    /// Properties of the selected item, or of the folder in front.
+    PropertiesOfSelection,
+    /// Start an executable file (after the user said yes; true: and stop asking).
+    #[cfg(unix)]
+    RunFile(PathBuf, bool),
+    /// Open a script with its app instead of running it.
+    #[cfg(unix)]
+    OpenAsDocument(PathBuf),
     OpenTerminal(PathBuf),
     /// Zip the selection into a new archive next to it.
     Compress,
@@ -654,6 +794,8 @@ enum Action {
     FolderColor(Option<u8>),
     /// Make the active folder's sort the default and drop per-folder sorts.
     SortAll(PathBuf),
+    /// Folders first, or sorted in with the files, for this folder.
+    ToggleFoldersFirst(PathBuf),
     SortIn(PathBuf, SortKey),
     /// Add (or flip) a further sort level.
     SortThen(PathBuf, SortKey),
@@ -828,6 +970,8 @@ pub struct App {
     drawing_focused: bool,
     pins: Vec<PathBuf>,
     custom_titlebar: bool,
+    buttons_left: bool,
+    run_without_asking: bool,
     applied_titlebar: bool,
     collapsed: HashSet<String>,
     focus_search: bool,
@@ -853,6 +997,14 @@ pub struct App {
     side_items_next: Vec<(SideTarget, String)>,
     /// Keyboard focus on the top or bottom bar, and which item.
     ring: Option<(Zone, usize)>,
+    /// Where the keyboard was before Alt+Up/Down took it to a bar, so the
+    /// opposite key brings it back there.
+    ring_from: Option<Origin>,
+    /// Programs the user chose to run this session (not asked again).
+    #[cfg(unix)]
+    run_ok: HashSet<PathBuf>,
+    /// Where the top bar had the keyboard last (the next visit starts there).
+    ring_last_top: Option<egui::Pos2>,
     /// Reachable items of the bars, from the last frame.
     ring_items: Vec<(Zone, Rect, Action)>,
     ring_items_next: Vec<(Zone, Rect, Action)>,
@@ -903,6 +1055,25 @@ enum Zone {
     Top,
     Bottom,
 }
+
+/// The four Alt+arrow directions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// What had the keyboard before it moved to a bar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Origin {
+    Files,
+    Sidebar(usize),
+}
+
+/// Keys for jumping to a bar item (shown on the items).
+const HINT_KEYS: &str = "abcdefghijklmnopqrstuvwxyz";
 
 /// "Search everywhere": a big search bar over the window with live results.
 struct GlobalBar {
@@ -960,6 +1131,7 @@ enum SettingsPage {
 /// Choices on the General page, copied in and applied after drawing.
 struct General {
     sort_global: bool,
+    folders_first: bool,
     list_thumbs: bool,
     thumb_size: f32,
     row_h: f32,
@@ -967,6 +1139,9 @@ struct General {
     git: bool,
     search_new_tab: bool,
     term_follow: bool,
+    custom_titlebar: bool,
+    buttons_left: bool,
+    ask_to_run: bool,
 }
 
 /// Things the top bar can show, in the order the user chose.
@@ -1300,6 +1475,8 @@ impl App {
             path_drop: None,
             path_tab: false,
             custom_titlebar: persisted.custom_titlebar,
+            buttons_left: persisted.buttons_left,
+            run_without_asking: persisted.run_without_asking,
             search_new_tab: persisted.search_new_tab,
             applied_titlebar: persisted.custom_titlebar,
             collapsed: persisted.collapsed.into_iter().collect(),
@@ -1320,6 +1497,10 @@ impl App {
             ring: None,
             ring_items: Vec::new(),
             ring_items_next: Vec::new(),
+            ring_from: None,
+            #[cfg(unix)]
+            run_ok: HashSet::new(),
+            ring_last_top: None,
             open_more: false,
             palette: None,
             global_bar: None,
@@ -1580,6 +1761,36 @@ impl App {
     }
 
     /// Enter the selected folder, or open the selected file.
+    /// Open a file with its app, or run it when it is a program (Linux:
+    /// an executable binary, AppImage or script; asked once per file).
+    fn open_file(&mut self, path: &Path) {
+        #[cfg(unix)]
+        if let Some(kind) = crate::props::runnable(path) {
+            if self.run_ok.contains(path) || self.run_without_asking {
+                self.run_file(path);
+            } else {
+                self.dialog = Some(Dialog::RunFile {
+                    path: path.to_path_buf(),
+                    script: kind == crate::props::Runnable::Script,
+                    never_ask: false,
+                });
+            }
+            return;
+        }
+        if let Err(e) = open::that_detached(path) {
+            self.status = Some((format!("Could not open {}: {e}", path.display()), true));
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_file(&mut self, path: &Path) {
+        self.run_ok.insert(path.to_path_buf());
+        match crate::props::run(path) {
+            Ok(()) => self.status = Some((format!("Started {}", fs::display_name(path)), false)),
+            Err(e) => self.status = Some((format!("Could not run {}: {e}", fs::display_name(path)), true)),
+        }
+    }
+
     fn activate(&mut self, col: usize, path: PathBuf, is_dir: bool) {
         if is_dir {
             self.select(col, path, true);
@@ -1595,9 +1806,7 @@ impl App {
             self.scroll_columns_to_active = true;
         } else {
             self.remember_opened(&path);
-            if let Err(e) = open::that_detached(&path) {
-                self.status = Some((format!("Could not open {}: {e}", path.display()), true));
-            }
+            self.open_file(&path);
         }
     }
 
@@ -1886,7 +2095,29 @@ impl App {
                     self.status = Some((format!("Open with failed: {e}"), true));
                 }
             }
+            #[cfg(unix)]
+            Action::RunFile(p, never_ask) => {
+                if never_ask {
+                    self.run_without_asking = true;
+                }
+                self.run_file(&p);
+            }
+            #[cfg(unix)]
+            Action::OpenAsDocument(p) => {
+                if let Err(e) = open::that_detached(&p) {
+                    self.status = Some((format!("Could not open {}: {e}", p.display()), true));
+                }
+            }
+            Action::PropertiesOfSelection => {
+                let p = self.selected_path().unwrap_or_else(|| self.current_dir());
+                self.apply(Action::Properties(p));
+            }
             Action::Properties(p) => {
+                #[cfg(not(windows))]
+                {
+                    self.dialog = Some(Dialog::Properties(Box::new(crate::props::Props::load(&p, &self.ctx))));
+                }
+                #[cfg(windows)]
                 if let Err(e) = shell::properties(self.hwnd.unwrap_or(0), &p) {
                     self.status = Some((format!("Properties failed: {e}"), true));
                 }
@@ -1997,17 +2228,43 @@ impl App {
                 }
                 self.side_focus = None;
                 self.ctx.memory_mut(|m| m.stop_text_input());
-                // Top bar: start on the path; bottom bar: the first item.
+                let from = self.ring_from;
                 let start = match z {
-                    Zone::Top => items
-                        .iter()
-                        .copied()
-                        .find(|&k| matches!(self.ring_items[k].2, Action::EditPath | Action::FocusSearch))
+                    // Top bar: where it was last, else the path box.
+                    Zone::Top => self
+                        .ring_last_top
+                        .and_then(|p| {
+                            items.iter().copied().min_by(|&a, &b| {
+                                let da = self.ring_items[a].1.center().distance(p);
+                                let db = self.ring_items[b].1.center().distance(p);
+                                da.total_cmp(&db)
+                            })
+                        })
+                        .or_else(|| {
+                            items
+                                .iter()
+                                .copied()
+                                .find(|&k| matches!(self.ring_items[k].2, Action::EditPath | Action::FocusSearch))
+                        })
                         .unwrap_or(items[0]),
-                    Zone::Bottom => items[0],
+                    // Bottom: under the sidebar the Settings button, under
+                    // the files the first item of the status bar.
+                    Zone::Bottom => {
+                        let mut by_x = items.clone();
+                        by_x.sort_by(|&a, &b| self.ring_items[a].1.left().total_cmp(&self.ring_items[b].1.left()));
+                        match from {
+                            Some(Origin::Sidebar(_)) => by_x[0],
+                            _ => by_x
+                                .iter()
+                                .copied()
+                                .find(|&k| !matches!(self.ring_items[k].2, Action::OpenSettings))
+                                .unwrap_or(by_x[0]),
+                        }
+                    }
                 };
                 self.ring = Some((z, start));
             }
+            Action::AltMove(d) => self.alt_move(d),
             Action::ToggleTerminal => {
                 if self.show_term && self.term_focus {
                     self.show_term = false;
@@ -2094,6 +2351,7 @@ impl App {
             Action::FocusFiles => {
                 self.term_focus = false;
                 self.ring = None;
+                self.ring_from = None;
                 self.side_focus = None;
                 self.ctx.memory_mut(|m| m.stop_text_input());
             }
@@ -2201,6 +2459,11 @@ impl App {
                 self.store_sort(dir, new);
             }
             Action::SetSort(dir, new) => self.store_sort(dir, new),
+            Action::ToggleFoldersFirst(dir) => {
+                let mut s = self.sort_for(&dir);
+                s.mix_folders = !s.mix_folders;
+                self.apply(Action::SetSort(dir, s));
+            }
             Action::SortAll(dir) => {
                 self.sort = self.sort_for(&dir);
                 self.folder_sorts.clear();
@@ -2333,7 +2596,7 @@ impl App {
                     }
                 }
                 if permanent {
-                    self.dialog = Some(Dialog::ConfirmDelete { paths });
+                    self.dialog = Some(Dialog::ConfirmDelete { paths, no_trash: false });
                 } else {
                     self.select_after_delete(&paths);
                     self.ops.submit(Op::Trash { paths });
@@ -2629,11 +2892,9 @@ impl App {
                         }
                         self.apply(Action::CloseSearch);
                         self.navigate(&e.path, true);
-                    } else if let Err(err) = {
+                    } else {
                         self.remember_opened(&e.path);
-                        open::that_detached(&e.path)
-                    } {
-                        self.status = Some((format!("Could not open {}: {err}", e.name), true));
+                        self.open_file(&e.path);
                     }
                 }
             }
@@ -2878,17 +3139,14 @@ impl App {
         painter.rect_filled(full, 0.0, pal.tabbar);
         let cy = full.center().y;
 
-        // Logo: the folder-and-chevron mark, same as the .exe icon.
-        let lc = egui::pos2(full.left() + 20.0, cy);
-        crate::theme::paint_logo(&painter, Rect::from_center_size(lc, vec2(18.0, 18.0)));
-        let _ = ui
-            .interact(Rect::from_center_size(lc, vec2(22.0, 22.0)), ui.scope_id().with("logo"), Sense::hover())
-            .on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
-        let mut x = full.left() + 38.0;
-
         let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
+        let left_buttons = self.custom_titlebar && self.buttons_left;
+        // With the buttons on the left, everything else moves right of them.
+        let (lead, trail) = if left_buttons { (caption_w, 0.0) } else { (0.0, caption_w) };
+        let mut x = full.left() + lead + 8.0;
+
         let n = self.tabs.len();
-        let avail = full.right() - caption_w - 48.0 - x;
+        let avail = full.right() - trail - 48.0 - x;
         let tab_w = (avail / n as f32).clamp(72.0, 210.0);
         let top = full.top() + 6.0;
         for k in 0..n {
@@ -2975,7 +3233,7 @@ impl App {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let drag = Rect::from_min_max(
             egui::pos2(pr.right() + 4.0, full.top()),
-            egui::pos2(full.right() - caption_w, full.bottom()),
+            egui::pos2(full.right() - trail, full.bottom()),
         );
         let d = ui.interact(drag, ui.scope_id().with("caption_drag"), Sense::click_and_drag());
         if d.double_clicked() {
@@ -2983,7 +3241,7 @@ impl App {
         } else if d.drag_started_by(egui::PointerButton::Primary) {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        let buttons = [
+        let mut buttons = vec![
             (Glyph::Minimize, "Minimize"),
             (
                 if maximized {
@@ -2995,9 +3253,17 @@ impl App {
             ),
             (Glyph::Close, "Close"),
         ];
+        // On the left, close comes first (the outer corner), as on GNOME and macOS.
+        let start = if left_buttons {
+            buttons.reverse();
+            buttons.swap(1, 2);
+            full.left()
+        } else {
+            full.right() - caption_w
+        };
         for (k, (g, tip)) in buttons.into_iter().enumerate() {
             let r = Rect::from_min_size(
-                egui::pos2(full.right() - caption_w + 46.0 * k as f32, full.top()),
+                egui::pos2(start + 46.0 * k as f32, full.top()),
                 vec2(46.0, full.height()),
             );
             let b = ui.interact(r, ui.scope_id().with(("caption", k)), Sense::click());
@@ -3221,9 +3487,7 @@ impl App {
                                 continue;
                             }
                             Key::V => {
-                                let text = arboard::Clipboard::new()
-                                    .ok()
-                                    .and_then(|mut c| c.get_text().ok());
+                                let text = paste_text();
                                 if let Some(t) = text {
                                     i.events.push(egui::Event::Paste(t.replace("\r\n", "\n")));
                                 }
@@ -3252,18 +3516,28 @@ impl App {
         let (mut step, mut go, mut leave) = (0isize, false, false);
         let mut row = 0isize;
         let mut jump: Option<Action> = None;
+        let mut hint: Option<char> = None;
         ctx.input_mut(|i| {
             use keymap::Command as C;
             // The edge keys first (they use Alt+arrows).
             if keys.pressed(i, C::FocusSidebar) {
-                jump = Some(Action::FocusSidebar);
+                jump = Some(Action::AltMove(Dir::Left));
             } else if keys.pressed(i, C::FocusFiles) {
-                leave = true;
+                jump = Some(Action::AltMove(Dir::Right));
             } else if keys.pressed(i, C::FocusTop) {
-                if zone == Zone::Top { leave = true } else { jump = Some(Action::FocusFiles) }
+                jump = Some(Action::AltMove(Dir::Up));
             } else if keys.pressed(i, C::FocusBottom) {
-                if zone == Zone::Bottom { leave = true } else { jump = Some(Action::FocusFiles) }
+                jump = Some(Action::AltMove(Dir::Down));
             }
+            // A letter (shown on each item) goes straight to it.
+            for e in &i.events {
+                if let egui::Event::Text(t) = e {
+                    if let Some(c) = t.chars().next().filter(|c| c.is_ascii_alphabetic()) {
+                        hint = Some(c.to_ascii_lowercase());
+                    }
+                }
+            }
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
             for (k, m, d) in [
                 (Key::ArrowRight, Modifiers::NONE, 1),
                 (Key::ArrowLeft, Modifiers::NONE, -1),
@@ -3285,48 +3559,35 @@ impl App {
                 row = -1;
             }
         });
-        // Up/Down: the row above or below (tabs, toolbar, action bar...);
-        // past the last row toward the files, back to the files.
-        if row != 0 {
-            let here = self.ring_items[items[pos]].1;
-            let ys: Vec<f32> = items.iter().map(|&k| self.ring_items[k].1.center().y).collect();
-            let target_y = ys
-                .iter()
-                .copied()
-                .filter(|y| if row > 0 { *y > here.center().y + 8.0 } else { *y < here.center().y - 8.0 })
-                .min_by(|a, b| (a - here.center().y).abs().total_cmp(&(b - here.center().y).abs()));
-            match target_y {
-                Some(ty) => {
-                    let best = items
-                        .iter()
-                        .copied()
-                        .filter(|&k| (self.ring_items[k].1.center().y - ty).abs() <= 8.0)
-                        .min_by(|&a, &b| {
-                            let da = (self.ring_items[a].1.center().x - here.center().x).abs();
-                            let db = (self.ring_items[b].1.center().x - here.center().x).abs();
-                            da.total_cmp(&db)
-                        });
-                    if let Some(k) = best {
-                        self.ring = Some((zone, k));
-                    }
-                    return true;
+        if let Some(c) = hint {
+            let order = self.ring_hint_order(zone);
+            if let Some(k) = HINT_KEYS.find(c).and_then(|n| order.get(n).copied()) {
+                self.ring = Some((zone, k));
+                let a = self.ring_items[k].2.clone();
+                if matches!(a, Action::EditPath | Action::FocusSearch | Action::GlobalSearch) {
+                    self.ring = None;
                 }
-                None => {
-                    let toward_files = (zone == Zone::Top && row > 0) || (zone == Zone::Bottom && row < 0);
-                    if toward_files {
-                        self.ring = None;
-                    }
-                    return true;
-                }
+                self.apply(a);
             }
+            return true;
+        }
+        if jump.is_none() && row != 0 && !self.ring_row(row) {
+            // Past the last row toward the files: back where the keyboard was.
+            let toward_files = (zone == Zone::Top && row > 0) || (zone == Zone::Bottom && row < 0);
+            if toward_files {
+                self.ring_return();
+            }
+            return true;
+        }
+        if row != 0 && jump.is_none() {
+            return true;
         }
         if let Some(a) = jump {
-            self.ring = None;
             self.apply(a);
             return true;
         }
         if leave {
-            self.ring = None;
+            self.ring_return();
             return true;
         }
         if step != 0 {
@@ -3344,6 +3605,144 @@ impl App {
         true
     }
 
+    /// Move the bar cursor one row up (-1) or down (1). False if there is
+    /// no row that way.
+    fn ring_row(&mut self, row: isize) -> bool {
+        let Some((zone, cur)) = self.ring else { return false };
+        let Some(here) = self.ring_items.get(cur).map(|r| r.1) else { return false };
+        let items: Vec<usize> = (0..self.ring_items.len()).filter(|&k| self.ring_items[k].0 == zone).collect();
+        let cy = here.center().y;
+        let target_y = items
+            .iter()
+            .map(|&k| self.ring_items[k].1.center().y)
+            .filter(|y| if row > 0 { *y > cy + 8.0 } else { *y < cy - 8.0 })
+            .min_by(|a, b| (a - cy).abs().total_cmp(&(b - cy).abs()));
+        let Some(ty) = target_y else { return false };
+        let best = items
+            .iter()
+            .copied()
+            .filter(|&k| (self.ring_items[k].1.center().y - ty).abs() <= 8.0)
+            .min_by(|&a, &b| {
+                let da = (self.ring_items[a].1.center().x - here.center().x).abs();
+                let db = (self.ring_items[b].1.center().x - here.center().x).abs();
+                da.total_cmp(&db)
+            });
+        if let Some(k) = best {
+            self.ring = Some((zone, k));
+        }
+        true
+    }
+
+    /// Leave a bar for wherever the keyboard came from.
+    fn ring_return(&mut self) {
+        self.ring = None;
+        match self.ring_from.take() {
+            Some(Origin::Sidebar(k)) if !self.side_items.is_empty() => {
+                self.side_focus = Some(k.min(self.side_items.len() - 1));
+                self.side_scroll = true;
+            }
+            _ => self.apply(Action::FocusFiles),
+        }
+    }
+
+    /// Alt+arrows: one model everywhere. Up and Down go between the rows of
+    /// the window (tabs, top bar, action bar, files or sidebar, bottom bar),
+    /// and back the same way; Left is the sidebar, Right the files.
+    fn alt_move(&mut self, d: Dir) {
+        let text = text_has_focus(&self.ctx);
+        if let Some((zone, _)) = self.ring {
+            match (zone, d) {
+                (_, Dir::Left) => {
+                    self.ring = None;
+                    self.ring_from = None;
+                    self.side_focus = None;
+                    self.focus_sidebar();
+                }
+                (_, Dir::Right) => self.apply(Action::FocusFiles),
+                (Zone::Top, Dir::Up) => {
+                    self.ring_row(-1);
+                }
+                (Zone::Top, Dir::Down) => {
+                    if !self.ring_row(1) {
+                        self.ring_return();
+                    }
+                }
+                (Zone::Bottom, Dir::Up) => self.ring_return(),
+                (Zone::Bottom, Dir::Down) => {}
+            }
+            return;
+        }
+        if text && (self.path_edit.is_some() || self.ctx.memory(|m| m.focused()).is_some()) {
+            // Typing in the top bar (path or search box): Up reaches the
+            // row above it, Down goes back to the files.
+            match d {
+                Dir::Up => {
+                    let path = (0..self.ring_items.len()).find(|&k| {
+                        self.ring_items[k].0 == Zone::Top
+                            && matches!(self.ring_items[k].2, Action::EditPath | Action::FocusSearch)
+                    });
+                    self.ctx.memory_mut(|m| m.stop_text_input());
+                    self.path_edit = None;
+                    if let Some(k) = path {
+                        if self.ring_from.is_none() {
+                            self.ring_from = Some(Origin::Files);
+                        }
+                        self.ring = Some((Zone::Top, k));
+                        self.ring_row(-1);
+                    }
+                }
+                Dir::Down | Dir::Right => {
+                    self.path_edit = None;
+                    self.apply(Action::FocusFiles);
+                }
+                Dir::Left => {
+                    self.ctx.memory_mut(|m| m.stop_text_input());
+                    self.path_edit = None;
+                    self.focus_sidebar();
+                }
+            }
+            return;
+        }
+        let from = match self.side_focus {
+            Some(k) => Origin::Sidebar(k),
+            None => Origin::Files,
+        };
+        match d {
+            Dir::Up | Dir::Down => {
+                self.ring_from = Some(from);
+                self.apply(Action::FocusZone(if d == Dir::Up { Zone::Top } else { Zone::Bottom }));
+                if self.ring.is_none() {
+                    self.ring_from = None;
+                }
+            }
+            Dir::Left => {
+                if self.side_focus.is_none() {
+                    self.term_focus = false;
+                    self.ctx.memory_mut(|m| m.stop_text_input());
+                    self.focus_sidebar();
+                }
+            }
+            Dir::Right => {
+                if self.side_focus.is_some() || self.term_focus {
+                    self.apply(Action::FocusFiles);
+                }
+            }
+        }
+    }
+
+    /// The bar's items in reading order (row by row, left to right): the
+    /// order of their letter hints.
+    fn ring_hint_order(&self, zone: Zone) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.ring_items.len()).filter(|&k| self.ring_items[k].0 == zone).collect();
+        v.sort_by(|&a, &b| {
+            let (ra, rb) = (self.ring_items[a].1, self.ring_items[b].1);
+            let row = |r: Rect| (r.center().y / 16.0).round() as i32;
+            row(ra).cmp(&row(rb)).then(ra.left().total_cmp(&rb.left()))
+        });
+        v.truncate(HINT_KEYS.len());
+        v
+    }
+
     /// Make a bar item reachable from the keyboard.
     fn ring_reg(&mut self, zone: Zone, rect: Rect, act: Action) {
         self.ring_items_next.push((zone, rect, act));
@@ -3357,17 +3756,36 @@ impl App {
             return;
         }
         let pal = self.pal;
+        let r = *r;
+        if zone == Zone::Top {
+            self.ring_last_top = Some(r.center());
+        }
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("ring")));
+        // A letter on every item: press it to go straight there.
+        for (n, k) in self.ring_hint_order(zone).into_iter().enumerate() {
+            let ir = self.ring_items[k].1;
+            let ch = HINT_KEYS[n..].chars().next().unwrap_or(' ').to_ascii_uppercase().to_string();
+            let g = p.layout_no_wrap(ch, FontId::monospace(theme::TEXT_XS), pal.bg);
+            let b = Rect::from_min_size(ir.left_top() + vec2(-3.0, -3.0), g.size() + vec2(6.0, 2.0));
+            p.rect_filled(b, 3.0, if k == self.ring.map(|x| x.1).unwrap_or(usize::MAX) { pal.accent } else { pal.muted });
+            p.galley(b.min + vec2(3.0, 1.0), g, pal.bg);
+        }
         p.rect_stroke(r.expand(1.5), 6.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
+        let back = match self.ring_from {
+            Some(Origin::Sidebar(_)) => "sidebar",
+            _ => "files",
+        };
         let hint = match zone {
-            Zone::Top => "Arrows move (Up/Down: tabs, top bar, action bar) · Enter · Esc back to files",
-            Zone::Bottom => "Arrows move · Enter · Esc back to files",
+            Zone::Top => format!("Arrows move · letters jump · Enter · Alt+Up tabs · Alt+Down or Esc back to {back}"),
+            Zone::Bottom => format!("Arrows move · letters jump · Enter · Alt+Up or Esc back to {back}"),
         };
+        // Clear of the whole bar, so it never hides the letters.
+        let zone_rects = self.ring_items.iter().filter(|i| i.0 == zone).map(|i| i.1);
         let anchor = match zone {
-            Zone::Top => r.center_bottom() + vec2(0.0, 6.0),
-            Zone::Bottom => r.center_top() - vec2(0.0, 6.0),
+            Zone::Top => egui::pos2(r.center().x, zone_rects.map(|x| x.bottom()).fold(r.bottom(), f32::max) + 8.0),
+            Zone::Bottom => egui::pos2(r.center().x, zone_rects.map(|x| x.top()).fold(r.top(), f32::min) - 8.0),
         };
-        let g = p.layout_no_wrap(hint.to_owned(), FontId::proportional(theme::TEXT_S), pal.text);
+        let g = p.layout_no_wrap(hint, FontId::proportional(theme::TEXT_S), pal.text);
         let size = g.size() + vec2(14.0, 8.0);
         let screen = ctx.content_rect();
         let mut tip = match zone {
@@ -3474,10 +3892,10 @@ impl App {
                     C::ToggleHidden => Action::ToggleHidden,
                     C::Settings => Action::OpenSettings,
                     C::Palette => Action::OpenPalette(String::new()),
-                    C::FocusSidebar => Action::FocusSidebar,
-                    C::FocusTop => Action::FocusZone(Zone::Top),
-                    C::FocusBottom => Action::FocusZone(Zone::Bottom),
-                    C::FocusFiles => Action::FocusFiles,
+                    C::FocusSidebar => Action::AltMove(Dir::Left),
+                    C::FocusTop => Action::AltMove(Dir::Up),
+                    C::FocusBottom => Action::AltMove(Dir::Down),
+                    C::FocusFiles => Action::AltMove(Dir::Right),
                     _ => continue,
                 });
             }
@@ -3505,6 +3923,7 @@ impl App {
                     C::DeletePermanently => Action::Delete { permanent: true },
                     C::NewFolder => Action::NewFolder(dir0.clone()),
                     C::CopyPath => Action::CopySelectedPaths,
+                    C::Properties => Action::PropertiesOfSelection,
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -4048,7 +4467,11 @@ impl App {
             self.actions.push(Action::ToggleSearchTab);
         }
         if menu_toggle(ui, &pal, "Tabs in the title bar", self.custom_titlebar, "")
-            .on_hover_text("Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)")
+            .on_hover_text(if cfg!(windows) {
+                "Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)"
+            } else {
+                "Off: use the desktop's standard title bar"
+            })
             .clicked()
         {
             self.actions.push(Action::ToggleTitlebar);
@@ -4828,7 +5251,7 @@ impl App {
             add("Selection", "Open in Terminal".into(), String::new(), vec![Action::OpenTerminal(t)]);
             if !at_root {
                 add("Selection", "Rename".into(), k(C::Rename), vec![Action::Rename]);
-                add("Selection", "Delete (Recycle Bin)".into(), k(C::Delete), vec![Action::Delete { permanent: false }]);
+                add("Selection", format!("Delete ({})", crate::ops::TRASH_NAME), k(C::Delete), vec![Action::Delete { permanent: false }]);
                 add("Selection", "Delete permanently".into(), k(C::DeletePermanently), vec![Action::Delete { permanent: true }]);
                 add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
                 add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
@@ -4842,9 +5265,7 @@ impl App {
                 }
             }
             add("Selection", if nsel > 1 { "Copy paths".into() } else { "Copy path".into() }, k(C::CopyPath), vec![Action::CopySelectedPaths]);
-            if shell::NATIVE {
-                add("Selection", "Properties".into(), String::new(), vec![Action::Properties(p.clone())]);
-            }
+            add("Selection", "Properties".into(), k(C::Properties), vec![Action::Properties(p.clone())]);
         }
 
         // This folder.
@@ -4947,6 +5368,11 @@ impl App {
         add("Go to", "Sidebar".into(), k(C::FocusSidebar), vec![Action::FocusSidebar]);
         add("View", if self.info_mode { "Info panel off (big preview)".into() } else { "Info panel: photo and audio details".into() }, k(C::InfoPanel), vec![Action::ToggleInfo]);
         add("Sort", "Sort menu…".into(), k(C::SortMenu), vec![Action::SortPicker]);
+        {
+            let dir = self.current_dir();
+            let mixed = self.sort_for(&dir).mix_folders;
+            add("Sort", if mixed { "Folders first".into() } else { "Mix folders with files (no folders first)".into() }, String::new(), vec![Action::ToggleFoldersFirst(dir)]);
+        }
         add("Sort", if self.sort_global { "Sort only the folder in front".into() } else { "Sort all folders the same way".into() }, String::new(), vec![Action::SetSortGlobal(!self.sort_global)]);
         add("View", if self.show_term { "Hide the terminal".into() } else { "Terminal panel".into() }, k(C::Terminal), vec![Action::ToggleTerminal]);
         add("Go to", "Recent files and folders".into(), String::new(), vec![Action::ShowRecent]);
@@ -5088,6 +5514,14 @@ impl App {
             };
             v.push((c, k.label().to_owned(), note, vec![Action::SortIn(dir.clone(), k)], true, active));
         }
+        v.push((
+            'f',
+            if cur.mix_folders { "Folders first: off (mixed with files)".into() } else { "Folders first: on".into() },
+            String::new(),
+            vec![Action::ToggleFoldersFirst(dir.clone())],
+            true,
+            !cur.mix_folders,
+        ));
         if !self.sort_global {
             v.push(('a', "Use this order for all folders".into(), String::new(), vec![Action::SortAll(dir.clone())], false, false));
         }
@@ -5476,9 +5910,7 @@ impl App {
                     return;
                 };
                 if a == GlobalAct::Open && !e.is_dir {
-                    if let Err(err) = open::that_detached(&e.path) {
-                        self.status = Some((format!("Could not open {}: {err}", e.name), true));
-                    }
+                    self.open_file(&e.path);
                     return;
                 }
                 // Folders open; files are shown in their folder.
@@ -6100,7 +6532,7 @@ impl App {
                         ui.horizontal(|ui| {
                             use crate::ops::Choice;
                             let all = self.conflict_all;
-                            if ui.button("Replace (R)").on_hover_text("The existing item goes to the Recycle Bin").clicked() {
+                            if ui.button("Replace (R)").on_hover_text(format!("The existing item goes to the {}", crate::ops::TRASH_NAME)).clicked() {
                                 acts.push(Action::AnswerConflict(id, Choice::Replace, all));
                             }
                             if ui.button("Keep both (K)").clicked() {
@@ -6235,6 +6667,10 @@ impl App {
             ui.set_height(22.0);
             ui.spacing_mut().item_spacing.x = 14.0;
             let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
+            // The logo, in the accent color; hover shows the version.
+            let (lr, lresp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+            crate::logo::paint(ui.painter(), lr, self.look, pal.accent);
+            lresp.on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
             let a = self.active;
             if let Some(view) = self.column_view(a) {
                 let total = view
@@ -6413,8 +6849,8 @@ impl App {
             if let Some(q) = self.quick_look.take() {
                 if q.entry.is_dir {
                     self.navigate(&q.entry.path, true);
-                } else if let Err(e) = open::that_detached(&q.entry.path) {
-                    self.status = Some((format!("Could not open {}: {e}", q.entry.name), true));
+                } else {
+                    self.open_file(&q.entry.path);
                 }
             }
             return;
@@ -6478,6 +6914,7 @@ impl App {
         let screen = ctx.content_rect();
         let mut g = General {
             sort_global: self.sort_global,
+            folders_first: !self.sort.mix_folders,
             list_thumbs: self.list_thumbs,
             thumb_size: self.thumb_size,
             row_h: self.row_h,
@@ -6485,11 +6922,15 @@ impl App {
             git: self.git.enabled,
             search_new_tab: self.search_new_tab,
             term_follow: self.term_follow,
+            custom_titlebar: self.custom_titlebar,
+            buttons_left: self.buttons_left,
+            ask_to_run: !self.run_without_asking,
         };
         let mut tb = self.toolbar.clone();
         let mut ab = self.action_bar;
         let mut lk = self.look;
         let mut lks = self.looks;
+        let buttons_left = self.buttons_left;
         egui::Window::new("Settings")
             .title_bar(false)
             .collapsible(false)
@@ -6502,13 +6943,22 @@ impl App {
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 // Our own title row, so the X reacts to the mouse.
+                // The X sits on the side chosen for the window buttons.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Settings").size(theme::TEXT_XL).strong().color(pal.text));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if buttons_left {
                         if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
                             open = false;
                         }
-                    });
+                        ui.add_space(theme::SP_XS);
+                    }
+                    ui.label(RichText::new("Settings").size(theme::TEXT_XL).strong().color(pal.text));
+                    if !buttons_left {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
+                                open = false;
+                            }
+                        });
+                    }
                 });
                 ui.spacing_mut().interact_size.y = 24.0;
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -6715,6 +7165,12 @@ impl App {
         self.git.enabled = g.git;
         self.search_new_tab = g.search_new_tab;
         self.term_follow = g.term_follow;
+        if g.folders_first == self.sort.mix_folders {
+            self.sort.mix_folders = !g.folders_first;
+        }
+        self.custom_titlebar = g.custom_titlebar;
+        self.buttons_left = g.buttons_left;
+        self.run_without_asking = !g.ask_to_run;
         if let Some(m) = msg {
             self.status = Some(m);
         }
@@ -8062,9 +8518,9 @@ impl App {
                 ui.close();
             }
         }
-        if shell::NATIVE {
+        {
             ui.separator();
-            if ui.button("Properties").clicked() {
+            if self.menu_item(ui, "Properties", keymap::Command::Properties).clicked() {
                 self.actions.push(Action::Properties(path.to_path_buf()));
                 ui.close();
             }
@@ -8120,6 +8576,10 @@ impl App {
                         self.actions.push(Action::SortDrop(dir.to_path_buf(), k));
                     }
                 }
+            }
+            ui.separator();
+            if menu_toggle(ui, &pal, "Folders first", !cur.mix_folders, "").clicked() {
+                self.actions.push(Action::ToggleFoldersFirst(dir.to_path_buf()));
             }
             ui.separator();
             if ui
@@ -8202,7 +8662,7 @@ impl App {
             self.actions.push(Action::CopyPath(dir.to_path_buf()));
             ui.close();
         }
-        if shell::NATIVE && !at_root {
+        if !at_root || !cfg!(windows) {
             ui.separator();
             if ui.button("Properties").clicked() {
                 self.actions.push(Action::Properties(dir.to_path_buf()));
@@ -8858,9 +9318,47 @@ impl App {
                         close = true;
                     }
                 }
-                Dialog::ConfirmDelete { paths } => {
+                #[cfg(unix)]
+                Dialog::RunFile { path, script, never_ask } => {
+                    ui.heading(format!("Run \u{201c}{}\u{201d}?", fs::display_name(path)));
+                    ui.add_space(theme::SP_S);
+                    ui.add(egui::Label::new(if *script {
+                        "This is an executable script. Run it, or open it as a document?"
+                    } else {
+                        "This is a program. Only run programs you trust."
+                    }).wrap());
+                    ui.add_space(theme::SP_XS);
+                    ui.checkbox(never_ask, "Don't ask again (Settings > General can turn it back on)");
+                    ui.add_space(theme::SP_S);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary_button(ui, "Run")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                            close = true;
+                            act = Some(Action::RunFile(path.clone(), *never_ask));
+                        }
+                        if *script && ui.button("Open as document").clicked() {
+                            close = true;
+                            act = Some(Action::OpenAsDocument(path.clone()));
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            close = true;
+                        }
+                    });
+                }
+                #[cfg(not(windows))]
+                Dialog::Properties(pr) => {
+                    properties_ui(ui, pr, &mut close, &mut act);
+                }
+                Dialog::ConfirmDelete { paths, no_trash } => {
                     ui.heading("Delete permanently?");
                     ui.add_space(theme::SP_S);
+                    if *no_trash {
+                        let what = if paths.len() == 1 { "This item" } else { "These items" };
+                        ui.label(format!(
+                            "{what} can't be moved to the {}: this drive has none, or you can't create one on it.",
+                            crate::ops::TRASH_NAME
+                        ));
+                        ui.add_space(theme::SP_XS);
+                    }
                     for p in paths.iter().take(6) {
                         ui.label(p.display().to_string());
                     }
@@ -8977,7 +9475,7 @@ fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
     };
     idx.sort_by(|&a, &b| {
         let (x, y) = (&entries[a], &entries[b]);
-        let dirs = y.is_dir.cmp(&x.is_dir);
+        let dirs = if sort.mix_folders { Ordering::Equal } else { y.is_dir.cmp(&x.is_dir) };
         if dirs != Ordering::Equal {
             return dirs;
         }
@@ -9501,7 +9999,9 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     ui.label("When you change the sort order, it applies to:");
     ui.radio_value(&mut g.sort_global, false, "Only the folder you are in (each folder remembers its own)");
     ui.radio_value(&mut g.sort_global, true, "All folders");
-    set_hint(ui, pal, "Ctrl+Shift+S opens the sort menu; G there switches this too.");
+    ui.add_space(theme::SP_XS);
+    ui.checkbox(&mut g.folders_first, "Folders first (off: folders sort in with the files)");
+    set_hint(ui, pal, "Ctrl+Shift+S opens the sort menu; G there switches the first choice, F folders first for the folder you are in.");
 
     set_heading(ui, "Thumbnails");
     ui.checkbox(&mut g.list_thumbs, "Show pictures of images and PDFs in Columns and Details");
@@ -9525,6 +10025,28 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
     ui.checkbox(&mut g.git, "Show git status on icons");
     ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
     ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+    if cfg!(unix) {
+        ui.checkbox(&mut g.ask_to_run, "Ask before running a program (executable files, AppImages, scripts)");
+    }
+
+    set_heading(ui, "Window");
+    ui.checkbox(&mut g.custom_titlebar, "Tabs in the title bar (CircleBack draws the window buttons)");
+    ui.add_enabled_ui(g.custom_titlebar, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Close, minimize and maximize:");
+            ui.radio_value(&mut g.buttons_left, true, "On the left");
+            ui.radio_value(&mut g.buttons_left, false, "On the right");
+        });
+    });
+    set_hint(
+        ui,
+        pal,
+        if cfg!(windows) {
+            "With tabs off, Windows draws its usual title bar, with Snap Layouts on the maximize button."
+        } else {
+            "With tabs off, the desktop draws its usual title bar and buttons."
+        },
+    );
 }
 
 /// A section title on a Settings page. The first one on a page sits right
@@ -9730,6 +10252,22 @@ fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
 }
 
 /// Whether a text box (not just any widget) has the keyboard.
+/// Text on the system clipboard, for Ctrl+V in text boxes.
+fn paste_text() -> Option<String> {
+    let t = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
+    // GNOME's Wayland has no data-control protocol, and the X11 bridge can
+    // miss text copied in Wayland apps: ask wl-paste then.
+    #[cfg(target_os = "linux")]
+    if t.as_deref().is_none_or(str::is_empty) && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if let Ok(o) = std::process::Command::new("wl-paste").args(["--no-newline", "--type", "text/plain;charset=utf-8"]).output() {
+            if o.status.success() && !o.stdout.is_empty() {
+                return Some(String::from_utf8_lossy(&o.stdout).into_owned());
+            }
+        }
+    }
+    t
+}
+
 fn text_has_focus(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused())
         .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
@@ -9852,6 +10390,12 @@ impl eframe::App for App {
                 if self.undo_stack.len() > 100 {
                     self.undo_stack.remove(0);
                 }
+            }
+            if !r.no_trash.is_empty() {
+                self.dialog = Some(Dialog::ConfirmDelete {
+                    paths: r.no_trash,
+                    no_trash: true,
+                });
             }
             self.status = Some((r.message, r.is_error));
             let dir = self.current_dir();
@@ -10269,6 +10813,8 @@ impl eframe::App for App {
             toolbar_v: 3,
             action_bar: self.action_bar,
             custom_titlebar: self.custom_titlebar,
+            buttons_left: self.buttons_left,
+            run_without_asking: self.run_without_asking,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),
             folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),

@@ -19,7 +19,7 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeChoice::System => "Match Windows",
+            ThemeChoice::System => if cfg!(windows) { "Match Windows" } else { "Match system" },
             ThemeChoice::Dark => "Dark",
             ThemeChoice::Light => "Light",
         }
@@ -964,25 +964,3 @@ pub fn paint_folder(p: &egui::Painter, r: Rect, color: Color32, emblem: Option<G
     }
 }
 
-/// The CircleBack logo (assets/icon/circleback.svg): a teal folder with a
-/// "go into" chevron, painted on the svg's 64-unit grid scaled into `r`.
-/// Brand colors are fixed so it matches the .exe icon whatever the accent.
-pub fn paint_logo(p: &egui::Painter, r: Rect) {
-    let s = r.width().min(r.height()) / 64.0;
-    let o = r.center() - vec2(32.0, 32.0) * s;
-    let pt = |x: f32, y: f32| o + vec2(x, y) * s;
-    let rr = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pt(x0, y0), pt(x1, y1));
-    let back = Color32::from_rgb(0x0f, 0x8f, 0x83);
-    let front = Color32::from_rgb(0x2e, 0xc4, 0xb6);
-    let ink = Color32::from_rgb(0x0f, 0x11, 0x14);
-    let rad = 5.0 * s;
-    p.rect_filled(rr(4.0, 10.0, 27.0, 30.0), rad, back);
-    p.rect_filled(rr(4.0, 16.0, 60.0, 55.0), rad, back);
-    p.rect_filled(rr(4.0, 18.0, 60.0, 55.0), rad, front);
-    let w = 6.0 * s;
-    let pts = [pt(27.0, 27.0), pt(36.0, 36.0), pt(27.0, 45.0)];
-    p.add(egui::Shape::line(pts.to_vec(), Stroke::new(w, ink)));
-    for q in pts {
-        p.circle_filled(q, w * 0.5, ink);
-    }
-}

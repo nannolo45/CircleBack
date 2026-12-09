@@ -16,9 +16,21 @@ pub struct Place {
 
 pub fn cloud_places() -> Vec<Place> {
     let mut out: Vec<Place> = Vec::new();
+    // Dedupe by the resolved path, so a symlink (e.g. ~/MEGA -> ~/MEGAsync)
+    // and its target show up once.
+    let mut seen: Vec<String> = Vec::new();
     let mut add = |name: String, path: PathBuf| {
-        let key = path.to_string_lossy().to_lowercase();
-        if path.is_dir() && !out.iter().any(|p| p.path.to_string_lossy().to_lowercase() == key) {
+        if !path.is_dir() {
+            return;
+        }
+        let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let key = if cfg!(windows) {
+            real.to_string_lossy().to_lowercase()
+        } else {
+            real.to_string_lossy().into_owned()
+        };
+        if !seen.contains(&key) {
+            seen.push(key);
             out.push(Place { name, path });
         }
     };
@@ -41,7 +53,57 @@ pub fn cloud_places() -> Vec<Place> {
             add(name.to_owned(), home.join(dir));
         }
     }
+    disambiguate(&mut out);
     out
+}
+
+/// Two different folders with the same label (say ~/MEGA and ~/MEGAsync,
+/// both "MEGA") get their folder name, or failing that their parent, added.
+fn disambiguate(places: &mut [Place]) {
+    let file = |p: &Place| p.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let names: Vec<String> = places.iter().map(|p| p.name.to_lowercase()).collect();
+    let files: Vec<String> = places.iter().map(|p| file(p).to_lowercase()).collect();
+    for (i, p) in places.iter_mut().enumerate() {
+        let twins: Vec<usize> = (0..names.len()).filter(|&j| j != i && names[j] == names[i]).collect();
+        if twins.is_empty() {
+            continue;
+        }
+        // A folder whose name differs from its label shows its name; one that
+        // matches keeps the plain label unless a twin also matches it, in
+        // which case the parent folder tells them apart.
+        let hint = if files[i] != names[i] {
+            file(p)
+        } else if twins.iter().any(|&j| files[j] == files[i]) {
+            p.path
+                .parent()
+                .and_then(|d| d.file_name())
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if !hint.is_empty() {
+            p.name = format!("{} ({hint})", p.name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_names_get_told_apart() {
+        let mut v = vec![
+            Place { name: "MEGA".into(), path: PathBuf::from("/home/t/MEGA") },
+            Place { name: "MEGA".into(), path: PathBuf::from("/home/t/MEGAsync") },
+            Place { name: "Dropbox".into(), path: PathBuf::from("/home/t/Dropbox") },
+        ];
+        disambiguate(&mut v);
+        assert_eq!(v[0].name, "MEGA");
+        assert_eq!(v[1].name, "MEGA (MEGAsync)");
+        assert_eq!(v[2].name, "Dropbox");
+    }
 }
 
 #[cfg(windows)]
