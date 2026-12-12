@@ -62,6 +62,8 @@ fn platform_drives(root: &Path) -> Vec<PathBuf> {
 }
 
 const ROW_H: f32 = 26.0;
+/// What the other file manager is called, in menus.
+const SYSTEM_FM: &str = if cfg!(windows) { "File Explorer" } else { "the system file manager" };
 const MIN_THUMB: f32 = 56.0;
 const MAX_ROW_H: f32 = 96.0;
 const MAX_THUMB: f32 = 400.0;
@@ -776,6 +778,11 @@ enum Action {
     QuickLook,
     CopySelectedPaths,
     OpenWith(PathBuf),
+    /// Open a folder in File Explorer / the system file manager, even when
+    /// CircleBack is the default one.
+    OpenInExplorer(PathBuf),
+    /// Try reading a folder that failed again now.
+    RetryDir(PathBuf),
     Properties(PathBuf),
     /// Properties of the selected item, or of the folder in front.
     PropertiesOfSelection,
@@ -1347,7 +1354,10 @@ impl App {
         let cli_select = cli_dir.clone().filter(|p| p.is_file());
         let cli_dir = cli_dir
             .and_then(|p| if p.is_file() { p.parent().map(Path::to_path_buf) } else { Some(p) })
-            .filter(|p| p.is_dir());
+            // A drive root is kept even when it doesn't answer yet: a memory
+            // card Windows just mounted (or offered to scan) can take a few
+            // seconds, and the folder view keeps trying.
+            .filter(|p| p.is_dir() || fs::drive_name(p).is_some());
         let has_cli_dir = cli_dir.is_some();
         let start = cli_dir
             .or(persisted.last_dir.clone().filter(|p| p.is_dir()))
@@ -2094,6 +2104,16 @@ impl App {
                 if let Err(e) = shell::open_with(self.hwnd.unwrap_or(0), &p) {
                     self.status = Some((format!("Open with failed: {e}"), true));
                 }
+            }
+            Action::OpenInExplorer(p) => {
+                if let Err(e) = shell::open_in_explorer(&p) {
+                    self.status = Some((format!("Could not open {}: {e}", SYSTEM_FM), true));
+                }
+            }
+            Action::RetryDir(p) => {
+                fs::forget_drive_names();
+                self.loader.retry(&p);
+                self.status = Some((format!("Trying {} again…", fs::display_name(&p)), false));
             }
             #[cfg(unix)]
             Action::RunFile(p, never_ask) => {
@@ -5274,6 +5294,9 @@ impl App {
                 add("Folder", "Paste".into(), "Ctrl+V".into(), vec![Action::Paste(dir.clone())]);
             }
             add("Folder", "New folder".into(), k(C::NewFolder), vec![Action::NewFolder(dir.clone())]);
+            if !(cfg!(windows) && fs::is_root(&dir)) {
+                add("Folder", format!("Open this folder in {SYSTEM_FM}"), String::new(), vec![Action::OpenInExplorer(dir.clone())]);
+            }
             add("Folder", "New text document".into(), String::new(), vec![Action::NewTextFile(dir.clone())]);
         }
         add("Folder", "Select all".into(), k(C::SelectAll), vec![Action::SelectAll]);
@@ -7943,8 +7966,7 @@ impl App {
         };
         if let Some(err) = &view.error {
             body_ui.add_space(theme::SP_S);
-            body_ui
-                .label(RichText::new(format!("  ⚠ {err}")).color(body_ui.visuals().error_fg_color));
+            self.dir_error(&mut body_ui, &dir, err);
             return;
         }
         if view.len() == 0 {
@@ -8446,8 +8468,8 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         self.linux_item_menu(ui, path, is_dir);
-        if is_dir && ui.button(if cfg!(windows) { "Open in system Explorer" } else { "Open in system file manager" }).clicked() {
-            let _ = open::that_detached(path);
+        if is_dir && ui.button(format!("Open in {SYSTEM_FM}")).clicked() {
+            self.actions.push(Action::OpenInExplorer(path.to_path_buf()));
             ui.close();
         }
         if ui.button("Open in Terminal").clicked() {
@@ -8621,6 +8643,32 @@ impl App {
                 self.actions.push(Action::FolderColor(None));
                 ui.close();
             }
+        });
+    }
+
+    /// A folder that could not be read: what went wrong, in plain words, and
+    /// what to do about it (try again, or look with File Explorer).
+    fn dir_error(&mut self, ui: &mut Ui, dir: &Path, err: &str) {
+        let retrying = self.loader.is_pending(dir);
+        ui.horizontal(|ui| {
+            ui.add_space(theme::SP_M);
+            ui.vertical(|ui| {
+                ui.add(egui::Label::new(RichText::new(format!("⚠ {err}")).color(ui.visuals().error_fg_color)).wrap());
+                ui.add_space(theme::SP_S);
+                ui.horizontal_wrapped(|ui| {
+                    if retrying {
+                        ui.spinner();
+                        ui.label("Trying again…");
+                    } else if ui.button("Try again").clicked() {
+                        self.actions.push(Action::RetryDir(dir.to_path_buf()));
+                    }
+                    if !(cfg!(windows) && fs::is_root(dir))
+                        && ui.button(format!("Open in {SYSTEM_FM}")).on_hover_text("Look at this folder with the system's own file manager").clicked()
+                    {
+                        self.actions.push(Action::OpenInExplorer(dir.to_path_buf()));
+                    }
+                });
+            });
         });
     }
 
@@ -8841,8 +8889,7 @@ impl App {
             return;
         };
         if let Some(err) = &view.error {
-            body_ui
-                .label(RichText::new(format!("⚠ {err}")).color(body_ui.visuals().error_fg_color));
+            self.dir_error(&mut body_ui, &dir, err);
             return;
         }
         if view.len() == 0 {
@@ -8941,7 +8988,8 @@ impl App {
             return;
         };
         if let Some(err) = &view.error {
-            body_ui.label(RichText::new(format!("⚠ {err}")).color(body_ui.visuals().error_fg_color));
+            let dir = self.columns[a].dir.clone();
+            self.dir_error(&mut body_ui, &dir, err);
             return;
         }
         if view.len() == 0 {
@@ -9749,7 +9797,10 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
         if cfg!(windows) {
             "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
              in CircleBack. Only your own account is changed and no administrator rights are \
-             needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again."
+             needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again. \
+             \"Open in File Explorer\" (right-click a folder, or Ctrl+K) still reaches Explorer, and \
+             running CircleBack.exe --restore-explorer gives folders back to Explorer without \
+             opening CircleBack."
         } else {
             "Folders you open from Activities, other apps and \"Show in folder\" in browsers \
              open in CircleBack. Only your own account is changed (no root needed). Untick to go \

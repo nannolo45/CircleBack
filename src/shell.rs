@@ -406,6 +406,32 @@ mod imp {
             .map_err(|e| e.message().to_string())
     }
 
+    /// Open `path` in File Explorer itself. Asking for Explorer's own
+    /// "explore" verb skips the default verb, so this still reaches Explorer
+    /// when CircleBack is the default file manager (a plain "open", or
+    /// `explorer.exe <folder>`, would come straight back to CircleBack).
+    pub fn open_in_explorer(path: &Path) -> Result<(), String> {
+        use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let file = wide(path.as_os_str());
+        let verb: Vec<u16> = "explore".encode_utf16().chain(Some(0)).collect();
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if unsafe { ShellExecuteExW(&mut info) }.is_ok() {
+            return Ok(());
+        }
+        // "/e," opens the folder in Explorer's own window.
+        let mut arg = std::ffi::OsString::from("/e,");
+        arg.push(path.as_os_str());
+        std::process::Command::new("explorer.exe").arg(arg).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+
     /// The Explorer Properties dialog.
     pub fn properties(hwnd: isize, path: &Path) -> Result<(), String> {
         use windows::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
@@ -472,6 +498,10 @@ mod imp {
     pub fn cursor_in_window(_hwnd: isize) -> Option<(f32, f32)> {
         None
     }
+    pub fn open_in_explorer(path: &Path) -> Result<(), String> {
+        open::that_detached(path).map_err(|e| e.to_string())
+    }
+
     pub fn open_with(_hwnd: isize, _path: &Path) -> Result<(), String> {
         Err("not available on this platform".into())
     }
@@ -509,7 +539,7 @@ mod imp {
 pub const NATIVE: bool = cfg!(windows);
 
 pub use imp::{
-    context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_with, thumbnail,
+    context_menu, cursor_in_window, drag_out, icon, init_thread, known_folder, open_in_explorer, open_with, thumbnail,
 };
 #[cfg(windows)]
 pub use imp::properties;

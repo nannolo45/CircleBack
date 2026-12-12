@@ -21,7 +21,15 @@ pub struct Listing {
     /// Bumped every time a new listing for this path arrives.
     pub generation: u64,
     last_used: Instant,
+    /// When this listing arrived.
+    loaded: Instant,
+    /// Failed loads in a row (a listing with an error is tried again a few
+    /// times, further apart each time: a memory card may just be slow).
+    failures: u32,
 }
+
+/// How many times a folder that could not be read is tried again by itself.
+const AUTO_RETRIES: u32 = 5;
 
 struct LoadResult {
     path: PathBuf,
@@ -40,6 +48,7 @@ pub struct Loader {
     watcher: Option<RecommendedWatcher>,
     watched: HashSet<PathBuf>,
     generation: u64,
+    ctx: egui::Context,
 }
 
 impl Loader {
@@ -65,6 +74,29 @@ impl Loader {
         }
 
         let (dirty_tx, dirty_rx) = unbounded::<PathBuf>();
+
+        // Windows doesn't send file-system events for "This PC": watch for
+        // drives and memory cards coming and going, and reload the drive
+        // list (and folders that failed to load) when they do.
+        if cfg!(windows) {
+            let dirty_tx = dirty_tx.clone();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new().name("drive-watch".into()).spawn(move || {
+                let mut last = fs::drives_signature();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let now = fs::drives_signature();
+                    if now != last {
+                        last = now;
+                        fs::forget_drive_names();
+                        if dirty_tx.send(fs::root()).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+            });
+        }
         let wctx = ctx.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
@@ -92,6 +124,7 @@ impl Loader {
             watcher,
             watched: HashSet::new(),
             generation: 0,
+            ctx,
         }
     }
 
@@ -104,12 +137,37 @@ impl Loader {
         }
         let l = self.cache.get_mut(path)?;
         l.last_used = Instant::now();
-        Some(l)
+        // A folder that could not be read: try again by itself after 2, 4,
+        // 8... seconds while it is on screen.
+        let (err, failures, loaded) = (l.error.is_some(), l.failures, l.loaded);
+        if err && failures <= AUTO_RETRIES {
+            let wait = std::time::Duration::from_secs(1 << failures.min(5));
+            let left = wait.saturating_sub(loaded.elapsed());
+            if left.is_zero() {
+                self.request(path);
+            } else {
+                self.ctx.request_repaint_after(left);
+            }
+        }
+        self.cache.get(path)
     }
 
     /// The cached listing, without queueing a load.
     pub fn peek(&self, path: &Path) -> Option<&Listing> {
         self.cache.get(path)
+    }
+
+    /// Try a folder that failed again now, with a fresh set of automatic retries.
+    pub fn retry(&mut self, path: &Path) {
+        if let Some(l) = self.cache.get_mut(path) {
+            l.failures = 0;
+        }
+        self.request(path);
+    }
+
+    /// A load of this folder is under way.
+    pub fn is_pending(&self, path: &Path) -> bool {
+        self.pending.contains(path)
     }
 
     /// Queue a (re)load. The old listing stays visible until the new one arrives.
@@ -135,7 +193,14 @@ impl Loader {
                 Ok(v) => (v, None),
                 Err(e) => (Vec::new(), Some(e)),
             };
-            self.watch(&r.path);
+            let failures = match (&error, self.cache.get(&r.path)) {
+                (None, _) => 0,
+                (Some(_), Some(old)) if old.error.is_some() => old.failures + 1,
+                (Some(_), _) => 1,
+            };
+            if error.is_none() {
+                self.watch(&r.path);
+            }
             self.cache.insert(
                 r.path,
                 Listing {
@@ -143,6 +208,8 @@ impl Loader {
                     error,
                     generation: self.generation,
                     last_used: Instant::now(),
+                    loaded: Instant::now(),
+                    failures,
                 },
             );
         }
@@ -150,6 +217,14 @@ impl Loader {
         let mut dirty = HashSet::new();
         while let Ok(p) = self.dirty_rx.try_recv() {
             dirty.insert(p);
+        }
+        // Drives changed (a card was put in, say): folders that could not be
+        // read get another go.
+        if dirty.contains(&fs::root()) {
+            let failed: Vec<PathBuf> = self.cache.iter().filter(|(_, l)| l.error.is_some()).map(|(p, _)| p.clone()).collect();
+            for p in failed {
+                self.retry(&p);
+            }
         }
         for p in dirty {
             if self.cache.contains_key(&p) {

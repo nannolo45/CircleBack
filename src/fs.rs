@@ -117,7 +117,7 @@ fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
         return list_shares(path);
     }
     let mut out = Vec::new();
-    let rd = match fs::read_dir(path) {
+    let rd = match read_dir_patiently(path) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             // Old Windows compatibility junctions ("My Documents",
@@ -136,7 +136,7 @@ fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
                 "Access denied: this folder is protected by Windows (it needs administrator rights)",
             ));
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(io::Error::new(e.kind(), describe_error(&e))),
     };
     for de in rd {
         let Ok(de) = de else { continue };
@@ -180,6 +180,61 @@ fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// Windows error codes a memory card, USB stick or network drive gives
+/// while it is still waking up or settling: worth trying again shortly.
+const TRANSIENT: [i32; 5] = [
+    21,   // ERROR_NOT_READY: "The device is not ready" (card still mounting)
+    31,   // ERROR_GEN_FAILURE: "A device attached to the system is not functioning"
+    1006, // ERROR_FILE_INVALID: the volume changed under us (card swapped)
+    1117, // ERROR_IO_DEVICE: an I/O device error (flaky reader or contact)
+    23,   // ERROR_CRC: a read glitch, often fine on the next try
+];
+
+fn is_transient(e: &io::Error) -> bool {
+    cfg!(windows) && e.raw_os_error().is_some_and(|c| TRANSIENT.contains(&c))
+}
+
+/// `read_dir`, tried a few more times over about four seconds when the
+/// device answers "not ready" or a similar passing error. Memory cards and
+/// USB sticks often do that for a moment after they are plugged in, while
+/// they wake up, or when Windows is still mounting them.
+fn read_dir_patiently(path: &Path) -> io::Result<fs::ReadDir> {
+    let mut wait = [200u64, 500, 1000, 2000].into_iter();
+    loop {
+        match fs::read_dir(path) {
+            Err(e) if is_transient(&e) => match wait.next() {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                None => return Err(e),
+            },
+            r => return r,
+        }
+    }
+}
+
+/// A plain-words explanation of a listing error, with the Windows code kept
+/// at the end for reference ("The device is not ready. (os error 21)" says
+/// little about what to do).
+pub fn describe_error(e: &io::Error) -> String {
+    let what = match e.raw_os_error().filter(|_| cfg!(windows)) {
+        Some(21) => "The drive is not ready. If it is a memory card or USB stick, check that it is pushed all the way in; CircleBack keeps trying for a while",
+        Some(2 | 3) => "This folder no longer exists (the card or drive may have been removed, or the folder renamed)",
+        Some(15 | 1167 | 55) => "The drive is not connected (was the card or stick removed?)",
+        Some(19) => "The card is write-protected (check the lock switch on its side)",
+        Some(23) => "Windows could not read the card (data error). Try again; if it keeps failing, the card may need checking (Properties > Tools > Check)",
+        Some(31 | 1117 | 483) => "The card reader or drive reported a hardware error. Take the card out, put it back in and try again",
+        Some(1005 | 1785) => "Windows does not recognize the file system on this drive (it may need formatting, or use a format Windows can't read)",
+        Some(1006) => "The card or drive changed while it was being read. Try again",
+        Some(1392) => "The file system on this drive is damaged. Windows can repair it: Properties > Tools > Check",
+        Some(5) => "Access denied",
+        Some(206) => "The path is too long for this drive",
+        _ => return e.to_string(),
+    };
+    match e.raw_os_error() {
+        Some(c) => format!("{what}. (Windows error {c})"),
+        None => format!("{what}."),
+    }
+}
+
 #[cfg(windows)]
 fn is_hidden(_name: &str, meta: Option<&fs::Metadata>) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -218,6 +273,46 @@ fn logical_drives() -> u32 {
 #[cfg(not(windows))]
 fn logical_drives() -> u32 {
     0
+}
+
+/// Changes when a drive letter comes or goes, or a removable drive (memory
+/// card, USB stick, CD) gets or loses its media. Cheap enough to poll every
+/// couple of seconds: it never touches fixed or network drives.
+pub fn drives_signature() -> u64 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
+        use windows::core::PCWSTR;
+        let mask = logical_drives();
+        let mut ready = 0u32;
+        for i in 0..26u32 {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let root: Vec<u16> = format!("{}:\\", (b'A' + i as u8) as char).encode_utf16().chain(Some(0)).collect();
+            let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+            // DRIVE_REMOVABLE 2, DRIVE_CDROM 5
+            if (kind == 2 || kind == 5) && unsafe { GetVolumeInformationW(PCWSTR(root.as_ptr()), None, None, None, None, None) }.is_ok() {
+                ready |= 1 << i;
+            }
+        }
+        (mask as u64) | ((ready as u64) << 32)
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+/// Stop Windows from showing its own "There is no disk in the drive" or
+/// "insert a disk" boxes when CircleBack looks at an empty card reader:
+/// the error comes back to us instead, and we show it in the folder.
+pub fn quiet_drive_errors() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode};
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    }
 }
 
 fn list_drives() -> Vec<Entry> {
@@ -493,13 +588,24 @@ mod tests {
     }
 }
 
+#[cfg(windows)]
+static DRIVE_NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<char, String>>> = std::sync::OnceLock::new();
+
+/// Drop the cached drive labels (a different card may now sit in the reader).
+pub fn forget_drive_names() {
+    #[cfg(windows)]
+    if let Some(Ok(mut m)) = DRIVE_NAMES.get().map(|m| m.lock()) {
+        m.clear();
+    }
+}
+
 /// "Windows (C:)" for a drive root on Windows, like Explorer: the volume
 /// label, or the kind of drive when it has none. Cached (labels rarely change).
 pub fn drive_name(p: &Path) -> Option<String> {
     #[cfg(windows)]
     {
         use std::collections::HashMap;
-        use std::sync::{Mutex, OnceLock};
+        use std::sync::Mutex;
         let s = p.to_string_lossy();
         let b = s.as_bytes();
         let is_root = (b.len() == 3 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || (b.len() == 2 && b[1] == b':');
@@ -507,8 +613,7 @@ pub fn drive_name(p: &Path) -> Option<String> {
             return None;
         }
         let letter = (b[0] as char).to_ascii_uppercase();
-        static CACHE: OnceLock<Mutex<HashMap<char, String>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let cache = DRIVE_NAMES.get_or_init(|| Mutex::new(HashMap::new()));
         if let Some(n) = cache.lock().ok()?.get(&letter) {
             return Some(n.clone());
         }

@@ -571,6 +571,18 @@ desktop, shortcuts and other programs, and **Win+E**, then open in CircleBack. O
 your own account is changed (no administrator rights needed). Untick it to go back to
 File Explorer; if you move CircleBack.exe to another folder, tick it again. Special
 places such as Control Panel and the Recycle Bin still open in Explorer.
+To look at a folder with Explorer anyway, right-click it and pick **Open in File
+Explorer** (or press **Ctrl+K** and type "explorer"). If CircleBack won't start, or
+CircleBack.exe was moved or deleted, run `CircleBack.exe --restore-explorer` (from
+the Run box, Win+R) to give folders back to Explorer.
+
+**Memory cards and USB sticks:** a card that isn't ready yet (still mounting, or
+waiting on Windows' "scan and fix" question) is tried again by itself for a while,
+and the drive list updates when a card goes in or comes out. If a folder can't be
+read, CircleBack says why in plain words, with **Try again** and **Open in File
+Explorer** buttons. Windows' "There's a problem with this drive" message is Windows
+itself: cameras often leave the card marked as not cleanly removed. Scanning is safe
+and makes the message go away; "Continue without scanning" is fine too.
 
 Look and feel lives in the **⋯** menu: theme (dark, light or match the system), accent
 color, hidden files, fields, and whether the tabs sit in the title bar (turn it off

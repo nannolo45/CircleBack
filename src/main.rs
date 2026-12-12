@@ -48,6 +48,18 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     crash::install();
+    fs::quiet_drive_errors();
+    // `CircleBack.exe --restore-explorer`: give folders back to File
+    // Explorer without opening the window (a way out if CircleBack can't
+    // start, or was moved while it was the default file manager).
+    if std::env::args().nth(1).as_deref() == Some("--restore-explorer") {
+        let text = match default_fm::disable() {
+            Ok(()) => "File Explorer opens folders and drives again.".to_owned(),
+            Err(e) => format!("Could not restore File Explorer: {e}"),
+        };
+        crash::message_box(&text);
+        return Ok(());
+    }
     // Opened by Windows as the default file manager with something that is
     // not a folder on disk (Control Panel, Recycle Bin, ...): Explorer handles it.
     #[cfg(windows)]
