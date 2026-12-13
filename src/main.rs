@@ -29,6 +29,7 @@ mod preview;
 mod quicklook;
 mod search;
 mod shell;
+mod taskbar;
 mod terminal;
 mod theme;
 mod thumbs;

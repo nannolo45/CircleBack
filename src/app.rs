@@ -754,6 +754,8 @@ enum Action {
     CancelOp(u64),
     CancelAllOps,
     AnswerConflict(u64, crate::ops::Choice, bool),
+    /// Bring back a conflict question put off with "Later".
+    ShowConflict,
     /// Left arrow: close the folder, or go to the sidebar from the first column.
     LeftKey,
     FocusSidebar,
@@ -1028,6 +1030,11 @@ pub struct App {
     cursor_outline: bool,
     /// The conflict panel's "apply to all" box.
     conflict_all: bool,
+    /// A conflict put off with "Later": (job id, existing path). The overlay
+    /// stays hidden for it, and R/K/S type into the app again.
+    conflict_later: Option<(u64, PathBuf)>,
+    /// What the taskbar / dock icon shows now, to only tell the OS on change.
+    task_state: crate::taskbar::State,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1518,6 +1525,8 @@ impl App {
             selection_mode: false,
             cursor_outline: false,
             conflict_all: false,
+            conflict_later: None,
+            task_state: crate::taskbar::State::default(),
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -2799,7 +2808,11 @@ impl App {
             Action::PauseOp(id, p) => self.ops.set_paused(id, p),
             Action::CancelOp(id) => self.ops.cancel(id),
             Action::CancelAllOps => self.ops.cancel_all(),
-            Action::AnswerConflict(id, c, all) => self.ops.answer(id, c, all),
+            Action::AnswerConflict(id, c, all) => {
+                self.conflict_later = None;
+                self.ops.answer(id, c, all);
+            }
+            Action::ShowConflict => self.conflict_later = None,
             Action::GlobalSearch => {
                 self.global_bar = Some(GlobalBar {
                     query: String::new(),
@@ -6393,9 +6406,12 @@ impl App {
     /// Keys for a pending "already exists" question: R replace, K keep both,
     /// S skip (with Shift: for all remaining), Esc cancels that job.
     fn conflict_keys(&mut self, ctx: &egui::Context) -> bool {
-        let Some((id, _)) = self.ops.pending_conflict() else {
+        let Some((id, c)) = self.ops.pending_conflict() else {
             return false;
         };
+        if self.conflict_later.as_ref() == Some(&(id, c.dst.clone())) {
+            return false;
+        }
         use crate::ops::Choice;
         let mut act = None;
         ctx.input_mut(|i| {
@@ -6419,6 +6435,163 @@ impl App {
             self.actions.push(a);
         }
         true
+    }
+
+    /// Job status on the taskbar button / dock icon; when a question comes
+    /// up while another app is in front, the taskbar button flashes.
+    fn update_taskbar(&mut self, ctx: &egui::Context) {
+        use crate::taskbar::{Kind, State};
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        let jobs = &self.ops.jobs;
+        let state = if jobs.is_empty() {
+            State { focused, ..State::default() }
+        } else {
+            let (mut done, mut total, mut items_done, mut items) = (0u64, 0u64, 0u64, 0u64);
+            let (mut waiting, mut all_paused, mut counting) = (false, true, true);
+            for j in jobs {
+                let p = j.progress();
+                done += p.done_bytes;
+                total += p.total_bytes;
+                items_done += p.done_items;
+                items += p.total_items;
+                waiting |= p.conflict.is_some();
+                all_paused &= j.paused();
+                counting &= p.started.is_none() || p.scanning;
+            }
+            let frac = if total > 0 {
+                done as f64 / total as f64
+            } else if items > 0 {
+                items_done as f64 / items as f64
+            } else {
+                0.0
+            };
+            let kind = if waiting {
+                Kind::Waiting
+            } else if all_paused {
+                Kind::Paused
+            } else if counting {
+                Kind::Busy
+            } else {
+                Kind::Progress
+            };
+            State { kind, pct: (frac * 100.0).clamp(0.0, 100.0) as u8, focused }
+        };
+        if state == self.task_state {
+            return;
+        }
+        if state.kind == Kind::Waiting && self.task_state.kind != Kind::Waiting && !focused {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical));
+        }
+        crate::taskbar::set(self.hwnd, state);
+        self.task_state = state;
+    }
+
+    /// "This name already exists": a question over the whole window, so it
+    /// can't be missed while a long copy waits on it.
+    fn conflict_overlay(&mut self, ctx: &egui::Context) {
+        let Some((id, c)) = self.ops.pending_conflict() else {
+            self.conflict_later = None;
+            return;
+        };
+        if self.dialog.is_some() || self.conflict_later.as_ref() == Some(&(id, c.dst.clone())) {
+            return;
+        }
+        let pal = self.pal;
+        let job = self.ops.jobs.iter().find(|j| j.id == id);
+        let title = job.map(|j| j.title.clone()).unwrap_or_default();
+        let p = job.map(|j| j.progress()).unwrap_or_default();
+        let name = c.dst.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder = c.dst.parent().map(fs::display_name).unwrap_or_default();
+        let from = c.src.parent().map(fs::display_name).unwrap_or_default();
+        let newer = |a: Option<std::time::SystemTime>, b: Option<std::time::SystemTime>| {
+            matches!((a, b), (Some(a), Some(b)) if a.duration_since(b).is_ok_and(|d| d.as_secs() >= 2))
+        };
+        let same_time = !newer(c.src_modified, c.dst_modified) && !newer(c.dst_modified, c.src_modified);
+        let same = !c.dir && c.src_size == c.dst_size && same_time;
+        let mut act = None;
+        let mut later = false;
+        egui::Modal::new(Id::unique("conflict"))
+            .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(RichText::new(if c.dir { "This folder already exists" } else { "This file already exists" }).size(theme::TEXT_S).color(pal.muted));
+                ui.add(egui::Label::new(RichText::new(format!("\u{201c}{name}\u{201d}")).size(theme::TEXT_XL).strong().color(pal.text)).truncate());
+                ui.label(RichText::new(format!("in {folder}")).size(theme::TEXT_M).color(pal.muted));
+                ui.add_space(theme::SP_S);
+                let describe = |size: u64, t: Option<std::time::SystemTime>| {
+                    let what = if c.dir { "Folder".to_owned() } else { fs::format_size(size) };
+                    format!("{what} · modified {}", fs::format_time(t))
+                };
+                egui::Grid::new("conflict_rows").num_columns(2).spacing(vec2(theme::SP_M, theme::SP_XS)).show(ui, |ui| {
+                    let rows = [
+                        ("New", describe(c.src_size, c.src_modified), newer(c.src_modified, c.dst_modified), format!("from {from}")),
+                        ("Existing", describe(c.dst_size, c.dst_modified), newer(c.dst_modified, c.src_modified), String::new()),
+                    ];
+                    for (label, what, is_newer, place) in rows {
+                        ui.label(RichText::new(label).size(theme::TEXT_S).color(pal.muted));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(what).size(theme::TEXT_M).color(pal.text));
+                            if is_newer {
+                                ui.label(RichText::new("newer").size(theme::TEXT_S).strong().color(pal.accent));
+                            }
+                            if !place.is_empty() {
+                                ui.label(RichText::new(place).size(theme::TEXT_S).color(pal.muted));
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+                if same {
+                    ui.label(RichText::new("Same size and date: probably the same file.").size(theme::TEXT_S).color(pal.muted));
+                } else if c.dir {
+                    ui.label(RichText::new("Folders are not merged: Replace swaps the whole folder.").size(theme::TEXT_S).color(pal.muted));
+                }
+                ui.add_space(theme::SP_M);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SP_S;
+                    ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
+                    ui.spacing_mut().interact_size.y = 28.0;
+                    let all = self.conflict_all;
+                    use crate::ops::Choice;
+                    if ui.add(primary_button(ui, "Replace  R")).on_hover_text(format!("The existing item goes to the {}", crate::ops::TRASH_NAME)).clicked() {
+                        act = Some(Action::AnswerConflict(id, Choice::Replace, all));
+                    }
+                    if ui.button("Keep both  K").on_hover_text("The new one gets \u{201c}- Copy\u{201d} in its name").clicked() {
+                        act = Some(Action::AnswerConflict(id, Choice::KeepBoth, all));
+                    }
+                    if ui.button("Skip  S").clicked() {
+                        act = Some(Action::AnswerConflict(id, Choice::Skip, all));
+                    }
+                });
+                ui.add_space(theme::SP_XS);
+                ui.checkbox(&mut self.conflict_all, RichText::new("Do the same for every other clash in this job  (A, or Shift+key)").size(theme::TEXT_S));
+                ui.add_space(theme::SP_S);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let pct = if p.total_bytes > 0 {
+                        format!(" · {:.0}%", p.done_bytes as f32 * 100.0 / p.total_bytes as f32)
+                    } else {
+                        String::new()
+                    };
+                    ui.add(egui::Label::new(RichText::new(format!("{title}{pct}")).size(theme::TEXT_S).color(pal.muted)).truncate());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Cancel  Esc").on_hover_text("Stop this operation").clicked() {
+                            act = Some(Action::CancelOp(id));
+                        }
+                        if ui.small_button("Later").on_hover_text("Hide this question; the job waits. Answer it from the Operations panel.").clicked() {
+                            later = true;
+                        }
+                    });
+                });
+            });
+        if later {
+            self.conflict_later = Some((id, c.dst.clone()));
+        }
+        if let Some(a) = act {
+            self.conflict_all = false;
+            self.actions.push(a);
+        }
     }
 
     /// Copy/move progress with pause and cancel, and the conflict question.
@@ -6529,45 +6702,17 @@ impl App {
                 ui.label(small(p.current.clone(), pal.muted));
             }
             if let Some(c) = &p.conflict {
-                egui::Frame::new()
-                    .fill(pal.tint(0.10))
-                    .stroke(Stroke::new(1.0, pal.accent))
-                    .corner_radius(6.0)
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        let name = c.dst.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        let folder = c.dst.parent().map(fs::display_name).unwrap_or_default();
-                        ui.label(RichText::new(format!("\u{201c}{name}\u{201d} already exists in {folder}")).strong().color(pal.text));
-                        let describe = |size: u64, t| {
-                            if c.dir {
-                                format!("folder, modified {}", fs::format_time(t))
-                            } else {
-                                format!("{}, modified {}", fs::format_size(size), fs::format_time(t))
-                            }
-                        };
-                        let newer = |a: Option<std::time::SystemTime>, b: Option<std::time::SystemTime>| match (a, b) {
-                            (Some(a), Some(b)) if a.duration_since(b).is_ok_and(|d| d.as_secs() >= 2) => "  (newer)",
-                            _ => "",
-                        };
-                        ui.label(small(format!("New:       {}{}  from {}", describe(c.src_size, c.src_modified), newer(c.src_modified, c.dst_modified), c.src.parent().map(fs::display_name).unwrap_or_default()), pal.text));
-                        ui.label(small(format!("Existing: {}{}", describe(c.dst_size, c.dst_modified), newer(c.dst_modified, c.src_modified)), pal.text));
-                        ui.add_space(theme::SP_XS);
-                        ui.horizontal(|ui| {
-                            use crate::ops::Choice;
-                            let all = self.conflict_all;
-                            if ui.button("Replace (R)").on_hover_text(format!("The existing item goes to the {}", crate::ops::TRASH_NAME)).clicked() {
-                                acts.push(Action::AnswerConflict(id, Choice::Replace, all));
-                            }
-                            if ui.button("Keep both (K)").clicked() {
-                                acts.push(Action::AnswerConflict(id, Choice::KeepBoth, all));
-                            }
-                            if ui.button("Skip (S)").clicked() {
-                                acts.push(Action::AnswerConflict(id, Choice::Skip, all));
-                            }
-                            ui.checkbox(&mut self.conflict_all, "Apply to all (A)");
-                            ui.label(small("Shift+key = all · Esc cancels".to_owned(), pal.muted));
-                        });
-                    });
+                // The question itself is an overlay over the window; here
+                // only a reminder, with a way back to it if it was put off.
+                let name = c.dst.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.label(small(format!("\u{201c}{name}\u{201d} already exists"), pal.text));
+                    let r = ui.small_button("Answer…");
+                    regs.push((r.rect, Action::ShowConflict));
+                    if r.clicked() {
+                        acts.push(Action::ShowConflict);
+                    }
+                });
             }
         }
         if n > 5 {
@@ -10692,6 +10837,8 @@ impl eframe::App for App {
                 }
             });
         self.dialogs(&ctx);
+        self.conflict_overlay(&ctx);
+        self.update_taskbar(&ctx);
         self.settings_window(&ctx);
         self.quick_look_overlay(&ctx);
         self.palette_window(&ctx);
