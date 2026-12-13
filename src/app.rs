@@ -7902,6 +7902,16 @@ impl App {
         let focused = is_active && self.drawing_focused;
         let painter = ui.painter().clone();
         painter.rect_filled(rect, 0.0, if focused { pal.focus_bg } else { pal.bg });
+        // The focus outline goes on first, so an empty, loading or failed
+        // column shows it too (those return early below).
+        if focused {
+            painter.rect_stroke(
+                rect.shrink(0.5),
+                0.0,
+                Stroke::new(1.0, pal.tint(0.55)),
+                egui::StrokeKind::Inside,
+            );
+        }
 
         // A header only while filtering: the filter text and a clear button.
         let filter = self.columns[i].filter.clone();
@@ -7979,6 +7989,18 @@ impl App {
                 })
                 .color(pal.muted),
             );
+            if focused && self.columns[i].filter.is_empty() {
+                let nf = self.keymap.label(keymap::Command::NewFolder);
+                body_ui.add_space(theme::SP_XS);
+                body_ui.horizontal(|ui| {
+                    ui.add_space(10.0 - ui.spacing().item_spacing.x);
+                    ui.label(
+                        RichText::new(format!("Ctrl+V pastes here · {nf} new folder\nRight-click for more"))
+                            .size(theme::TEXT_S)
+                            .color(pal.muted),
+                    );
+                });
+            }
             return;
         }
 
@@ -8044,14 +8066,6 @@ impl App {
             let right = band_right.unwrap_or(body.width() - ROW_INSET).min(body.width() - ROW_INSET);
             Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(right, (k + 1) as f32 * rh))
         });
-        if focused {
-            painter.rect_stroke(
-                rect.shrink(0.5),
-                0.0,
-                Stroke::new(1.0, pal.tint(0.55)),
-                egui::StrokeKind::Inside,
-            );
-        }
     }
 
     /// Rubber-band selection: drag on blank space to select every item the
