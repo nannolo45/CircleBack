@@ -51,6 +51,45 @@ pub fn install() -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Give CircleBack's shortcuts (Start menu, pinned to the taskbar) this
+/// icon, so they follow the accent color. The .ico is saved under a name
+/// made from its contents: a new name is what makes Explorer redraw.
+#[cfg(windows)]
+pub fn set_shortcut_icons(ico: &[u8]) {
+    use std::hash::{Hash, Hasher};
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("CircleBack").join("icons")) else { return };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ico.hash(&mut h);
+    let file = dir.join(format!("circleback-{:016x}.ico", h.finish()));
+    if !file.exists() {
+        if std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, ico).is_err() {
+            return;
+        }
+    }
+    let mut lnks: Vec<PathBuf> = shortcut_path().into_iter().collect();
+    if let Some(app) = std::env::var_os("APPDATA") {
+        let pinned = PathBuf::from(app).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+        if let Ok(rd) = std::fs::read_dir(pinned) {
+            lnks.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))));
+        }
+    }
+    let mut changed = false;
+    for lnk in lnks.iter().filter(|p| p.exists()) {
+        changed |= imp::set_icon(lnk, &file);
+    }
+    if changed {
+        imp::refresh_icons();
+    }
+    // Old icons no shortcut uses any more.
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            if e.path() != file {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
 /// Take the Start menu shortcut away (the folder stays; delete it by hand).
 pub fn remove_shortcut() -> Result<(), String> {
     match shortcut_path() {
@@ -80,6 +119,44 @@ mod imp {
             file.Save(&HSTRING::from(lnk.as_os_str()), true).map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    /// Set the icon of `lnk` when it starts CircleBack. True when changed.
+    pub fn set_icon(lnk: &Path, ico: &Path) -> bool {
+        use windows::Win32::System::Com::STGM_READWRITE;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return false };
+            let Ok(file) = link.cast::<IPersistFile>() else { return false };
+            if file.Load(&HSTRING::from(lnk.as_os_str()), STGM_READWRITE).is_err() {
+                return false;
+            }
+            let mut buf = [0u16; 1024];
+            if link.GetPath(&mut buf, std::ptr::null_mut(), 0).is_err() {
+                return false;
+            }
+            let target = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
+            if !target.to_lowercase().ends_with("circleback.exe") {
+                return false;
+            }
+            let mut cur = [0u16; 1024];
+            let mut idx = 0i32;
+            let _ = link.GetIconLocation(&mut cur, &mut idx);
+            let cur = String::from_utf16_lossy(&cur[..cur.iter().position(|&c| c == 0).unwrap_or(0)]);
+            if cur.eq_ignore_ascii_case(&ico.to_string_lossy()) {
+                return false;
+            }
+            if link.SetIconLocation(&HSTRING::from(ico.as_os_str()), 0).is_err() {
+                return false;
+            }
+            file.Save(&HSTRING::from(lnk.as_os_str()), true).is_ok()
+        }
+    }
+
+    /// Tell Explorer that icons changed (taskbar and Start redraw).
+    pub fn refresh_icons() {
+        use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     }
 }
 
