@@ -32,6 +32,8 @@ mod shell;
 mod taskbar;
 mod terminal;
 mod theme;
+#[cfg(target_os = "linux")]
+mod wl_drag;
 mod thumbs;
 
 fn main() -> eframe::Result {

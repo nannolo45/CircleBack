@@ -871,6 +871,11 @@ pub struct App {
     /// so egui still thinks the button is down. Send it a release so the
     /// next click and drag work.
     release_after_drag: bool,
+    /// Wayland drag source, so files can be dragged out to other apps.
+    #[cfg(target_os = "linux")]
+    wl_drag: Option<crate::wl_drag::Dragger>,
+    #[cfg(target_os = "linux")]
+    wl_drag_tried: bool,
     /// Where things can be dropped, recorded while drawing: folder rows first,
     /// then whole columns. Used on the next frame.
     row_zones: Vec<(Rect, PathBuf)>,
@@ -1403,6 +1408,10 @@ impl App {
             logo_key: None,
             dragging: None,
             release_after_drag: false,
+            #[cfg(target_os = "linux")]
+            wl_drag: None,
+            #[cfg(target_os = "linux")]
+            wl_drag_tried: false,
             row_zones: Vec::new(),
             col_zones: Vec::new(),
             drop_hover: None,
@@ -3466,6 +3475,23 @@ impl App {
         if let Some(paths) = self.dragging.clone() {
             let released = ctx.input(|i| i.pointer.any_released());
             let pos = ctx.input(|i| i.pointer.latest_pos());
+            // Wayland: past the edge of the window the drag becomes a real one,
+            // which other apps (Firefox, Files, ...) can take.
+            #[cfg(target_os = "linux")]
+            if let (Some(d), Some(p), false) = (&self.wl_drag, pos, released) {
+                if !ctx.content_rect().shrink(2.0).contains(p) && ctx.input(|i| i.pointer.primary_down()) {
+                    self.dragging = None;
+                    self.drop_hover = None;
+                    // The compositor keeps the mouse release from here on.
+                    self.release_after_drag = true;
+                    if let Err(e) = d.start(&paths) {
+                        crate::crash::log(&format!("Wayland drag failed: {e}"));
+                        self.status = Some((format!("Drag failed: {e}"), true));
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+            }
             let target = pos
                 .and_then(|p| self.zone_at(p))
                 .filter(|t| !paths.contains(t));
@@ -10472,6 +10498,27 @@ fn step_pos(step: isize, cur: Option<usize>, len: usize) -> usize {
     }
 }
 
+/// Drag source for Wayland windows (None on X11, or when it can't be set up).
+#[cfg(target_os = "linux")]
+fn wayland_dragger(frame: &eframe::Frame) -> Option<crate::wl_drag::Dragger> {
+    use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+    let RawDisplayHandle::Wayland(d) = frame.display_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let RawWindowHandle::Wayland(w) = frame.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    // Safety: winit keeps the display and the window's surface for as long
+    // as the app runs.
+    match unsafe { crate::wl_drag::Dragger::new(d.display.as_ptr(), w.surface.as_ptr()) } {
+        Ok(drag) => Some(drag),
+        Err(e) => {
+            crate::crash::log(&format!("Wayland drag and drop unavailable: {e}"));
+            None
+        }
+    }
+}
+
 fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match frame.window_handle().ok()?.as_raw() {
@@ -10609,6 +10656,11 @@ impl eframe::App for App {
             self.hwnd = native_hwnd(frame);
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| crate::crash::log("first frame"));
+        }
+        #[cfg(target_os = "linux")]
+        if !self.wl_drag_tried {
+            self.wl_drag_tried = true;
+            self.wl_drag = wayland_dragger(frame);
         }
         self.icons.poll(&ctx);
         self.thumbs.poll(&ctx);

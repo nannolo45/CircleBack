@@ -409,7 +409,8 @@ to skip the question. Scripts can also be opened as a document from that prompt.
   CircleBack and paste in Explorer, and the other way round.
 - **Drag** files onto a folder or a column to move them (copy when the target is on
   another drive). Hold **Ctrl** to copy, **Shift** to move. You can also drag files
-  out to Explorer, the desktop or other apps (Windows), and drop files in from them.
+  out to Explorer, Files, the desktop or other apps such as Firefox, and drop files in
+  from them (on Linux, dragging out needs Wayland).
 - **Delete** sends to the Recycle Bin (the Trash on Linux). On a drive that has no
   Trash, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
   asking.

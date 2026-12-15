@@ -644,6 +644,8 @@ dependencies = [
  "serde",
  "trash",
  "vt100",
+ "wayland-backend",
+ "wayland-client",
  "windows",
  "zbus",
  "zip",
