@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "circleback"
-version = "0.17.8"
+version = "0.17.9"
 dependencies = [
  "arboard",
  "clipboard-win",

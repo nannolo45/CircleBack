@@ -867,6 +867,10 @@ pub struct App {
     logo_key: Option<(Look, Color32)>,
     /// In-app drag in progress (platforms without native drag and drop).
     dragging: Option<Vec<PathBuf>>,
+    /// A native drag just ended: Windows kept the mouse release for itself,
+    /// so egui still thinks the button is down. Send it a release so the
+    /// next click and drag work.
+    release_after_drag: bool,
     /// Where things can be dropped, recorded while drawing: folder rows first,
     /// then whole columns. Used on the next frame.
     row_zones: Vec<(Rect, PathBuf)>,
@@ -1398,6 +1402,7 @@ impl App {
             hwnd: None,
             logo_key: None,
             dragging: None,
+            release_after_drag: false,
             row_zones: Vec::new(),
             col_zones: Vec::new(),
             drop_hover: None,
@@ -1672,10 +1677,19 @@ impl App {
                 c.marked.insert(s);
             }
         }
-        if !c.marked.remove(&path) {
+        if c.marked.remove(&path) {
+            // Ctrl+click on a selected item takes it out. The cursor stays on
+            // it (drawn as an outline only) unless that leaves one item or
+            // none: then the one left is the selection, or nothing is.
+            c.selected = match c.marked.len() {
+                0 => None,
+                1 => c.marked.iter().next().cloned(),
+                _ => Some(path.clone()),
+            };
+        } else {
             c.marked.insert(path.clone());
+            c.selected = Some(path.clone());
         }
-        c.selected = Some(path.clone());
         c.anchor = Some(path);
         self.columns.truncate(col + 1);
         self.collapse_single_mark(col);
@@ -2092,7 +2106,10 @@ impl App {
                     // Real OLE drag: works with Explorer, the desktop, other
                     // apps, and back into CircleBack (arrives as a file drop).
                     Some(hwnd) => {
-                        if let Err(e) = shell::drag_out(hwnd, &paths) {
+                        let result = shell::drag_out(hwnd, &paths);
+                        self.release_after_drag = true;
+                        if let Err(e) = result {
+                            crate::crash::log(&format!("drag out of {} item(s) failed: {e}", paths.len()));
                             self.status = Some((format!("Drag failed: {e}"), true));
                         }
                     }
@@ -8191,9 +8208,10 @@ impl App {
                 let e = view.get(pos);
                 let marked = self.columns[i].marked.contains(&e.path);
                 let cursor = view.sel_pos == Some(pos);
-                // Selection mode: the cursor is only an outline, so you can
+                // Selection mode, or a cursor taken out of a multi-selection with
+                // Ctrl+click: the cursor is only an outline, so you can
                 // see which items are really selected.
-                let outline = cursor && self.selection_mode && i == self.active;
+                let outline = cursor && ((self.selection_mode && i == self.active) || (!marked && !self.columns[i].marked.is_empty()));
                 let selected = marked || (cursor && !outline);
                 self.cursor_outline = outline;
                 self.draw_row(ui, i, e, selected, is_active, true, &fields);
@@ -9078,9 +9096,10 @@ impl App {
                 let e = view.get(pos);
                 let marked = self.columns[a].marked.contains(&e.path);
                 let cursor = view.sel_pos == Some(pos);
-                // Selection mode: the cursor is only an outline, so you can
+                // Selection mode, or a cursor taken out of a multi-selection with
+                // Ctrl+click: the cursor is only an outline, so you can
                 // see which items are really selected.
-                let outline = cursor && self.selection_mode && a == self.active;
+                let outline = cursor && ((self.selection_mode && a == self.active) || (!marked && !self.columns[a].marked.is_empty()));
                 let selected = marked || (cursor && !outline);
                 self.cursor_outline = outline;
                 self.draw_row(ui, a, e, selected, true, false, &fields);
@@ -9211,7 +9230,7 @@ impl App {
                     let e = view.get(pos);
                     let marked = self.columns[a].marked.contains(&e.path);
                     let cursor = view.sel_pos == Some(pos);
-                    let outline = cursor && self.selection_mode;
+                    let outline = cursor && (self.selection_mode || (!marked && !self.columns[a].marked.is_empty()));
                     let selected = marked || (cursor && !outline);
                     let tile = Rect::from_min_size(
                         row.min + vec2(8.0 + c as f32 * tile_w, 0.0),
@@ -10869,6 +10888,9 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
+        if self.release_after_drag {
+            ctx.request_repaint();
+        }
         if let Some(t) = self.copy_text.take() {
             ctx.copy_text(t);
         }
@@ -10889,6 +10911,18 @@ impl eframe::App for App {
     /// Tab switches panes in the split view. Take it before egui uses it to
     /// move keyboard focus between widgets.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if std::mem::take(&mut self.release_after_drag) {
+            let pos = self.drop_pointer(ctx).unwrap_or(egui::Pos2::ZERO);
+            raw.events.insert(
+                0,
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::default(),
+                },
+            );
+        }
         // The terminal has the keyboard: everything goes to the shell except
         // the keys that leave it (F4, Alt+arrows).
         if self.term_focus && self.show_term && self.dialog.is_none() && self.palette.is_none() && self.global_bar.is_none() && self.settings.is_none() {

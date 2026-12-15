@@ -86,7 +86,7 @@ Prefer a separate search box? Tick **Separate search box** in **Settings → Top
 | Back / Forward | Ctrl+Left / Ctrl+Right, or the mouse's side buttons |
 | Up one level | Ctrl+Up |
 | Type a path | Ctrl+L (the whole path is selected, so just type) |
-| Select several | Ctrl+click, Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
+| Select several | Ctrl+click (Ctrl+click a selected item to take it out), Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
 Down, Left and Right. Left closes the folder you are in and puts you back on it in
@@ -409,7 +409,7 @@ to skip the question. Scripts can also be opened as a document from that prompt.
   CircleBack and paste in Explorer, and the other way round.
 - **Drag** files onto a folder or a column to move them (copy when the target is on
   another drive). Hold **Ctrl** to copy, **Shift** to move. You can also drag files
-  out to Explorer, the desktop or other apps, and drop files in from them.
+  out to Explorer, the desktop or other apps (Windows), and drop files in from them.
 - **Delete** sends to the Recycle Bin (the Trash on Linux). On a drive that has no
   Trash, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
   asking.
