@@ -73,6 +73,9 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
+    // Keep "Show in folder" from other apps coming to CircleBack.
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(linux::keep_file_manager_service);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CircleBack")
