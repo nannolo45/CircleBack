@@ -392,12 +392,17 @@ in Terminal, Copy path and Properties.
 on Windows and Linux alike. Select one or more and use **Extract to "name"**
 (**Ctrl+E**) to put each into a new folder named after it (an archive that already
 holds one folder of that name isn't nested twice), or **Extract here** (**Alt+E**) to
-put the contents next to the archive. Both are in the right-click menu and the
-Ctrl+K palette. Nothing is overwritten: a name that is taken gets "- Copy". Progress,
+put the contents next to the archive. **Extract to…** (**Ctrl+Shift+X**) opens the
+Extract window: it lists what the archive holds and its unpacked size, and lets you
+type any destination folder (~ is your home; a missing folder is created) or pick
+one with a click (next to the archive, this folder, the other pane, Favorites,
+Home), choose whether to put it in a new folder named after the archive, and
+whether to go there when done. Enter extracts, Esc cancels. All three are in the
+right-click menu and the Ctrl+K palette. Nothing is overwritten: a name that is taken gets "- Copy". Progress,
 pause and cancel are in the operations panel, and **Ctrl+Z** takes the extracted
 files away again. On Linux, while CircleBack is the default file manager, it is also
 the default app for archives, as GNOME Files is: opening a zip from Firefox's
-downloads, or double-clicking one, extracts it into a folder next to it.
+downloads, or double-clicking one, opens the Extract window.
 Password-protected archives and .rar files can't be opened yet.
 
 **Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties
@@ -643,7 +648,7 @@ and maximize buttons on the left or the right.
 | New folder | Ctrl+Shift+N, F7 |
 | Copy path | Ctrl+Shift+C |
 | Properties | Alt+Enter, Ctrl+I |
-| Extract to a folder / extract here | Ctrl+E / Alt+E |
+| Extract to a folder / extract here / Extract window | Ctrl+E / Alt+E / Ctrl+Shift+X |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |
 | Selection mode | Ctrl+M |

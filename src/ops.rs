@@ -347,6 +347,7 @@ impl Worker<'_> {
             p.total_bytes = total;
             p.current = fs::display_name(archive);
         });
+        std::fs::create_dir_all(parent)?;
         let work = fs::unique_dest(parent, &format!(".circleback-extract-{}", std::process::id()));
         std::fs::create_dir(&work)?;
         let mut last = Instant::now();

@@ -44,6 +44,7 @@ pub enum Command {
     Properties,
     ExtractHere,
     ExtractToFolder,
+    ExtractTo,
     Undo,
     ToggleMark,
     MarkAndDown,
@@ -64,7 +65,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 53] = [
+    pub const ALL: [Command; 54] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -101,6 +102,7 @@ impl Command {
         Command::Properties,
         Command::ExtractHere,
         Command::ExtractToFolder,
+        Command::ExtractTo,
         Command::Undo,
         Command::ToggleMark,
         Command::MarkAndDown,
@@ -158,6 +160,7 @@ impl Command {
             Command::Properties => "Properties",
             Command::ExtractHere => "Extract archive here (zip, 7z, tar.gz…)",
             Command::ExtractToFolder => "Extract archive to a folder named after it",
+            Command::ExtractTo => "Extract archive to… (choose where)",
             Command::Undo => "Undo the last file operation",
             Command::ToggleMark => "Select / unselect the item at the cursor",
             Command::MarkAndDown => "Select / unselect and move down",
@@ -195,6 +198,7 @@ impl Command {
                 | Command::Properties
                 | Command::ExtractHere
                 | Command::ExtractToFolder
+                | Command::ExtractTo
                 | Command::Undo
                 | Command::ToggleMark
                 | Command::MarkAndDown
@@ -260,6 +264,7 @@ impl Command {
             Command::Properties => vec![a(K::Enter), c(K::I)],
             Command::ExtractHere => vec![a(K::E)],
             Command::ExtractToFolder => vec![c(K::E)],
+            Command::ExtractTo => vec![cs(K::X)],
             Command::Undo => vec![c(K::Z)],
             Command::ToggleMark => vec![c(K::Space)],
             Command::MarkAndDown => vec![n(K::Insert)],

@@ -29,6 +29,7 @@ use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_gly
 
 #[cfg(target_os = "linux")]
 mod linux_ui;
+mod extract_ui;
 
 /// Accept file:// URIs on the command line too (some launchers pass them).
 fn cli_uri_to_path(p: PathBuf) -> PathBuf {
@@ -574,6 +575,7 @@ enum Dialog {
         script: bool,
         never_ask: bool,
     },
+    Extract(Box<extract_ui::ExtractDlg>),
 }
 
 /// The Properties dialog (Linux; Windows opens the Explorer one).
@@ -800,6 +802,8 @@ enum Action {
     /// Extract the selected archives: `here` puts their contents next to
     /// them, otherwise each goes into a folder named after it.
     Extract { here: bool },
+    /// Open the Extract dialog for the selected archives.
+    ExtractDialog,
     NewTextFile(PathBuf),
     /// Color the selected folders (None clears).
     FolderColor(Option<u8>),
@@ -1573,7 +1577,7 @@ impl App {
         #[cfg(target_os = "linux")]
         std::thread::spawn(crate::linux::adopt_archives_once);
         if extract_arg && let Some(a) = cli_select.clone().filter(|p| crate::archive::is_archive(p)) {
-            app.extract(vec![a], false);
+            app.extract_dialog(vec![a]);
         }
         if cli_select.is_some() {
             app.pending_select = cli_select;
@@ -1833,7 +1837,7 @@ impl App {
         // extract right here instead of starting another window.
         #[cfg(target_os = "linux")]
         if crate::archive::is_archive(path) && crate::linux::extracts_by_default(path) {
-            self.extract(vec![path.to_path_buf()], false);
+            self.extract_dialog(vec![path.to_path_buf()]);
             return;
         }
         if let Err(e) = open::that_detached(path) {
@@ -2233,6 +2237,10 @@ impl App {
                 };
                 let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
                 self.ops.submit(Op::Compress { sources, dest });
+            }
+            Action::ExtractDialog => {
+                let sel = self.selection();
+                self.extract_dialog(sel);
             }
             Action::Extract { here } => {
                 let archives: Vec<PathBuf> = self
@@ -4030,6 +4038,7 @@ impl App {
                     C::Properties => Action::PropertiesOfSelection,
                     C::ExtractHere => Action::Extract { here: true },
                     C::ExtractToFolder => Action::Extract { here: false },
+                    C::ExtractTo => Action::ExtractDialog,
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -5367,6 +5376,7 @@ impl App {
                     let to = if nsel > 1 { "Extract each to its own folder".to_owned() } else { to };
                     add("Selection", "Extract here".into(), k(C::ExtractHere), vec![Action::Extract { here: true }]);
                     add("Selection", to, k(C::ExtractToFolder), vec![Action::Extract { here: false }]);
+                    add("Selection", "Extract to\u{2026} (choose where)".into(), k(C::ExtractTo), vec![Action::ExtractDialog]);
                 }
                 if self.split {
                     add("Selection", "Copy to other pane".into(), k(C::CopyToOther), vec![Action::CopyToOther { mv: false }]);
@@ -8736,6 +8746,10 @@ impl App {
                     self.actions.push(Action::Extract { here: false });
                     ui.close();
                 }
+                if self.menu_item(ui, "Extract to\u{2026}", keymap::Command::ExtractTo).clicked() {
+                    self.actions.push(Action::ExtractDialog);
+                    ui.close();
+                }
             }
             ui.separator();
         }
@@ -9424,6 +9438,7 @@ impl App {
         let mut view_saved: Option<(String, bool, bool)> = None;
         let mut view_renamed: Option<(usize, String)> = None;
         let mut act: Option<Action> = None;
+        let mut extract_go: Option<(Vec<Op>, Option<PathBuf>)> = None;
         egui::Modal::new(Id::unique("dialog"))
             .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
             .show(ctx, |ui| {
@@ -9640,6 +9655,9 @@ impl App {
                 Dialog::Properties(pr) => {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
+                Dialog::Extract(d) => {
+                    extract_go = extract_ui::extract_ui(ui, d, &mut close);
+                }
                 Dialog::ConfirmDelete { paths, no_trash } => {
                     ui.heading("Delete permanently?");
                     ui.add_space(theme::SP_S);
@@ -9685,6 +9703,16 @@ impl App {
         }
         if let Some(a) = act {
             self.actions.push(a);
+        }
+        if let Some((ops, show)) = extract_go {
+            for op in ops {
+                self.ops.submit(op);
+            }
+            if let Some(dir) = show.filter(|d| *d != self.current_dir()) {
+                std::fs::create_dir_all(&dir).ok();
+                self.search = None;
+                self.navigate(&dir, true);
+            }
         }
         if let Some((name, with_folder, startup)) = view_saved {
             let v = self.capture_view(name.clone(), with_folder);
