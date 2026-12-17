@@ -87,6 +87,7 @@ Prefer a separate search box? Tick **Separate search box** in **Settings → Top
 | Up one level | Ctrl+Up |
 | Type a path | Ctrl+L (the whole path is selected, so just type) |
 | Select several | Ctrl+click (Ctrl+click a selected item to take it out), Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
+| Select nothing | Click blank space in a folder (Ctrl or Shift+click keeps the selection) |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
 Down, Left and Right. Left closes the folder you are in and puts you back on it in
@@ -432,6 +433,12 @@ to skip the question. Scripts can also be opened as a document from that prompt.
   another drive). Hold **Ctrl** to copy, **Shift** to move. You can also drag files
   out to Explorer, Files, the desktop or other apps such as Firefox, and drop files in
   from them (on Linux, dragging out needs Wayland).
+- **Spring-loaded tabs and folders:** while dragging, rest on a tab for half a
+  second to switch to it, and rest on a folder to open it. Keep going through as
+  many folders as you like and let go where the files should land. This also works
+  for files dragged in from other apps. After something opens, move the mouse a
+  little before the next folder opens, so nothing opens by itself when the view
+  shifts.
 - **Delete** sends to the Recycle Bin (the Trash on Linux). On a drive that has no
   Trash, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
   asking.
