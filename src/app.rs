@@ -4036,6 +4036,7 @@ impl App {
                     C::NewFolder => Action::NewFolder(dir0.clone()),
                     C::CopyPath => Action::CopySelectedPaths,
                     C::Properties => Action::PropertiesOfSelection,
+                    C::Compress => Action::Compress,
                     C::ExtractHere => Action::Extract { here: true },
                     C::ExtractToFolder => Action::Extract { here: false },
                     C::ExtractTo => Action::ExtractDialog,
@@ -5370,7 +5371,7 @@ impl App {
                 add("Selection", "Delete permanently".into(), k(C::DeletePermanently), vec![Action::Delete { permanent: true }]);
                 add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
                 add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
-                add("Selection", "Compress to ZIP file".into(), String::new(), vec![Action::Compress]);
+                add("Selection", "Compress to ZIP file".into(), k(C::Compress), vec![Action::Compress]);
                 if self.selection().iter().any(|p| !p.is_dir() && crate::archive::is_archive(p)) {
                     let to = format!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(&p));
                     let to = if nsel > 1 { "Extract each to its own folder".to_owned() } else { to };
@@ -8728,7 +8729,7 @@ impl App {
         }
         ui.separator();
         if !at_root {
-            if ui.button("Compress to ZIP file").clicked() {
+            if self.menu_item(ui, "Compress to ZIP file", keymap::Command::Compress).clicked() {
                 self.actions.push(Action::Compress);
                 ui.close();
             }
