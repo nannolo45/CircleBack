@@ -42,6 +42,7 @@ pub enum Command {
     NewFolder,
     CopyPath,
     Properties,
+    Compress,
     ExtractHere,
     ExtractToFolder,
     Undo,
@@ -64,7 +65,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 53] = [
+    pub const ALL: [Command; 54] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -99,6 +100,7 @@ impl Command {
         Command::NewFolder,
         Command::CopyPath,
         Command::Properties,
+        Command::Compress,
         Command::ExtractHere,
         Command::ExtractToFolder,
         Command::Undo,
@@ -156,6 +158,7 @@ impl Command {
             Command::NewFolder => "New folder",
             Command::CopyPath => "Copy path",
             Command::Properties => "Properties",
+            Command::Compress => "Compress the selection to a ZIP file",
             Command::ExtractHere => "Extract archive here (zip, 7z, tar.gz…)",
             Command::ExtractToFolder => "Extract archive to a folder named after it",
             Command::Undo => "Undo the last file operation",
@@ -193,6 +196,7 @@ impl Command {
                 | Command::NewFolder
                 | Command::CopyPath
                 | Command::Properties
+                | Command::Compress
                 | Command::ExtractHere
                 | Command::ExtractToFolder
                 | Command::Undo
@@ -258,6 +262,7 @@ impl Command {
             Command::NewFolder => vec![cs(K::N), n(K::F7)],
             Command::CopyPath => vec![cs(K::C)],
             Command::Properties => vec![a(K::Enter), c(K::I)],
+            Command::Compress => vec![a(K::Z)],
             Command::ExtractHere => vec![a(K::E)],
             Command::ExtractToFolder => vec![c(K::E)],
             Command::Undo => vec![c(K::Z)],

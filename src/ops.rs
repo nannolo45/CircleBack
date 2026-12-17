@@ -570,16 +570,13 @@ impl Worker<'_> {
             }
             Op::Compress { sources, dest } => {
                 undo_label = format!("compress to {}", fs::display_name(&dest));
-                self.update(|p| p.current = fs::display_name(&dest));
-                match zip_paths(&sources, &dest) {
-                    Ok(()) => {
-                        steps.push(UndoStep::Remove(dest.clone()));
-                        select = Some(dest);
+                match self.compress(&sources, &dest) {
+                    Ok(made) => {
+                        undo_label = format!("compress to {}", fs::display_name(&made));
+                        steps.push(UndoStep::Remove(made.clone()));
+                        select = Some(made);
                     }
-                    Err(e) => {
-                        let _ = std::fs::remove_file(&dest);
-                        errors.push(e.to_string());
-                    }
+                    Err(e) => errors.push(e.to_string()),
                 }
             }
             Op::Extract { archive, parent, here } => {
@@ -638,7 +635,11 @@ impl Worker<'_> {
             }
         } else if cancelled && errors.len() == 1 {
             OpResult {
-                message: format!("{summary}: cancelled (what was done can be undone)"),
+                message: if undo.is_some() {
+                    format!("{summary}: cancelled (what was done can be undone)")
+                } else {
+                    format!("{summary}: cancelled, nothing was changed")
+                },
                 is_error: false,
                 select,
                 undo,
@@ -1020,52 +1021,157 @@ fn same_ignoring_case(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-/// Writes a zip with each source at the top level (folders recursively).
-fn zip_paths(sources: &[PathBuf], dest: &std::path::Path) -> zip::result::ZipResult<()> {
-    use std::io::Write;
-    use zip::write::SimpleFileOptions;
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dest)?;
-    let mut w = zip::ZipWriter::new(std::io::BufWriter::new(file));
-    let opts = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(true);
+/// One thing to put in a zip: its path on disk and its name inside the zip.
+struct ZipItem {
+    path: PathBuf,
+    name: String,
+    meta: std::fs::Metadata,
+}
+
+/// Everything below `sources`, parents before their contents, each folder's
+/// entries sorted by name. Symbolic links are kept as links on Linux and left
+/// out on Windows (Explorer would follow them, possibly in a loop).
+fn zip_items(sources: &[PathBuf], mut check: impl FnMut(usize, u64) -> std::io::Result<()>) -> std::io::Result<Vec<ZipItem>> {
+    let mut out = Vec::new();
+    let mut bytes = 0u64;
     let mut stack: Vec<(PathBuf, String)> = sources
         .iter()
-        .map(|s| {
-            let name = s
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            (s.clone(), name)
-        })
+        .rev()
+        .map(|s| (s.clone(), s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
         .collect();
-    let mut buf = vec![0u8; 256 * 1024];
     while let Some((path, name)) = stack.pop() {
         let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() && cfg!(windows) {
+            continue;
+        }
         if meta.is_dir() {
-            w.add_directory(format!("{name}/"), opts)?;
-            for e in std::fs::read_dir(&path)? {
-                let e = e?;
-                let child = format!("{name}/{}", e.file_name().to_string_lossy());
-                stack.push((e.path(), child));
-            }
+            let mut kids: Vec<(PathBuf, String)> = std::fs::read_dir(&path)?
+                .filter_map(|e| e.ok())
+                .map(|e| (e.path(), format!("{name}/{}", e.file_name().to_string_lossy())))
+                .collect();
+            kids.sort_by(|a, b| b.1.to_lowercase().cmp(&a.1.to_lowercase()));
+            stack.extend(kids);
         } else if meta.is_file() {
-            w.start_file(name, opts)?;
-            let mut f = std::fs::File::open(&path)?;
-            loop {
-                let n = std::io::Read::read(&mut f, &mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                w.write_all(&buf[..n])?;
-            }
+            bytes += meta.len();
+        } else if !meta.file_type().is_symlink() {
+            continue; // sockets, devices, pipes
+        }
+        out.push(ZipItem { path, name, meta });
+        if out.len() % 256 == 0 {
+            check(out.len(), bytes)?;
         }
     }
-    w.finish()?.flush()?;
-    Ok(())
+    Ok(out)
+}
+
+/// The zip timestamp (local time, 2-second steps) for a file time.
+fn zip_time(t: std::time::SystemTime) -> Option<zip::DateTime> {
+    let ts = jiff::Timestamp::try_from(t).ok()?;
+    let dt = jiff::tz::TimeZone::system().to_datetime(ts);
+    zip::DateTime::from_date_and_time(
+        dt.year().try_into().ok()?,
+        dt.month() as u8,
+        dt.day() as u8,
+        dt.hour() as u8,
+        dt.minute() as u8,
+        dt.second() as u8,
+    )
+    .ok()
+}
+
+impl Worker<'_> {
+    /// Zip `sources` (each at the top level, folders with all they hold)
+    /// into a hidden file next to `dest`, then give it its name, so a failed
+    /// or cancelled job leaves nothing behind. Never replaces an existing
+    /// file: if `dest` was taken meanwhile, the zip gets a free name.
+    fn compress(&self, sources: &[PathBuf], dest: &Path) -> std::io::Result<PathBuf> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let parent = dest.parent().ok_or_else(|| std::io::Error::other("no folder for the zip"))?;
+        let name = fs::display_name(dest);
+        self.update(|p| {
+            p.scanning = true;
+            p.current = name.clone();
+        });
+        let items = zip_items(sources, |n, bytes| {
+            self.update(|p| {
+                p.total_items = n as u64;
+                p.total_bytes = bytes;
+            });
+            self.checkpoint()
+        })?;
+        let total: u64 = items.iter().filter(|i| i.meta.is_file()).map(|i| i.meta.len()).sum();
+        self.update(|p| {
+            p.scanning = false;
+            p.total_items = items.len() as u64;
+            p.total_bytes = total;
+        });
+        let part = fs::unique_dest(parent, &format!(".circleback-zip-{}.part", std::process::id()));
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        let r = (|| {
+            let mut w = zip::ZipWriter::new(std::io::BufWriter::with_capacity(1 << 16, file));
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut done = 0u64;
+            let mut last = Instant::now();
+            for (k, it) in items.iter().enumerate() {
+                self.checkpoint()?;
+                let mut opts = SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated)
+                    .large_file(it.meta.len() >= u32::MAX as u64);
+                if let Some(t) = it.meta.modified().ok().and_then(zip_time) {
+                    opts = opts.last_modified_time(t);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    opts = opts.unix_permissions(it.meta.permissions().mode() & 0o7777);
+                }
+                if it.meta.file_type().is_symlink() {
+                    let target = std::fs::read_link(&it.path)?;
+                    w.add_symlink(it.name.clone(), target.to_string_lossy(), opts)?;
+                } else if it.meta.is_dir() {
+                    w.add_directory(format!("{}/", it.name), opts)?;
+                } else {
+                    w.start_file(it.name.clone(), opts)?;
+                    let mut f = std::fs::File::open(&it.path)?;
+                    loop {
+                        let n = std::io::Read::read(&mut f, &mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        w.write_all(&buf[..n])?;
+                        done += n as u64;
+                        if last.elapsed() >= Duration::from_millis(50) {
+                            last = Instant::now();
+                            self.checkpoint()?;
+                            let cur = it.name.rsplit('/').next().unwrap_or(&it.name).to_owned();
+                            self.update(|p| {
+                                p.done_bytes = done.min(total);
+                                p.done_items = k as u64;
+                                p.current = cur;
+                            });
+                        }
+                    }
+                }
+            }
+            w.finish().map_err(std::io::Error::other)?.flush()?;
+            self.update(|p| {
+                p.done_bytes = total;
+                p.done_items = items.len() as u64;
+            });
+            Ok::<_, std::io::Error>(())
+        })();
+        if let Err(e) = r {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        let dest = fs::unique_dest(parent, &name);
+        if let Err(e) = std::fs::rename(&part, &dest) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        Ok(dest)
+    }
 }
 
 #[cfg(test)]
@@ -1165,6 +1271,48 @@ mod tests {
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("b/p.txt")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(dir.join("b/q.txt")).unwrap(), "old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zip_keeps_times_modes_links_and_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("cb-zip2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/deep")).unwrap();
+        std::fs::write(dir.join("a/deep/run.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "bee").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        std::fs::File::options().write(true).open(dir.join("b.txt")).unwrap().set_modified(old).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join("a/deep/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::symlink("deep/run.sh", dir.join("a/link")).unwrap();
+        }
+        // The name is taken by the time the zip is done: it gets another.
+        std::fs::write(dir.join("Archive.zip"), "keep me").unwrap();
+        let r = run(Op::Compress { sources: vec![dir.join("a"), dir.join("b.txt")], dest: dir.join("Archive.zip") });
+        assert!(!r.is_error, "{}", r.message);
+        let made = r.select.clone().unwrap();
+        assert_ne!(made, dir.join("Archive.zip"));
+        assert_eq!(std::fs::read_to_string(dir.join("Archive.zip")).unwrap(), "keep me");
+        assert!(!std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+        let out = dir.join("out");
+        std::fs::create_dir(&out).unwrap();
+        crate::archive::extract(&made, &out, &mut |_, _| Ok(())).unwrap();
+        assert_eq!(std::fs::read_to_string(out.join("b.txt")).unwrap(), "bee");
+        assert_eq!(std::fs::metadata(out.join("b.txt")).unwrap().modified().unwrap(), old);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(out.join("a/deep/run.sh")).unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(std::fs::read_link(out.join("a/link")).unwrap(), Path::new("deep/run.sh"));
+        }
+        // Undo takes the new zip away and leaves the old file alone.
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert!(!made.exists());
+        assert!(dir.join("Archive.zip").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
