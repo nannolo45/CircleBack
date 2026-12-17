@@ -50,10 +50,12 @@ pub enum Op {
         sources: Vec<PathBuf>,
         dest: PathBuf,
     },
-    /// Unzip `archive` into the new folder `dest_dir`.
+    /// Unpack `archive` into the folder `parent`: its top-level items side by
+    /// side (`here`), or inside a new folder named after the archive.
     Extract {
         archive: PathBuf,
-        dest_dir: PathBuf,
+        parent: PathBuf,
+        here: bool,
     },
     /// Reverse an earlier operation.
     Undo(UndoEntry),
@@ -76,7 +78,7 @@ impl Op {
             Op::NewFolder { .. } => "Creating folder".to_owned(),
             Op::NewFile { .. } => "Creating file".to_owned(),
             Op::Compress { sources, .. } => format!("Compressing {}", n(sources.len())),
-            Op::Extract { .. } => "Extracting".to_owned(),
+            Op::Extract { archive, .. } => format!("Extracting {}", fs::display_name(archive)),
             Op::Undo(u) => format!("Undoing: {}", u.label),
         }
     }
@@ -336,6 +338,69 @@ impl Worker<'_> {
         }
     }
 
+    /// Unpack into a hidden work folder next to the result, then move the
+    /// contents into place, so a failed or cancelled job leaves nothing
+    /// half-written behind. Returns what was created.
+    fn extract(&self, archive: &Path, parent: &Path, here: bool) -> std::io::Result<Vec<PathBuf>> {
+        let total = std::fs::metadata(archive).map(|m| m.len()).unwrap_or(0);
+        self.update(|p| {
+            p.total_bytes = total;
+            p.current = fs::display_name(archive);
+        });
+        let work = fs::unique_dest(parent, &format!(".circleback-extract-{}", std::process::id()));
+        std::fs::create_dir(&work)?;
+        let mut last = Instant::now();
+        let r = crate::archive::extract(archive, &work, &mut |name, done| {
+            self.checkpoint()?;
+            if last.elapsed() >= Duration::from_millis(50) {
+                last = Instant::now();
+                let name = name.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(name).to_owned();
+                self.update(|p| {
+                    p.done_bytes = done.min(total);
+                    p.current = name;
+                });
+            }
+            Ok(())
+        });
+        if let Err(e) = r {
+            let _ = std::fs::remove_dir_all(&work);
+            return Err(e);
+        }
+        self.update(|p| p.done_bytes = total);
+        let tops: Vec<PathBuf> = std::fs::read_dir(&work)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        let stem = crate::archive::stem(archive);
+        let stem = if stem.is_empty() { "Extracted".to_owned() } else { stem };
+        let mut made = Vec::new();
+        let result = (|| {
+            if here {
+                for t in &tops {
+                    let name = t.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let dst = fs::unique_dest(parent, &name);
+                    std::fs::rename(t, &dst)?;
+                    made.push(dst);
+                }
+            } else if let [only] = tops.as_slice()
+                && only.is_dir()
+                && only.file_name().is_some_and(|n| n.to_string_lossy() == stem)
+            {
+                // The archive already holds one folder named like it: no
+                // need to put it inside another folder of the same name.
+                let dst = fs::unique_dest(parent, &stem);
+                std::fs::rename(only, &dst)?;
+                made.push(dst);
+            } else {
+                let dst = fs::unique_dest(parent, &stem);
+                std::fs::rename(&work, &dst)?;
+                made.push(dst);
+            }
+            Ok::<_, std::io::Error>(())
+        })();
+        let _ = std::fs::remove_dir_all(&work);
+        result.map(|()| made)
+    }
+
     fn cancelled(&self) -> bool {
         self.ctrl.cancel.load(Ordering::Relaxed)
     }
@@ -517,17 +582,12 @@ impl Worker<'_> {
                     }
                 }
             }
-            Op::Extract { archive, dest_dir } => {
+            Op::Extract { archive, parent, here } => {
                 undo_label = format!("extract of {}", fs::display_name(&archive));
-                self.update(|p| p.current = fs::display_name(&archive));
-                let r = std::fs::File::open(&archive)
-                    .map_err(zip::result::ZipError::Io)
-                    .and_then(zip::ZipArchive::new)
-                    .and_then(|mut z| z.extract(&dest_dir));
-                match r {
-                    Ok(()) => {
-                        steps.push(UndoStep::Remove(dest_dir.clone()));
-                        select = Some(dest_dir);
+                match self.extract(&archive, &parent, here) {
+                    Ok(made) => {
+                        select = made.first().cloned();
+                        steps.extend(made.into_iter().map(UndoStep::Remove));
                     }
                     Err(e) => errors.push(e.to_string()),
                 }
@@ -1118,10 +1178,32 @@ mod tests {
         let z = dir.join("out.zip");
         let r = run(Op::Compress { sources: vec![dir.join("src")], dest: z.clone() });
         assert!(!r.is_error, "{}", r.message);
-        let r = run(Op::Extract { archive: z, dest_dir: dir.join("x") });
+        // One folder "src" inside "out.zip": to folder makes out/src.
+        let r = run(Op::Extract { archive: z.clone(), parent: dir.clone(), here: false });
         assert!(r.undo.is_some());
         assert!(!r.is_error, "{}", r.message);
-        assert_eq!(std::fs::read_to_string(dir.join("x/src/sub/b.txt")).unwrap(), "world");
+        assert_eq!(std::fs::read_to_string(dir.join("out/src/sub/b.txt")).unwrap(), "world");
+        // Here: "src" exists already, so the copy gets a new name.
+        let r = run(Op::Extract { archive: z.clone(), parent: dir.clone(), here: true });
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(r.select.as_deref(), Some(dir.join("src - Copy").as_path()));
+        assert_eq!(std::fs::read_to_string(dir.join("src - Copy/a.txt")).unwrap(), "hello");
+        // No work folder is left behind.
+        assert!(!std::fs::read_dir(&dir).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".circleback-extract")));
+        // An archive holding a folder named like itself is not nested twice.
+        let z2 = dir.join("src.zip");
+        let r = run(Op::Compress { sources: vec![dir.join("src")], dest: z2.clone() });
+        assert!(!r.is_error, "{}", r.message);
+        let x = dir.join("x");
+        std::fs::create_dir(&x).unwrap();
+        std::fs::rename(&z2, x.join("src.zip")).unwrap();
+        let r = run(Op::Extract { archive: x.join("src.zip"), parent: x.clone(), here: false });
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(x.join("src/sub/b.txt")).unwrap(), "world");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

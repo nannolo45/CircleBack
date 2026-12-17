@@ -797,7 +797,9 @@ enum Action {
     OpenTerminal(PathBuf),
     /// Zip the selection into a new archive next to it.
     Compress,
-    Extract(PathBuf),
+    /// Extract the selected archives: `here` puts their contents next to
+    /// them, otherwise each goes into a folder named after it.
+    Extract { here: bool },
     NewTextFile(PathBuf),
     /// Color the selected folders (None clears).
     FolderColor(Option<u8>),
@@ -1357,8 +1359,11 @@ impl App {
             .default_view
             .as_ref()
             .and_then(|n| persisted.views.iter().position(|v| &v.name == n));
+        // `circleback --extract <archive>` (the default app for archives on
+        // Linux): open its folder and extract it into a new folder there.
+        let extract_arg = std::env::args().nth(1).as_deref() == Some("--extract");
         let cli_dir = std::env::args_os()
-            .nth(1)
+            .nth(if extract_arg { 2 } else { 1 })
             .map(|a| {
                 // "C:\" quoted by the shell arrives as C:" ; repair it.
                 let t = a.to_string_lossy().trim().trim_end_matches('"').to_owned();
@@ -1564,6 +1569,11 @@ impl App {
                 .filter(|d| d.is_dir())
                 .unwrap_or_else(|| app.current_dir());
             app.open_split(&dir);
+        }
+        #[cfg(target_os = "linux")]
+        std::thread::spawn(crate::linux::adopt_archives_once);
+        if extract_arg && let Some(a) = cli_select.clone().filter(|p| crate::archive::is_archive(p)) {
+            app.extract(vec![a], false);
         }
         if cli_select.is_some() {
             app.pending_select = cli_select;
@@ -1819,8 +1829,29 @@ impl App {
             }
             return;
         }
+        // Archives whose default app is CircleBack's own "Extract" entry:
+        // extract right here instead of starting another window.
+        #[cfg(target_os = "linux")]
+        if crate::archive::is_archive(path) && crate::linux::extracts_by_default(path) {
+            self.extract(vec![path.to_path_buf()], false);
+            return;
+        }
         if let Err(e) = open::that_detached(path) {
             self.status = Some((format!("Could not open {}: {e}", path.display()), true));
+        }
+    }
+
+    /// Extract each archive next to itself (see [`Op::Extract`]).
+    fn extract(&mut self, archives: Vec<PathBuf>, here: bool) {
+        if archives.is_empty() {
+            self.status = Some(("Select a zip, 7z or tar archive to extract".to_owned(), true));
+            return;
+        }
+        for archive in archives {
+            let Some(parent) = archive.parent().map(Path::to_path_buf) else {
+                continue;
+            };
+            self.ops.submit(Op::Extract { archive, parent, here });
         }
     }
 
@@ -2203,16 +2234,13 @@ impl App {
                 let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
                 self.ops.submit(Op::Compress { sources, dest });
             }
-            Action::Extract(archive) => {
-                let Some(dir) = archive.parent().map(Path::to_path_buf) else {
-                    return;
-                };
-                let stem = archive
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Extracted".to_owned());
-                let dest_dir = fs::unique_dest(&dir, &stem);
-                self.ops.submit(Op::Extract { archive, dest_dir });
+            Action::Extract { here } => {
+                let archives: Vec<PathBuf> = self
+                    .selection()
+                    .into_iter()
+                    .filter(|p| !p.is_dir() && crate::archive::is_archive(p))
+                    .collect();
+                self.extract(archives, here);
             }
             Action::NewTextFile(dir) => {
                 if !(fs::is_root(&dir) && cfg!(windows)) {
@@ -4000,6 +4028,8 @@ impl App {
                     C::NewFolder => Action::NewFolder(dir0.clone()),
                     C::CopyPath => Action::CopySelectedPaths,
                     C::Properties => Action::PropertiesOfSelection,
+                    C::ExtractHere => Action::Extract { here: true },
+                    C::ExtractToFolder => Action::Extract { here: false },
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -5332,8 +5362,11 @@ impl App {
                 add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
                 add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
                 add("Selection", "Compress to ZIP file".into(), String::new(), vec![Action::Compress]);
-                if !e.is_dir && e.name.to_lowercase().ends_with(".zip") {
-                    add("Selection", "Extract here".into(), String::new(), vec![Action::Extract(p.clone())]);
+                if self.selection().iter().any(|p| !p.is_dir() && crate::archive::is_archive(p)) {
+                    let to = format!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(&p));
+                    let to = if nsel > 1 { "Extract each to its own folder".to_owned() } else { to };
+                    add("Selection", "Extract here".into(), k(C::ExtractHere), vec![Action::Extract { here: true }]);
+                    add("Selection", to, k(C::ExtractToFolder), vec![Action::Extract { here: false }]);
                 }
                 if self.split {
                     add("Selection", "Copy to other pane".into(), k(C::CopyToOther), vec![Action::CopyToOther { mv: false }]);
@@ -8689,13 +8722,20 @@ impl App {
                 self.actions.push(Action::Compress);
                 ui.close();
             }
-            let is_zip = !is_dir
-                && path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-            if is_zip && ui.button("Extract here").clicked() {
-                self.actions.push(Action::Extract(path.to_path_buf()));
-                ui.close();
+            if !is_dir && crate::archive::is_archive(path) {
+                if self.menu_item(ui, "Extract here", keymap::Command::ExtractHere).clicked() {
+                    self.actions.push(Action::Extract { here: true });
+                    ui.close();
+                }
+                let label = if self.selection().len() > 1 {
+                    "Extract each to its own folder".to_owned()
+                } else {
+                    format!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(path))
+                };
+                if self.menu_item(ui, &label, keymap::Command::ExtractToFolder).clicked() {
+                    self.actions.push(Action::Extract { here: false });
+                    ui.close();
+                }
             }
             ui.separator();
         }
