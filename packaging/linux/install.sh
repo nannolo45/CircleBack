@@ -13,7 +13,7 @@ provider="$data/gnome-shell/search-providers/$id.search-provider.ini"
 service="$data/dbus-1/services/$id.SearchProvider.service"
 
 if [ "$1" = "--remove" ]; then
-    rm -f "$bin/circleback" "$apps/$id.desktop" "$icons/$id.svg" "$provider" "$service"
+    rm -f "$bin/circleback" "$apps/$id.desktop" "$apps/$id.Extract.desktop" "$icons/$id.svg" "$provider" "$service"
     echo "CircleBack removed."
     exit 0
 fi
@@ -22,6 +22,7 @@ mkdir -p "$bin" "$apps" "$icons"
 install -m 755 "$here/circleback" "$bin/circleback"
 install -m 644 "$here/$id.svg" "$icons/$id.svg"
 sed "s|^Exec=circleback|Exec=$bin/circleback|" "$here/$id.desktop" > "$apps/$id.desktop"
+sed "s|^Exec=circleback|Exec=$bin/circleback|" "$here/$id.Extract.desktop" > "$apps/$id.Extract.desktop"
 # CircleBack in the Activities search (takes effect after logging in again).
 mkdir -p "$(dirname "$provider")" "$(dirname "$service")"
 install -m 644 "$here/$id.search-provider.ini" "$provider"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Extract with CircleBack
+Comment=Extract the archive into a folder next to it
+Exec=circleback --extract %f
+Icon=io.github.nannolo45.CircleBack
+Terminal=false
+NoDisplay=true
+MimeType=application/zip;application/vnd.comicbook+zip;application/x-7z-compressed;application/x-tar;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-bzip-compressed-tar;application/x-zstd-compressed-tar;application/gzip;application/x-xz;application/x-bzip2;application/x-bzip;application/zstd;
+StartupNotify=true
+StartupWMClass=io.github.nannolo45.CircleBack

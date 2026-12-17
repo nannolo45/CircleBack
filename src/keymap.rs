@@ -42,6 +42,8 @@ pub enum Command {
     NewFolder,
     CopyPath,
     Properties,
+    ExtractHere,
+    ExtractToFolder,
     Undo,
     ToggleMark,
     MarkAndDown,
@@ -62,7 +64,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 51] = [
+    pub const ALL: [Command; 53] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -97,6 +99,8 @@ impl Command {
         Command::NewFolder,
         Command::CopyPath,
         Command::Properties,
+        Command::ExtractHere,
+        Command::ExtractToFolder,
         Command::Undo,
         Command::ToggleMark,
         Command::MarkAndDown,
@@ -152,6 +156,8 @@ impl Command {
             Command::NewFolder => "New folder",
             Command::CopyPath => "Copy path",
             Command::Properties => "Properties",
+            Command::ExtractHere => "Extract archive here (zip, 7z, tar.gz…)",
+            Command::ExtractToFolder => "Extract archive to a folder named after it",
             Command::Undo => "Undo the last file operation",
             Command::ToggleMark => "Select / unselect the item at the cursor",
             Command::MarkAndDown => "Select / unselect and move down",
@@ -187,6 +193,8 @@ impl Command {
                 | Command::NewFolder
                 | Command::CopyPath
                 | Command::Properties
+                | Command::ExtractHere
+                | Command::ExtractToFolder
                 | Command::Undo
                 | Command::ToggleMark
                 | Command::MarkAndDown
@@ -250,6 +258,8 @@ impl Command {
             Command::NewFolder => vec![cs(K::N), n(K::F7)],
             Command::CopyPath => vec![cs(K::C)],
             Command::Properties => vec![a(K::Enter), c(K::I)],
+            Command::ExtractHere => vec![a(K::E)],
+            Command::ExtractToFolder => vec![c(K::E)],
             Command::Undo => vec![c(K::Z)],
             Command::ToggleMark => vec![c(K::Space)],
             Command::MarkAndDown => vec![n(K::Insert)],
@@ -345,12 +355,20 @@ impl Shortcut {
             }
             true
         });
-        if hit && self.key == Key::Space && !self.ctrl && !self.alt {
-            // Space also arrives as typed text; drop it too.
+        // Space, and letters with Alt (Linux), also arrive as typed text;
+        // drop that too, or it lands in the filter box.
+        let typed = if self.key == Key::Space && !self.ctrl && !self.alt {
+            Some(" ".to_owned())
+        } else if self.alt && !self.ctrl && self.key.name().chars().count() == 1 {
+            Some(self.key.name().to_lowercase())
+        } else {
+            None
+        };
+        if hit && let Some(typed) = typed {
             if let Some(k) = i
                 .events
                 .iter()
-                .position(|e| matches!(e, egui::Event::Text(t) if t == " "))
+                .position(|e| matches!(e, egui::Event::Text(t) if t.to_lowercase() == typed))
             {
                 i.events.remove(k);
             }
