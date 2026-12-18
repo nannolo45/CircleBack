@@ -548,6 +548,7 @@ fn owner_window() -> isize {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn helper_steps_round_trip() {
         let dir = std::env::temp_dir().join(format!("cb-elev-{}", std::process::id()));
