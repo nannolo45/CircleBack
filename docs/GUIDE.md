@@ -318,7 +318,7 @@ it, **Esc** closes the search tab. Typing more refines the search. Turn off
 
 **Search everywhere:** press **Ctrl+Shift+F**. A large search bar opens over the
 window and shows the best results while you type, searching your own folders first
-and then every drive. The chips under it add quick filters (Folders, Documents,
+and then every drive. The chips under it add quick filters (Folders, Files, Documents,
 Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
 **Up / Down** choose, **Enter** shows the item in its folder in a new tab,
 **Ctrl+Enter** opens it, **Shift+Enter** opens all the results in a tab (with sorting

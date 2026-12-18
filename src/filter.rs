@@ -126,7 +126,8 @@ fn parse_token(tok: &str) -> Option<Term> {
         )),
         "type" | "kind" => {
             let v = v.to_lowercase();
-            TYPES.iter().any(|(n, _)| *n == v).then_some(Term::Type(v))
+            (matches!(v.as_str(), "folder" | "dir" | "file") || TYPES.iter().any(|(n, _)| *n == v))
+                .then_some(Term::Type(v))
         }
         "size" => {
             let (cmp, rest) = if let Some(r) = v.strip_prefix(">=") {
@@ -264,6 +265,16 @@ mod tests {
             created: None,
             hidden: false,
         }
+    }
+
+    #[test]
+    fn folders_or_files_only() {
+        let f = Filter::parse("type:folder ");
+        assert!(f.matches(&entry("Projects", 0, true)));
+        assert!(!f.matches(&entry("a.txt", 3, false)));
+        let f = Filter::parse("type:file");
+        assert!(!f.matches(&entry("Projects", 0, true)));
+        assert!(f.matches(&entry("a.txt", 3, false)));
     }
 
     #[test]

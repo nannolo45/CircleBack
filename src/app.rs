@@ -1155,8 +1155,9 @@ struct GlobalBar {
 }
 
 /// Quick filters shown as chips under the global search bar.
-const SEARCH_CHIPS: [(&str, &str); 7] = [
+const SEARCH_CHIPS: [(&str, &str); 8] = [
     ("Folders", "type:folder"),
+    ("Files", "type:file"),
     ("Documents", "type:doc"),
     ("Images", "type:image"),
     ("Music", "type:audio"),
@@ -6330,6 +6331,12 @@ impl App {
                 );
                 if std::mem::take(&mut b.focus) {
                     te.request_focus();
+                    // After a chip click, type after what is there.
+                    let qid = Id::unique("global_query");
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), qid).unwrap_or_default();
+                    let end = b.query.chars().count();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(end))));
+                    state.store(ui.ctx(), qid);
                 }
                 if te.changed() {
                     b.changed = Some(std::time::Instant::now());
@@ -6342,6 +6349,17 @@ impl App {
                         let on = b.query.split_whitespace().any(|w| w.eq_ignore_ascii_case(token));
                         if chip(ui, &pal, label, on).on_hover_text(token).clicked() {
                             b.query = toggle_token(&b.query, token);
+                            // Folders and Files exclude each other.
+                            let other = match token {
+                                "type:folder" => Some("type:file"),
+                                "type:file" => Some("type:folder"),
+                                _ => None,
+                            };
+                            if let Some(o) = other.filter(|_| !on) {
+                                if b.query.split_whitespace().any(|w| w.eq_ignore_ascii_case(o)) {
+                                    b.query = toggle_token(&b.query, o);
+                                }
+                            }
                             b.changed = Some(std::time::Instant::now());
                             b.focus = true;
                         }
