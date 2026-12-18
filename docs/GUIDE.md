@@ -403,7 +403,10 @@ on Windows and Linux alike. Select one or more and use **Extract to "name"**
 holds one folder of that name isn't nested twice), or **Extract here** (**Alt+E**) to
 put the contents next to the archive. **Extract to…** (**Ctrl+Shift+X**) opens the
 Extract window: it lists what the archive holds and its unpacked size, and lets you
-type any destination folder (~ is your home; a missing folder is created) or pick
+type any destination folder (~ is your home; a missing folder is created), click
+the box or **Browse…** to pick one from a folder list (click a folder to open it,
+Up one level to go back; in the box, Up/Down choose a folder and Tab or Enter
+opens it, typing filters the list), or pick
 one with a click (next to the archive, this folder, the other pane, Favorites,
 Home), choose whether to put it in a new folder named after the archive, and
 whether to go there when done. Enter extracts, Esc cancels. All three are in the

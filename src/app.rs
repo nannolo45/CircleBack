@@ -11273,6 +11273,28 @@ impl eframe::App for App {
             }
             return;
         }
+        // Tab opens a folder in the Extract window's picker.
+        if let Some(Dialog::Extract(d)) = self.dialog.as_mut()
+            && d.field_focused
+        {
+            raw.events.retain(|e| match e {
+                egui::Event::Key { key: Key::Tab, modifiers, pressed, .. } if modifiers.is_none() => {
+                    if *pressed {
+                        d.tab = true;
+                    }
+                    false
+                }
+                // Up/Down would move the focus out of the path box.
+                egui::Event::Key { key: k @ (Key::ArrowDown | Key::ArrowUp), modifiers, pressed, .. } if modifiers.is_none() => {
+                    if *pressed {
+                        d.step += if *k == Key::ArrowDown { 1 } else { -1 };
+                    }
+                    false
+                }
+                _ => true,
+            });
+            return;
+        }
         // Tab completes in the address bar instead of moving the focus.
         if self.path_edit.is_some() {
             raw.events.retain(|e| match e {
