@@ -63,6 +63,14 @@ fn main() -> eframe::Result {
     }
     // An older CircleBack.exe set aside when this one replaced it.
     std::thread::spawn(elevate::clean_set_aside);
+    // `CircleBack.exe --uninstall-cleanup`: run by the uninstaller before it
+    // deletes the exe. Folders go back to File Explorer, quietly.
+    if std::env::args().nth(1).as_deref() == Some("--uninstall-cleanup") {
+        if default_fm::is_registered() {
+            let _ = default_fm::disable();
+        }
+        return Ok(());
+    }
     // `CircleBack.exe --restore-explorer`: give folders back to File
     // Explorer without opening the window (a way out if CircleBack can't
     // start, or was moved while it was the default file manager).

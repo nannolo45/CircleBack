@@ -123,8 +123,18 @@ in CircleBack instead of File Explorer** (per user, no admin rights; untick to u
 
 ## Download
 
-Grab `circleback.exe` from the [Releases](../../releases) page. To publish a new
-release, run the **release** workflow from the Actions tab (or push a `v*` tag).
+Grab **`CircleBack-Setup-<version>.exe`** from the [Releases](../../releases) page and
+run it. Setup installs CircleBack just for you (`%LOCALAPPDATA%\Programs\CircleBack`, no
+administrator rights) or for everyone (Program Files), adds it to the Start menu and to
+**Settings → Apps** (to uninstall), and adds it under **Open with** for .zip, .7z and
+.tar archives. To update, run a newer Setup: it finds the installed copy, closes
+CircleBack if it's open, replaces it and starts it again; settings are kept. Silent
+update: `CircleBack-Setup-<version>.exe /S`.
+
+The plain `circleback.exe` (also in a zip) still runs without installing.
+
+To publish a new release, run the **release** workflow from the Actions tab (or push
+a `v*` tag).
 
 ### Linux (Fedora / GNOME)
 
@@ -158,6 +168,12 @@ Cross-compiling for Windows from Linux:
 rustup target add x86_64-pc-windows-gnu
 sudo apt install mingw-w64
 cargo build --release --target x86_64-pc-windows-gnu
+```
+
+The Windows installer (needs NSIS 3: `sudo apt install nsis`, or NSIS on Windows):
+
+```sh
+packaging/windows/build-installer.sh   # dist/CircleBack-Setup-<version>.exe
 ```
 
 Every push to `main` is built on Windows and Linux by GitHub Actions, and the `.exe` is

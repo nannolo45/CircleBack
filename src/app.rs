@@ -10302,6 +10302,16 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
 fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>) {
     use crate::install;
     set_heading(ui, "Install");
+    if let Some(dir) = install::installer_dir() {
+        ui.label(format!("Installed with CircleBack Setup in {}.", dir.display()));
+        set_hint(
+            ui,
+            pal,
+            "To update, run the setup of a newer version: it closes CircleBack, replaces it \
+             and keeps your settings. To remove CircleBack, use Windows Settings > Apps.",
+        );
+        return;
+    }
     let installed = install::is_installed_copy();
     let has_lnk = install::has_shortcut();
     if installed && has_lnk {
