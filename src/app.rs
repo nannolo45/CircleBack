@@ -10882,6 +10882,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         if self.hwnd.is_none() {
             self.hwnd = native_hwnd(frame);
+            if let Some(h) = self.hwnd {
+                crate::elevate::set_owner_window(h);
+            }
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| crate::crash::log("first frame"));
         }

@@ -23,6 +23,7 @@ Contents
 10. [Copying, moving and drag and drop](#10-copying-moving-and-drag-and-drop)
     - [Undo (Ctrl+Z)](#undo-ctrlz)
     - [The operations panel](#the-operations-panel)
+    - [Protected folders and files in use (Windows)](#protected-folders-and-files-in-use-windows)
     - [Selecting without the mouse](#selecting-without-the-mouse)
     - [Renaming many files at once](#renaming-many-files-at-once)
     - [Recent, Starred, git, info and terminal](#10b-recent-starred-git-info-and-terminal)
@@ -492,6 +493,24 @@ While jobs run, the taskbar button (Windows) shows their progress; it turns yell
 while a job is paused or waiting for an answer, and flashes when a question comes up
 while you're in another app. On Linux, docks that show app progress (Dash to Dock,
 Dash to Panel, KDE Plasma) show it on the CircleBack icon and mark it urgent.
+
+### Protected folders and files in use (Windows)
+
+Some folders, such as Program Files and C:\Windows, need administrator permission
+to change. When Windows refuses a copy, move, replace, rename or delete there,
+CircleBack asks for permission with the usual Windows prompt (the screen dims and
+asks "Do you want to allow this app to make changes?"), just like File Explorer.
+Click **Yes** and the job goes on; one prompt covers the whole job. Click **No** and
+the refused items are reported, and nothing else changes. CircleBack itself keeps
+running without administrator rights.
+
+If a file is open in another program, administrator rights don't help: CircleBack
+names the program ("it is open in Notepad"), so you can close it there and try again.
+
+To update CircleBack, copy the new CircleBack.exe over the old one, even while that
+old one is running: choose **Replace** and the running copy is set aside as
+CircleBack.exe.old (deleted later on its own). Restart CircleBack to use the new
+version.
 
 ### Selecting without the mouse
 
