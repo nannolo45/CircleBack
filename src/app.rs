@@ -1866,10 +1866,14 @@ impl App {
             }
             return;
         }
-        // Archives whose default app is CircleBack's own "Extract" entry:
-        // extract right here instead of starting another window.
+        // Archives open the Extract window: always on Windows (Explorer
+        // would open a zip as a folder), and on Linux while CircleBack's own
+        // "Extract" entry is their default app.
         #[cfg(target_os = "linux")]
-        if crate::archive::is_archive(path) && crate::linux::extracts_by_default(path) {
+        let ours = crate::linux::extracts_by_default(path);
+        #[cfg(not(target_os = "linux"))]
+        let ours = true;
+        if ours && crate::archive::is_archive(path) {
             self.extract_dialog(vec![path.to_path_buf()]);
             return;
         }

@@ -411,7 +411,8 @@ right-click menu and the Ctrl+K palette. Nothing is overwritten: a name that is 
 pause and cancel are in the operations panel, and **Ctrl+Z** takes the extracted
 files away again. On Linux, while CircleBack is the default file manager, it is also
 the default app for archives, as GNOME Files is: opening a zip from Firefox's
-downloads, or double-clicking one, opens the Extract window.
+downloads, or double-clicking one, opens the Extract window. On Windows,
+double-clicking an archive in CircleBack always opens the Extract window.
 Password-protected archives and .rar files can't be opened yet.
 
 **Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties
