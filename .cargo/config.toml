@@ -1,0 +1,4 @@
+# Cross-compiling for Windows from Linux with MinGW: UnRAR (unrar_sys)
+# includes <PowrProf.h>, which MinGW names powrprof.h.
+[env]
+CPLUS_INCLUDE_PATH = { value = "packaging/windows/mingw-include", relative = true }

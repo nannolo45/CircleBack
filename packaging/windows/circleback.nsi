@@ -173,6 +173,9 @@ FunctionEnd
   !insertmacro ${_m} ".zip"
   !insertmacro ${_m} ".cbz"
   !insertmacro ${_m} ".7z"
+  !insertmacro ${_m} ".rar"
+  !insertmacro ${_m} ".cbr"
+  !insertmacro ${_m} ".001"
   !insertmacro ${_m} ".tar"
   !insertmacro ${_m} ".tgz"
   !insertmacro ${_m} ".txz"
@@ -311,7 +314,7 @@ Function ModePage
   Pop $RadioAll
   ${NSD_CreateLabel} 12u 47u -12u 12u "$PROGRAMFILES64\CircleBack"
   Pop $0
-  ${NSD_CreateLabel} 0 72u 100% 36u "Either way you get a Start menu shortcut, an entry in Settings > Apps to uninstall it, and CircleBack under Open with for .zip, .7z and .tar archives. Your settings are kept when you update."
+  ${NSD_CreateLabel} 0 72u 100% 36u "Either way you get a Start menu shortcut, an entry in Settings > Apps to uninstall it, and CircleBack under Open with for .zip, .7z, .rar and .tar archives. Your settings are kept when you update."
   Pop $0
   ${If} $AllUsers == 1
     ${NSD_Check} $RadioAll
@@ -438,7 +441,7 @@ Section "CircleBack" SecMain
   WriteRegStr SHCTX "Software\Classes\Applications\${EXE}" "FriendlyAppName" "CircleBack"
   WriteRegStr SHCTX "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" --extract "%1"'
   WriteRegStr SHCTX "${CAPS}" "ApplicationName" "CircleBack"
-  WriteRegStr SHCTX "${CAPS}" "ApplicationDescription" "File manager with Miller columns; extracts .zip, .7z and .tar archives."
+  WriteRegStr SHCTX "${CAPS}" "ApplicationDescription" "File manager with Miller columns; extracts .zip, .7z, .rar and .tar archives."
   WriteRegStr SHCTX "Software\RegisteredApplications" "CircleBack" "${CAPS}"
   !insertmacro ArchiveTypes AddType
   !insertmacro AssocChanged

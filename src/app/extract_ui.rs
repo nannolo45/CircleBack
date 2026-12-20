@@ -206,6 +206,9 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
             Some(Err(e)) => {
                 ui.label(RichText::new(format!("Can't read this archive: {e}")).color(ui.visuals().warn_fg_color));
             }
+            Some(Ok(l)) if l.unknown => {
+                ui.label(RichText::new("The parts are joined first, so the contents show up once extracted.").color(weak));
+            }
             Some(Ok(l)) => {
                 let items = if l.files == 1 { "1 file".to_owned() } else { format!("{} files", l.files) };
                 ui.label(RichText::new(format!("{items}, {} unpacked", fs::format_size(l.size))).color(weak));
