@@ -79,7 +79,7 @@ impl Op {
             Op::NewFolder { .. } => "Creating folder".to_owned(),
             Op::NewFile { .. } => "Creating file".to_owned(),
             Op::Compress { sources, .. } => format!("Compressing {}", n(sources.len())),
-            Op::Extract { archive, .. } => format!("Extracting {}", fs::display_name(archive)),
+            Op::Extract { archive, .. } => format!("Extracting {}", crate::archive::whole_name(archive)),
             Op::Undo(u) => format!("Undoing: {}", u.label),
         }
     }
@@ -471,7 +471,7 @@ impl Worker<'_> {
     /// contents into place, so a failed or cancelled job leaves nothing
     /// half-written behind. Returns what was created.
     fn extract(&self, archive: &Path, parent: &Path, here: bool) -> std::io::Result<Vec<PathBuf>> {
-        let total = std::fs::metadata(archive).map(|m| m.len()).unwrap_or(0);
+        let total = crate::archive::source_len(archive);
         self.update(|p| {
             p.total_bytes = total;
             p.current = fs::display_name(archive);

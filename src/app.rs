@@ -1885,7 +1885,7 @@ impl App {
         // would open a zip as a folder), and on Linux while CircleBack's own
         // "Extract" entry is their default app.
         #[cfg(target_os = "linux")]
-        let ours = crate::linux::extracts_by_default(path);
+        let ours = crate::linux::extracts_by_default(path) || crate::volumes::joined_name(path).is_some();
         #[cfg(not(target_os = "linux"))]
         let ours = true;
         if ours && crate::archive::is_archive(path) {
@@ -1899,6 +1899,7 @@ impl App {
 
     /// Extract each archive next to itself (see [`Op::Extract`]).
     fn extract(&mut self, archives: Vec<PathBuf>, here: bool) {
+        let archives = crate::archive::one_per_set(archives);
         if archives.is_empty() {
             self.status = Some(("Select a zip, 7z or tar archive to extract".to_owned(), true));
             return;

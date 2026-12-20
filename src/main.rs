@@ -3,6 +3,7 @@
 
 mod app;
 mod archive;
+mod volumes;
 mod batch;
 mod clipboard;
 mod crash;

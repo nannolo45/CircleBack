@@ -419,6 +419,10 @@ files away again. On Linux, while CircleBack is the default file manager, it is 
 the default app for archives, as GNOME Files is: opening a zip from Firefox's
 downloads, or double-clicking one, opens the Extract window. On Windows,
 double-clicking an archive in CircleBack always opens the Extract window.
+**Split archives** open as one: a zip split into parts (name.z01, name.z02, …,
+name.zip, made by WinZip, 7-Zip or zip -s) and numbered parts (name.7z.001,
+name.zip.001, name.tar.gz.001, …). Keep all parts in the same folder and open any of
+them; CircleBack names a part that is missing.
 Password-protected archives and .rar files can't be opened yet.
 
 **Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties

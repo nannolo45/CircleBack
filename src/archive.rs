@@ -52,8 +52,14 @@ const SUFFIXES: &[(&str, Kind)] = &[
     (".zst", Kind::Single(Codec::Zst)),
 ];
 
+/// The archive's own name: for a part of a split archive, the name of the
+/// whole (`x.7z` for `x.7z.002`, `x.zip` for `x.z01`).
+fn logical_name(path: &Path) -> Option<String> {
+    crate::volumes::joined_name(path).or_else(|| Some(path.file_name()?.to_string_lossy().into_owned()))
+}
+
 fn suffix(path: &Path) -> Option<(usize, Kind)> {
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let name = logical_name(path)?.to_lowercase();
     SUFFIXES
         .iter()
         .find(|(s, _)| name.len() > s.len() && name.ends_with(s))
@@ -72,10 +78,7 @@ pub fn is_archive(path: &Path) -> bool {
 
 /// The name without its archive suffix: `photos.tar.gz` gives `photos`.
 pub fn stem(path: &Path) -> String {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = logical_name(path).unwrap_or_default();
     match suffix(path) {
         Some((n, _)) => name[..name.len() - n].to_owned(),
         None => name,
@@ -92,10 +95,9 @@ pub fn extract(archive: &Path, dest: &Path, progress: &mut Progress) -> io::Resu
     let Some(kind) = kind(archive) else {
         return Err(io::Error::other("not an archive CircleBack can open"));
     };
-    let file = File::open(archive)?;
     let read = Rc::new(Cell::new(0u64));
     let src = Counting {
-        inner: file,
+        inner: open_source(archive)?,
         pos: read.clone(),
     };
     match kind {
@@ -155,9 +157,8 @@ pub fn list(archive: &Path, limit: usize) -> io::Result<Listing> {
             l.entries.push((name.to_owned(), size, dir));
         }
     };
-    let file = File::open(archive)?;
     let read = Rc::new(Cell::new(0u64));
-    let src = Counting { inner: file, pos: read };
+    let src = Counting { inner: open_source(archive)?, pos: read };
     match kind {
         Kind::Zip => {
             let mut z = zip::ZipArchive::new(BufReader::new(src)).map_err(zip_err)?;
@@ -185,7 +186,7 @@ pub fn list(archive: &Path, limit: usize) -> io::Result<Listing> {
             }
         }
         Kind::Single(_) => {
-            add(&stem(archive), std::fs::metadata(archive)?.len(), false);
+            add(&stem(archive), source_len(archive), false);
         }
     }
     Ok(l)
@@ -403,9 +404,50 @@ fn safe_join(dest: &Path, rel: &Path) -> io::Result<PathBuf> {
     Ok(cur)
 }
 
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// The archive's bytes: the file, or all parts of a split archive joined.
+fn open_source(archive: &Path) -> io::Result<Box<dyn ReadSeek>> {
+    Ok(match crate::volumes::set_of(archive)? {
+        Some(set) => Box::new(crate::volumes::Joined::open(&set)?),
+        None => Box::new(File::open(archive)?),
+    })
+}
+
+/// How many bytes extracting reads (all parts of a split archive).
+pub fn source_len(archive: &Path) -> u64 {
+    match crate::volumes::set_of(archive) {
+        Ok(Some(set)) => set.parts.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum(),
+        _ => std::fs::metadata(archive).map(|m| m.len()).unwrap_or(0),
+    }
+}
+
+/// The archive's name, for a split archive the name of the whole.
+pub fn whole_name(path: &Path) -> String {
+    logical_name(path).unwrap_or_default()
+}
+
+/// One path per archive: the parts of a split archive count once.
+pub fn one_per_set(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .into_iter()
+        .filter(|p| seen.insert(parts(p).into_iter().next().unwrap_or_else(|| p.clone())))
+        .collect()
+}
+
+/// The files that make up this archive (more than one when it is split).
+pub fn parts(archive: &Path) -> Vec<PathBuf> {
+    match crate::volumes::set_of(archive) {
+        Ok(Some(set)) => set.parts,
+        _ => vec![archive.to_path_buf()],
+    }
+}
+
 /// A file reader that remembers how far it has read, for progress.
 struct Counting {
-    inner: File,
+    inner: Box<dyn ReadSeek>,
     pos: Rc<Cell<u64>>,
 }
 

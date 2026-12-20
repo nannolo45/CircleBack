@@ -118,6 +118,7 @@ impl App {
             .into_iter()
             .filter(|p| !p.is_dir() && archive::is_archive(p))
             .collect();
+        let archives = archive::one_per_set(archives);
         let Some(first) = archives.first().cloned() else {
             self.status = Some(("Select a zip, 7z or tar archive to extract".to_owned(), true));
             return;
@@ -180,7 +181,9 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
     let one = d.archives.len() == 1;
     let stem = archive::stem(&d.archives[0]);
     if one {
-        ui.heading(format!("Extract \u{201c}{}\u{201d}", fs::display_name(&d.archives[0])));
+        let n = archive::parts(&d.archives[0]).len();
+        let parts = if n > 1 { format!(" ({n} parts)") } else { String::new() };
+        ui.heading(format!("Extract \u{201c}{}\u{201d}{parts}", archive::whole_name(&d.archives[0])));
     } else {
         ui.heading(format!("Extract {} archives", d.archives.len()));
     }
