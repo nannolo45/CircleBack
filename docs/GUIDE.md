@@ -645,10 +645,18 @@ Ctrl+Tab moves between the pages.
 **For everyone** (Program Files). Setup adds CircleBack to the Start menu, to
 **Settings → Apps** (uninstall it there) and to **Open with** for .zip, .7z and .tar
 archives (choose **Always** there to open archives with CircleBack's Extract window by
-double-click). To update, just run the Setup of a newer version: it finds your copy,
-closes CircleBack if it is open (after asking), replaces it, keeps your settings and
-starts it again. To pin to the taskbar, open Start, find CircleBack, right-click it and
+double-click). To pin to the taskbar, open Start, find CircleBack, right-click it and
 choose **Pin to taskbar**.
+
+**Updates:** CircleBack looks for a new version on its GitHub Releases page once a day
+when it starts. When one is out, the status bar shows **Update to x.y.z**: click it and
+CircleBack downloads the new CircleBack Setup, checks it, closes, updates and starts
+again. Right-click the button for **What's new** or **Later**. With **Download updates
+in the background** on (Settings → General → Updates), the new version downloads
+quietly and installs when you close CircleBack. **Check now** is on the same page and
+in the command palette (**Check for updates**). On Fedora the update is the new RPM,
+installed with dnf after you approve it with your password; CircleBack then offers to
+restart. You can still update by running a newer Setup by hand.
 
 Without Setup, CircleBack also runs straight from the downloaded exe, but Windows only
 offers **Pin to taskbar** for apps in the Start menu. In **Settings → General**, click

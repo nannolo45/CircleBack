@@ -386,6 +386,12 @@ struct Persisted {
     folder_sorts: Vec<(PathBuf, Sort)>,
     /// Shortcuts changed in Settings.
     shortcuts: Vec<(keymap::Command, Vec<keymap::Shortcut>)>,
+    /// Look for a newer release on GitHub when CircleBack starts.
+    update_check: bool,
+    /// Windows: download updates quietly and install them on close.
+    update_background: bool,
+    /// Unix time of the last update check.
+    update_last: i64,
 }
 
 impl Default for Persisted {
@@ -432,6 +438,9 @@ impl Default for Persisted {
             folder_colors: Vec::new(),
             folder_sorts: Vec::new(),
             shortcuts: Vec::new(),
+            update_check: true,
+            update_background: true,
+            update_last: 0,
         }
     }
 }
@@ -797,6 +806,8 @@ enum Action {
     OpenMore,
     OpenPalette(String),
     OpenGuide,
+    CheckUpdates,
+    UpdateNow,
     /// Replace the active column's filter.
     SetFilter(String),
     OpenSettings,
@@ -1091,6 +1102,7 @@ pub struct App {
     conflict_later: Option<(u64, PathBuf)>,
     /// What the taskbar / dock icon shows now, to only tell the OS on change.
     task_state: crate::taskbar::State,
+    updater: crate::update::Updater,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1598,6 +1610,7 @@ impl App {
             conflict_all: false,
             conflict_later: None,
             task_state: crate::taskbar::State::default(),
+            updater: crate::update::Updater::new(persisted.update_check, persisted.update_background, persisted.update_last),
         };
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
@@ -2511,6 +2524,11 @@ impl App {
                     scroll: false,
                 });
             }
+            Action::CheckUpdates => {
+                self.updater.check(true);
+                self.settings = Some(Settings { page: SettingsPage::General, ..Settings::default() });
+            }
+            Action::UpdateNow => self.updater.update_now(),
             Action::OpenGuide => {
                 if let Err(e) = crate::guide::open() {
                     self.status = Some((format!("Could not open the guide: {e}"), true));
@@ -5753,6 +5771,7 @@ impl App {
         add("Tabs", "Previous tab".into(), k(C::PrevTab), vec![Action::SwitchTab((self.tab + n - 1) % n)]);
         add("App", "Settings and keyboard shortcuts".into(), k(C::Settings), vec![Action::OpenSettings]);
         add("App", "User guide".into(), String::new(), vec![Action::OpenGuide]);
+        add("App", "Check for updates".into(), String::new(), vec![Action::CheckUpdates]);
         v
     }
 
@@ -7205,6 +7224,31 @@ impl App {
                 ui.label(small(format!("Filter: {filter}  (Esc clears)"), pal.text));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some((text, click)) = self.updater.badge() {
+                    if click {
+                        let r = ui
+                            .add(egui::Button::new(small(text, pal.accent)).fill(pal.tint(0.16)).corner_radius(4.0))
+                            .on_hover_text("Download and install the new version from GitHub. Right-click: what's new, or later");
+                        self.ring_reg(Zone::Bottom, r.rect, Action::UpdateNow);
+                        if r.clicked() {
+                            self.actions.push(Action::UpdateNow);
+                        }
+                        r.context_menu(|ui| {
+                            if ui.button("What's new").clicked() {
+                                if let Some(rel) = self.updater.release() {
+                                    let _ = open::that_detached(&rel.page);
+                                }
+                                ui.close();
+                            }
+                            if ui.button("Later").clicked() {
+                                self.updater.dismiss();
+                                ui.close();
+                            }
+                        });
+                    } else {
+                        ui.label(small(text, pal.accent));
+                    }
+                }
                 ui.label(small(
                     match self.view {
                         ViewMode::Columns => "Columns",
@@ -7488,6 +7532,7 @@ impl App {
                 if st.page == SettingsPage::General {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         ui.set_max_width(620.0);
+                        update_section(ui, &pal, &mut self.updater);
                         if cfg!(windows) {
                             install_section(ui, &pal, &mut msg);
                         }
@@ -10318,6 +10363,88 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
 
 /// Settings → General on Windows: install for this user (Start menu
 /// shortcut), which is what taskbar pinning needs.
+/// Settings > General > Updates: the version, Check now and the options.
+fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
+    use crate::update::State;
+    set_heading(ui, "Updates");
+    ui.horizontal(|ui| {
+        ui.label(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
+        ui.add_space(theme::SP_S);
+        let (line, err) = match &up.state {
+            State::Idle => (String::new(), false),
+            State::Checking => ("Checking GitHub…".to_owned(), false),
+            State::UpToDate => ("This is the latest version.".to_owned(), false),
+            State::Available(r) if r.asset.is_none() => (
+                format!("Version {} is out. Download it from the release page.", r.version),
+                false,
+            ),
+            State::Available(r) => (format!("Version {} is available.", r.version), false),
+            State::Downloading { rel, got, .. } => {
+                let total = rel.asset.as_ref().map(|a| a.size).unwrap_or(0).max(1);
+                (format!("Downloading {}: {}%", rel.version, got * 100 / total), false)
+            }
+            State::Ready { rel, .. } => (
+                if cfg!(windows) {
+                    format!("Version {} is downloaded. It installs when you close CircleBack.", rel.version)
+                } else {
+                    format!("Version {} is downloaded.", rel.version)
+                },
+                false,
+            ),
+            State::Installing(r) => (format!("Installing {}…", r.version), false),
+            State::Installed(r) => (format!("Version {} is installed. Restart CircleBack to use it.", r.version), false),
+            State::Failed(e) => (e.clone(), true),
+        };
+        if matches!(up.state, State::Checking | State::Downloading { .. } | State::Installing(_)) {
+            ui.spinner();
+        }
+        if !line.is_empty() {
+            ui.label(RichText::new(line).color(if err { ui.visuals().error_fg_color } else { pal.muted }));
+        }
+    });
+    ui.horizontal(|ui| {
+        let busy = up.busy();
+        if ui.add_enabled(!busy, egui::Button::new("Check now")).clicked() {
+            up.check(true);
+        }
+        let label = match &up.state {
+            State::Available(r) if r.asset.is_none() => Some("Open the release page"),
+            State::Available(_) | State::Downloading { then_install: false, .. } => Some("Update now"),
+            State::Ready { .. } => Some(if cfg!(windows) { "Install and restart now" } else { "Install now" }),
+            State::Installed(_) => Some("Restart CircleBack"),
+            _ => None,
+        };
+        if let Some(l) = label {
+            if ui.add(primary_button(ui, l)).clicked() {
+                up.update_now();
+            }
+        }
+        if let Some(r) = up.release() {
+            if ui.link("What's new").clicked() {
+                let _ = open::that_detached(&r.page);
+            }
+        }
+    });
+    ui.checkbox(&mut up.auto_check, "Check for updates when CircleBack starts (once a day)");
+    if cfg!(windows) {
+        ui.add_enabled(
+            up.auto_check,
+            egui::Checkbox::new(&mut up.background, "Download updates in the background and install them when I close CircleBack"),
+        );
+    }
+    set_hint(
+        ui,
+        pal,
+        if cfg!(windows) {
+            "Updates come from the Releases page of github.com/nannolo45/circleback. \
+             CircleBack Setup replaces this copy in place and keeps your settings."
+        } else {
+            "Updates come from the Releases page of github.com/nannolo45/circleback. \
+             The RPM installs with dnf after you approve it with your password."
+        },
+    );
+}
+
 fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>) {
     use crate::install;
     set_heading(ui, "Install");
@@ -10326,8 +10453,8 @@ fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>)
         set_hint(
             ui,
             pal,
-            "To update, run the setup of a newer version: it closes CircleBack, replaces it \
-             and keeps your settings. To remove CircleBack, use Windows Settings > Apps.",
+            "Updates install from the Updates section above (or run a newer setup by hand). \
+             To remove CircleBack, use Windows Settings > Apps.",
         );
         return;
     }
@@ -11012,6 +11139,7 @@ impl eframe::App for App {
         }
         self.counts.poll();
         self.git.poll();
+        self.updater.poll(&ctx);
         if let Some(t) = self.search_restart {
             if t.elapsed() > std::time::Duration::from_millis(180) {
                 self.apply(Action::StartSearch);
@@ -11431,6 +11559,10 @@ impl eframe::App for App {
         std::time::Duration::from_secs(5)
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.updater.on_exit();
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let p = Persisted {
             last_dir: self
@@ -11480,6 +11612,9 @@ impl eframe::App for App {
             folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),
             folder_sorts: self.folder_sorts.clone(),
             shortcuts: self.keymap.overrides(),
+            update_check: self.updater.auto_check,
+            update_background: self.updater.background,
+            update_last: self.updater.last_check,
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
     }
