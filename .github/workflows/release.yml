@@ -1,21 +1,60 @@
 name: release
 
 # Publishes CircleBack Setup, circleback.exe and the Linux tarball + RPM on the repo's Releases page.
-# Run it from the Actions tab ("release" -> "Run workflow"), or push a tag like v0.2.0.
+# CircleBack's updater (src/update.rs) installs from the latest release.
+#
+# Runs by itself when a new version reaches main (the version in Cargo.toml
+# has no release yet). Also by hand from the Actions tab ("release" -> "Run
+# workflow"), or by pushing a tag like v0.2.0.
 on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, e.g. 0.1.0"
-        required: true
-  push:
-    tags: ["v*"]
+        description: "Version to release, e.g. 0.1.0 (empty: the version in Cargo.toml)"
+        required: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            V="${GITHUB_REF_NAME#v}"
+          elif [ -n "$INPUT" ]; then
+            V="${INPUT#v}"
+          else
+            V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "v$V is already released; nothing to do."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,27 +66,24 @@ jobs:
         shell: bash
         run: |
           command -v makensis || [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y --no-progress
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then V="${{ inputs.version }}"; else V="${GITHUB_REF_NAME#v}"; fi
-          packaging/windows/build-installer.sh target/release/circleback.exe "$V"
+          packaging/windows/build-installer.sh target/release/circleback.exe "${{ needs.version.outputs.version }}"
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="v${{ inputs.version }}"
-          else
-            TAG="${{ github.ref_name }}"
-          fi
+          TAG="v${{ needs.version.outputs.version }}"
           cp target/release/circleback.exe circleback.exe
           7z a "circleback-${TAG}-windows-x64.zip" circleback.exe > /dev/null
+          # A draft first, so the updater never sees a release without its files.
           gh release create "$TAG" dist/CircleBack-Setup-*.exe circleback.exe "circleback-${TAG}-windows-x64.zip" \
             --target "${{ github.sha }}" \
             --title "CircleBack ${TAG}" \
-            --generate-notes
+            --generate-notes \
+            --draft
 
   linux:
-    needs: release
+    needs: [version, release]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -58,10 +94,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
-          else
-            VERSION="${GITHUB_REF_NAME#v}"
-          fi
+          VERSION="${{ needs.version.outputs.version }}"
           packaging/linux/package.sh "$VERSION"
           gh release upload "v$VERSION" dist/*.tar.gz dist/*.rpm --clobber
+
+  publish:
+    needs: [version, release, linux]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v${{ needs.version.outputs.version }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

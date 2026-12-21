@@ -35,6 +35,7 @@ mod shell;
 mod taskbar;
 mod terminal;
 mod theme;
+mod update;
 #[cfg(target_os = "linux")]
 mod wl_drag;
 mod thumbs;
