@@ -499,41 +499,6 @@ pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     unreachable!()
 }
 
-pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(src)?;
-    if meta.is_dir() {
-        if dst.starts_with(src) {
-            return Err(io::Error::other("cannot copy a folder into itself"));
-        }
-        fs::create_dir(dst)?;
-        for de in fs::read_dir(src)? {
-            let de = de?;
-            copy_recursive(&de.path(), &dst.join(de.file_name()))?;
-        }
-        Ok(())
-    } else {
-        fs::copy(src, dst).map(|_| ())
-    }
-}
-
-pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
-    if dst.starts_with(src) {
-        return Err(io::Error::other("cannot move a folder into itself"));
-    }
-    match fs::rename(src, dst) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Probably a different volume: copy then delete.
-            copy_recursive(src, dst)?;
-            if fs::symlink_metadata(src)?.is_dir() {
-                fs::remove_dir_all(src)
-            } else {
-                fs::remove_file(src)
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,17 +536,12 @@ mod tests {
     }
 
     #[test]
-    fn copy_and_move() {
+    fn lists_folders_by_name() {
         let dir = std::env::temp_dir().join(format!("cb-test2-{}", std::process::id()));
         let src = dir.join("src");
         fs::create_dir_all(src.join("sub")).unwrap();
         fs::write(src.join("sub/f.txt"), b"hello").unwrap();
-        copy_recursive(&src, &dir.join("copy")).unwrap();
-        assert_eq!(fs::read(dir.join("copy/sub/f.txt")).unwrap(), b"hello");
-        assert!(copy_recursive(&src, &src.join("inner")).is_err());
-        move_path(&dir.join("copy"), &dir.join("moved")).unwrap();
-        assert!(!dir.join("copy").exists());
-        assert!(dir.join("moved/sub/f.txt").exists());
+        fs::create_dir(dir.join("moved")).unwrap();
         let listing = list_dir(&dir).unwrap();
         let names: Vec<_> = listing.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["moved", "src"]);
