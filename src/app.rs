@@ -737,6 +737,9 @@ enum Action {
         col: usize,
         path: PathBuf,
         is_dir: bool,
+        /// With the mouse, nothing inside the folder is selected for the user:
+        /// the next Delete or Send would act on an item they never picked.
+        mouse: bool,
     },
     ToggleMark {
         col: usize,
@@ -1781,14 +1784,20 @@ impl App {
         self.columns[self.active].dir.clone()
     }
 
+    /// The item file actions work on. While results are on screen that is the
+    /// picked result, never what is selected in the folder behind them.
     fn selected_path(&self) -> Option<PathBuf> {
+        if let Some(s) = &self.search {
+            return s.selected().map(|e| e.path.clone());
+        }
         self.columns[self.active].selected.clone()
     }
 
-    /// Everything selected in the active column, in display order.
+    /// Everything selected in the active column, in display order; or the
+    /// picked search result.
     fn selection(&mut self) -> Vec<PathBuf> {
         let a = self.active;
-        if self.columns[a].marked.is_empty() {
+        if self.search.is_some() || self.columns[a].marked.is_empty() {
             return self.selected_path().into_iter().collect();
         }
         let Some(view) = self.column_view(a) else {
@@ -2373,7 +2382,11 @@ impl App {
             Action::CloseNearby => self.nearby_close(),
             Action::SendNearby => {
                 let dir = self.current_dir();
-                let sel = if fs::is_root(&dir) && cfg!(windows) { Vec::new() } else { self.selection() };
+                let mut sel = if fs::is_root(&dir) && cfg!(windows) { Vec::new() } else { self.selection() };
+                // Inside a folder with nothing selected: the folder itself.
+                if sel.is_empty() && self.active > 0 && dir.file_name().is_some() {
+                    sel = vec![dir];
+                }
                 self.nearby_open(sel);
             }
             Action::ShowFile(p) => {
@@ -2415,7 +2428,12 @@ impl App {
             }
             Action::CloseTab(k) => self.close_tab(k),
             Action::SwitchTab(k) => self.switch_tab(k),
-            Action::Activate { col, path, is_dir } => self.activate(col, path, is_dir),
+            Action::Activate { col, path, is_dir, mouse } => {
+                self.activate(col, path, is_dir);
+                if mouse && is_dir {
+                    self.columns[self.active].select_first = false;
+                }
+            }
             Action::FocusColumn(col) => {
                 if col < self.columns.len() {
                     self.active = col;
@@ -5740,7 +5758,7 @@ impl App {
         if let Some(e) = &sel {
             let p = e.path.clone();
             let a = self.active;
-            add("Selection", format!("Open {}", e.name), "Enter".into(), vec![Action::Activate { col: a, path: p.clone(), is_dir: e.is_dir }]);
+            add("Selection", format!("Open {}", e.name), "Enter".into(), vec![Action::Activate { col: a, path: p.clone(), is_dir: e.is_dir, mouse: false }]);
             add("Selection", "Full-screen preview".into(), k(C::QuickLook), vec![Action::QuickLook]);
             if !e.is_dir && shell::NATIVE {
                 add("Selection", "Open with…".into(), String::new(), vec![Action::OpenWith(p.clone())]);
@@ -9213,6 +9231,7 @@ impl App {
                 col,
                 path: e.path.clone(),
                 is_dir: e.is_dir,
+                mouse: true,
             });
         } else if resp.clicked() {
             let m = ui.input(|i| i.modifiers);
@@ -9228,13 +9247,8 @@ impl App {
                     is_dir: e.is_dir,
                 }
             });
-        } else if resp.secondary_clicked() && !selected {
-            // Right-clicking inside a multi-selection keeps it.
-            self.actions.push(Action::Select {
-                col,
-                path: e.path.clone(),
-                is_dir: e.is_dir,
-            });
+        } else if resp.secondary_clicked() {
+            self.actions.push(menu_aim(col, e, selected));
         }
         if resp.drag_started_by(egui::PointerButton::Primary) {
             // Dragging an unselected item drags just that item, without
@@ -9271,6 +9285,7 @@ impl App {
                 col,
                 path: path.to_path_buf(),
                 is_dir,
+                mouse: true,
             });
             ui.close();
         }
@@ -11258,6 +11273,22 @@ fn side_item_muted(ui: &mut Ui, pal: &Palette, g: Glyph, label: &str) -> egui::R
     resp
 }
 
+/// A right-click on an item: its menu acts on the active column's selection,
+/// so that has to be this item (or the selection it is part of).
+fn menu_aim(col: usize, e: &Entry, selected: bool) -> Action {
+    if selected {
+        // Keeps a multi-selection. The folder of an open column is still
+        // selected in its parent while a deeper column is active.
+        Action::FocusColumn(col)
+    } else {
+        Action::Select {
+            col,
+            path: e.path.clone(),
+            is_dir: e.is_dir,
+        }
+    }
+}
+
 /// The folder shown in the column after `col`.
 fn open_child(columns: &[Column], col: usize) -> Option<&Path> {
     columns.get(col + 1).map(|c| c.dir.as_path())
@@ -12232,5 +12263,15 @@ mod tests {
         assert_eq!(cols[1].selected, None);
         assert_eq!(open_child(&cols, 0), Some(Path::new("/a/b")));
         assert_eq!(open_child(&cols, 1), None);
+    }
+
+    #[test]
+    fn a_menu_acts_on_the_item_under_it() {
+        let dir = std::env::temp_dir();
+        let e = fs::entry_of(&dir).unwrap();
+        // The open folder of a parent column counts as selected there while a
+        // deeper column is active: the menu must bring its column back.
+        assert!(matches!(menu_aim(1, &e, true), Action::FocusColumn(1)));
+        assert!(matches!(menu_aim(1, &e, false), Action::Select { col: 1, path, is_dir: true } if path == dir));
     }
 }
