@@ -1040,7 +1040,10 @@ pub struct App {
     cloud: std::sync::Arc<std::sync::Mutex<Vec<crate::places::Place>>>,
     /// The visual language in use, and the settings of every look.
     look: Look,
-    looks: [LookPrefs; 4],
+    looks: [LookPrefs; 5],
+    backdrop: crate::backdrop::Backdrop,
+    /// The title, action bar and files together, on screen.
+    sheet: Rect,
     /// Look and font choice the loaded fonts were made for.
     fonts_for: (Look, bool),
     /// Colors for this frame (follows the system theme when set to).
@@ -1420,6 +1423,9 @@ impl App {
                 _ => {}
             }
         }
+        if let Some(gl) = &cc.gl {
+            crate::blur::init(gl);
+        }
         let prefs = looks[look.index()];
         theme::load_fonts(&ctx, look, prefs.theme_font);
         theme::apply(&ctx, look, &prefs);
@@ -1549,6 +1555,8 @@ impl App {
             },
             look,
             looks,
+            backdrop: Default::default(),
+            sheet: Rect::NOTHING,
             fonts_for: (look, prefs.theme_font),
             pal: Palette::new(true, look, &prefs),
             show_preview: persisted.show_preview,
@@ -3345,7 +3353,9 @@ impl App {
         let pal = self.pal;
         let full = ui.max_rect();
         let painter = ui.painter().clone();
-        painter.rect_filled(full, 0.0, pal.tabbar);
+        if !pal.glass() {
+            painter.rect_filled(full, 0.0, pal.tabbar);
+        }
         let cy = full.center().y;
 
         let caption_w = if self.custom_titlebar { 46.0 * 3.0 } else { 0.0 };
@@ -3359,7 +3369,10 @@ impl App {
         let tab_w = (avail / n as f32).clamp(72.0, 210.0);
         let top = full.top() + 6.0;
         for k in 0..n {
-            let r = Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + tab_w - 2.0, full.bottom()));
+            let mut r = Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + tab_w - 2.0, full.bottom()));
+            if pal.glass() {
+                r = r.translate(vec2(0.0, -1.0));
+            }
             let resp = ui.interact(r, ui.scope_id().with(("tab", k)), Sense::click());
             let current = k == self.tab;
             self.spring_zones.push((r, Spring::Tab(k)));
@@ -3370,7 +3383,10 @@ impl App {
                 sw: 0,
                 se: 0,
             };
-            if current {
+            if current && pal.glass() {
+                let body = r.shrink2(vec2(1.0, 1.0));
+                painter.add(pal.glass_shape(body, body.height() / 2.0));
+            } else if current {
                 painter.rect_filled(r, radius, pal.chrome);
                 painter.rect_filled(
                     Rect::from_min_size(r.min + vec2(6.0, 0.0), vec2(r.width() - 12.0, 2.0)),
@@ -3378,7 +3394,7 @@ impl App {
                     pal.accent,
                 );
             } else if resp.hovered() || springing {
-                painter.rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal.hover);
+                painter.rect_filled(r.shrink2(vec2(0.0, 2.0)), pal.pill(6.0, r.height() - 4.0), pal.hover);
             }
             if springing {
                 painter.rect_stroke(r.shrink2(vec2(0.0, 2.0)), 6.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
@@ -3432,7 +3448,7 @@ impl App {
         let plus = ui.interact(pr, ui.scope_id().with("new_tab"), Sense::click());
         self.ring_reg(Zone::Top, pr, Action::NewTab(self.current_dir()));
         if plus.hovered() {
-            painter.rect_filled(pr, 6.0, pal.hover);
+            painter.rect_filled(pr, pal.pill(6.0, pr.height()), pal.hover);
         }
         paint_glyph(&painter, pr.shrink(7.0), Glyph::Plus, pal.muted);
         if plus.on_hover_text(format!("New tab ({})", self.keymap.label(keymap::Command::NewTab))).clicked() {
@@ -4506,8 +4522,12 @@ impl App {
             let at_root = fs::is_root(&dir) && cfg!(windows);
             let has_sel = self.columns[self.active].selected.is_some() && !at_root;
             let can_paste = !at_root && self.can_paste();
+            let single = |i: ToolItem| matches!(i, ToolItem::Path | ToolItem::Search | ToolItem::Sort | ToolItem::Views);
             let gap = |a: ToolItem, b: ToolItem| -> f32 {
-                if a.group() == b.group() {
+                if pal.glass() && (single(a) || single(b)) {
+                    // Between two pills.
+                    8.0
+                } else if a.group() == b.group() {
                     0.0
                 } else if (1..=4).contains(&a.group()) && (2..=4).contains(&b.group()) {
                     14.0
@@ -4515,10 +4535,18 @@ impl App {
                     6.0
                 }
             };
+            // Glass: runs of icon buttons share a pill, painted under them once
+            // its width is known.
+            let sort_w = self.sort_button_width(ui, &dir);
+            let mut pill: Option<(egui::layers::ShapeIdx, f32)> = None;
             for (n, &item) in items.iter().enumerate() {
+                if pal.glass() && !single(item) && pill.is_none() {
+                    pill = Some((ui.painter().add(egui::Shape::Noop), ui.cursor().left() + if n > 0 { gap(items[n - 1], item) } else { 0.0 }));
+                }
                 if n > 0 {
                     let prev = items[n - 1];
                     match gap(prev, item) {
+                        g if g > 10.0 && pal.glass() => ui.add_space(g),
                         g if g > 10.0 => toolbar_sep(ui, &pal),
                         g if g > 0.0 => ui.add_space(g),
                         _ => {}
@@ -4528,7 +4556,9 @@ impl App {
                 let rest = |from: usize| -> f32 {
                     let mut w = 0.0;
                     for k in from..items.len() {
-                        w += items[k].width() + 2.0 + if k > 0 { gap(items[k - 1], items[k]) } else { 0.0 };
+                        // The pills line up with the panes below, so Glass measures the Sort button.
+                        let iw = if pal.glass() && items[k] == ToolItem::Sort { sort_w } else { items[k].width() };
+                        w += iw + 2.0 + if k > 0 { gap(items[k - 1], items[k]) } else { 0.0 };
                     }
                     w
                 };
@@ -4583,9 +4613,11 @@ impl App {
                         }
                     }
                     ToolItem::Views => {
-                        egui::Frame::new()
-                            .fill(pal.field)
-                            .stroke(Stroke::new(1.0, pal.border))
+                        let under = ui.painter().add(egui::Shape::Noop);
+                        let (fill, line) = if pal.glass() { (Color32::TRANSPARENT, Color32::TRANSPARENT) } else { (pal.field, pal.border) };
+                        let seg = egui::Frame::new()
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, line))
                             .corner_radius(6.0)
                             .inner_margin(2.0)
                             .show(ui, |ui| {
@@ -4603,6 +4635,10 @@ impl App {
                                     }
                                 }
                             });
+                        if pal.glass() {
+                            let r = seg.response.rect.expand2(vec2(2.0, 1.0));
+                            ui.painter().set(under, pal.glass_shape(r, r.height() / 2.0));
+                        }
                     }
                     ToolItem::Sort => self.sort_button(ui, &dir),
                     ToolItem::Split | ToolItem::Preview | ToolItem::Info | ToolItem::Terminal | ToolItem::Star | ToolItem::Hidden | ToolItem::Settings => {
@@ -4637,6 +4673,12 @@ impl App {
                         self.search_box(ui, w);
                         self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(w.max(140.0), 30.0)), Action::FocusSearch);
                     }
+                }
+                let ends = items.get(n + 1).is_none_or(|&next| single(next) || gap(item, next) > 10.0);
+                if let Some((idx, left)) = pill.take_if(|_| ends) {
+                    let right = ui.min_rect().right();
+                    let r = Rect::from_min_max(egui::pos2(left, bar.center().y - 16.0), egui::pos2(right, bar.center().y + 16.0));
+                    ui.painter().set(idx, pal.glass_shape(r, 16.0));
                 }
             }
         });
@@ -4721,20 +4763,22 @@ impl App {
     fn sort_button(&mut self, ui: &mut Ui, dir: &Path) {
         let pal = self.pal;
         let cur = self.sort_for(dir);
-        let sort_txt = match cur.key {
-            SortKey::Name => "Name",
-            SortKey::Modified => "Modified",
-            SortKey::Created => "Created",
-            SortKey::Kind => "Type",
-            SortKey::Size => "Size",
-        };
+        let width = self.sort_button_width(ui, dir);
+        let label = sort_label(cur.key);
         let extra = cur.then.iter().flatten().count();
-        let label = format!("Sort: {sort_txt}");
         let font = FontId::proportional(theme::TEXT_S);
-        let tw = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), pal.text).size().x);
-        let (br, r) = ui.allocate_exact_size(vec2(tw + 32.0 + if extra > 0 { 18.0 } else { 0.0 }, 28.0), Sense::click());
+        let tw = width - 32.0 - if extra > 0 { 18.0 } else { 0.0 };
+        let (br, r) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
         let hovered = r.hovered();
-        ui.painter().rect(br, 6.0, if hovered { pal.hover_solid() } else { pal.field }, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        if pal.glass() {
+            let pr = br.expand2(vec2(0.0, 2.0));
+            ui.painter().add(pal.glass_shape(pr, pr.height() / 2.0));
+            if hovered {
+                ui.painter().rect_filled(pr, pr.height() / 2.0, pal.hover);
+            }
+        } else {
+            ui.painter().rect(br, 6.0, if hovered { pal.hover_solid() } else { pal.field }, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+        }
         ui.painter().text(br.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, font, pal.text);
         paint_arrow(ui.painter(), Rect::from_center_size(br.left_center() + vec2(tw + 18.0, 0.0), vec2(11.0, 13.0)), cur.ascending, pal.accent);
         if extra > 0 {
@@ -4745,6 +4789,13 @@ impl App {
         if r.clicked() {
             self.actions.push(Action::SortPicker);
         }
+    }
+
+    fn sort_button_width(&self, ui: &Ui, dir: &Path) -> f32 {
+        let cur = self.sort_for(dir);
+        let font = FontId::proportional(theme::TEXT_S);
+        let tw = ui.fonts_mut(|f| f.layout_no_wrap(sort_label(cur.key), font, self.pal.text).size().x);
+        tw + 32.0 + if cur.then.iter().flatten().count() > 0 { 18.0 } else { 0.0 }
     }
 
     fn more_menu(&mut self, ui: &mut Ui) {
@@ -5149,13 +5200,17 @@ impl App {
             return;
         }
         let painter = ui.painter().clone();
-        painter.rect(
-            rect,
-            6.0,
-            pal.field,
-            Stroke::new(1.0, pal.border),
-            egui::StrokeKind::Inside,
-        );
+        if pal.glass() {
+            painter.add(pal.glass_shape(rect.expand2(vec2(0.0, 1.0)), rect.height() / 2.0 + 1.0));
+        } else {
+            painter.rect(
+                rect,
+                6.0,
+                pal.field,
+                Stroke::new(1.0, pal.border),
+                egui::StrokeKind::Inside,
+            );
+        }
         paint_glyph(
             &painter,
             Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(15.0, 15.0)),
@@ -5223,7 +5278,7 @@ impl App {
             );
             let r = ui.interact(seg, ui.scope_id().with(("crumb", k)), Sense::click());
             if r.hovered() {
-                painter.rect_filled(seg.intersect(clip), 4.0, pal.hover);
+                painter.rect_filled(seg.intersect(clip), pal.pill(4.0, seg.height()), pal.hover);
             }
             painter.with_clip_rect(clip).galley(
                 egui::pos2(seg.left() + pad, cy - g.size().y / 2.0),
@@ -5268,13 +5323,22 @@ impl App {
         let id = Id::unique("search_box");
         let focused = ui.ctx().memory(|m| m.has_focus(id));
         let (rect, _) = ui.allocate_exact_size(vec2(width.max(140.0), 30.0), Sense::hover());
+        if pal.glass() {
+            ui.painter().add(pal.glass_shape(rect.expand2(vec2(0.0, 1.0)), rect.height() / 2.0 + 1.0));
+        }
         ui.painter().rect(
             rect,
-            6.0,
-            pal.field,
+            pal.pill(6.0, rect.height()),
+            if pal.glass() { Color32::TRANSPARENT } else { pal.field },
             Stroke::new(
                 if focused { 1.5 } else { 1.0 },
-                if focused { pal.accent } else { pal.border },
+                if focused {
+                    pal.accent
+                } else if pal.glass() {
+                    Color32::TRANSPARENT
+                } else {
+                    pal.border
+                },
             ),
             egui::StrokeKind::Inside,
         );
@@ -6888,7 +6952,7 @@ impl App {
         let mut act = None;
         let mut later = false;
         egui::Modal::new(Id::unique("conflict"))
-            .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
+            .frame(egui::Frame::window(&ctx.global_style()).fill(self.pal.chrome).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
             .show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -7508,7 +7572,7 @@ impl App {
             .collapsible(false)
             .resizable(true)
             .frame(
-                egui::Frame::window(&ctx.global_style())
+                egui::Frame::window(&ctx.global_style()).fill(pal.chrome)
                     .inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)),
             )
             .default_size(vec2(680.0, (screen.height() - 120.0).min(640.0)))
@@ -8006,7 +8070,7 @@ impl App {
     fn search_view(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, pal.bg);
+        ui.painter().rect_filled(full, 0.0, pal.over_sheet());
         let Some(s) = self.search.as_mut() else { return };
         s.poll();
         let global = s.is_global();
@@ -8255,7 +8319,9 @@ impl App {
     fn split_view(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, pal.tabbar);
+        if !pal.glass() {
+            ui.painter().rect_filled(full, 0.0, pal.tabbar);
+        }
         let gap = 6.0;
         let inner = full.shrink(gap);
         let w = (inner.width() - gap) / 2.0;
@@ -8270,7 +8336,11 @@ impl App {
             }
             self.drawing_focused = focused;
             let before = self.actions.len();
-            ui.painter().rect_filled(r, 6.0, pal.bg);
+            if pal.glass() {
+                ui.painter().rect_stroke(r, 6.0, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+            } else {
+                ui.painter().rect_filled(r, 6.0, pal.bg);
+            }
 
             // Pane header: its folder path.
             let head = Rect::from_min_size(r.min, vec2(r.width(), 30.0));
@@ -8282,7 +8352,7 @@ impl App {
                     sw: 0,
                     se: 0,
                 },
-                pal.chrome,
+                if pal.glass() { pal.pane } else { pal.chrome },
             );
             ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0, pal.border));
             let path = self.current_dir();
@@ -8461,15 +8531,28 @@ impl App {
             });
     }
 
+    /// Glass: a column at the end of the sheet follows its round bottom corners.
+    fn sheet_corners(&self, col: Rect) -> egui::CornerRadius {
+        let mut c = egui::CornerRadius::ZERO;
+        if self.pal.glass() && !self.split && self.pal.gap > 0.0 {
+            let r = self.pal.r_tile().round() as u8;
+            c.sw = if col.left() <= self.sheet.left() + 1.0 { r } else { 0 };
+            c.se = if col.right() >= self.sheet.right() - 1.0 { r } else { 0 };
+        }
+        c
+    }
+
     fn draw_column(&mut self, ui: &mut Ui, i: usize, rect: Rect) {
         let pal = self.pal;
         let is_active = i == self.active;
         let focused = is_active && self.drawing_focused;
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, if focused { pal.focus_bg } else { pal.bg });
+        painter.rect_filled(rect.intersect(ui.clip_rect()), self.sheet_corners(rect), if focused { pal.focus_bg } else { pal.over_sheet() });
         // The focus outline goes on first, so an empty, loading or failed
         // column shows it too (those return early below).
-        if focused {
+        // Glass marks the column by its lighter sheet, so it only needs the
+        // outline while no row is selected.
+        if focused && !(pal.glass() && self.columns[i].selected.is_some()) {
             painter.rect_stroke(
                 rect.shrink(0.5),
                 0.0,
@@ -8811,11 +8894,13 @@ impl App {
         } else if selected {
             // The open path through the other columns.
             painter.rect_filled(row, rr, pal.path_fill());
-            painter.rect_filled(
-                Rect::from_min_size(row.min + vec2(0.0, 4.0), vec2(2.0, row.height() - 8.0)),
-                1.0,
-                pal.accent,
-            );
+            if !pal.glass() {
+                painter.rect_filled(
+                    Rect::from_min_size(row.min + vec2(0.0, 4.0), vec2(2.0, row.height() - 8.0)),
+                    1.0,
+                    pal.accent,
+                );
+            }
         } else if resp.hovered() {
             painter.rect_filled(row, rr, pal.hover);
         }
@@ -9437,7 +9522,7 @@ impl App {
 
         // Header
         let header = Rect::from_min_size(full.min, vec2(full.width(), 30.0));
-        ui.painter().rect_filled(full, 0.0, self.pal.bg);
+        ui.painter().rect_filled(full, 0.0, self.pal.over_sheet());
         ui.painter().hline(
             header.x_range(),
             header.bottom() - 0.5,
@@ -9553,7 +9638,7 @@ impl App {
         let a = self.active;
         let pal = self.pal;
         let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 0.0, pal.bg);
+        ui.painter().rect_filled(full, 0.0, pal.over_sheet());
 
         // Header: item count and the size slider.
         let header = Rect::from_min_size(full.min, vec2(full.width(), 30.0));
@@ -9798,7 +9883,7 @@ impl App {
         let mut act: Option<Action> = None;
         let mut extract_go: Option<(Vec<Op>, Option<PathBuf>)> = None;
         egui::Modal::new(Id::unique("dialog"))
-            .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
+            .frame(egui::Frame::window(&ctx.global_style()).fill(self.pal.chrome).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
             .show(ctx, |ui| {
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -10266,9 +10351,9 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
         if enabled { Sense::click() } else { Sense::hover() },
     );
     if on {
-        ui.painter().rect_filled(rect, 6.0, pal.tint(0.18));
+        ui.painter().rect_filled(if pal.glass() { rect.shrink2(vec2(0.0, 2.0)) } else { rect }, pal.pill(6.0, rect.height()), pal.tint(0.18));
     } else if enabled && resp.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal.hover_solid());
+        ui.painter().rect_filled(if pal.glass() { rect.shrink2(vec2(0.0, 2.0)) } else { rect }, pal.pill(6.0, rect.height()), if pal.glass() { pal.hover } else { pal.hover_solid() });
     }
     let color = match (enabled, on) {
         (false, _) => pal.faint,
@@ -10581,11 +10666,13 @@ fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>)
 }
 
 /// The Design page of Settings: pick a look and change its own settings.
-fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [LookPrefs; 4]) {
+fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [LookPrefs; 5]) {
     use theme::{AccentChoice, Edge, PreviewAt, SelStyle, Side};
     set_heading(ui, "Design");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::SP_M;
+        let n = Look::ALL.len() as f32;
+        let card_w = ((ui.available_width() - (n - 1.0) * theme::SP_M) / n).clamp(96.0, 136.0).floor();
         for l in Look::ALL {
             let p = looks[l.index()];
             let dark = match p.mode {
@@ -10595,16 +10682,20 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
             };
             let lp = Palette::new(dark, l, &p);
             ui.vertical(|ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(136.0, 88.0), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(vec2(card_w, 88.0), Sense::click());
                 let painter = ui.painter();
                 let cr = 8.0;
                 painter.rect_filled(r, cr, lp.canvas);
+                if l == Look::Glass {
+                    // A hint of the wallpaper behind the glass.
+                    painter.rect_filled(r, cr, lp.accent.gamma_multiply(0.25));
+                }
                 let g = (lp.gap * 0.4).min(5.0);
                 let inner = r.shrink(g.max(0.0));
                 let side = Rect::from_min_max(inner.min, egui::pos2(inner.left() + 34.0, inner.bottom()));
                 let main = Rect::from_min_max(egui::pos2(side.right() + g, inner.top()), inner.max);
                 let tr = if g > 0.0 { 4.0 } else { 0.0 };
-                painter.rect_filled(side, tr, lp.sidebar);
+                painter.rect_filled(side, tr, if l == Look::Glass { lp.pane } else { lp.sidebar });
                 painter.rect_filled(main, tr, lp.bg);
                 if g == 0.0 {
                     painter.vline(side.right(), side.y_range(), Stroke::new(lp.rule, lp.border));
@@ -10720,6 +10811,13 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
                 .on_hover_text("0 joins the panels; more turns each panel into a rounded tile");
             ui.end_row();
 
+            if l == Look::Glass {
+                ui.label("Clearness");
+                ui.add(egui::Slider::new(&mut p.clarity, 5.0..=80.0).suffix(" %").fixed_decimals(0))
+                    .on_hover_text("How much of your wallpaper shows through the glass. More looks bolder, less is easier to read.");
+                ui.end_row();
+            }
+
             ui.label("Lines");
             ui.checkbox(&mut p.bold_rules, "Bold ink lines between panels");
             ui.end_row();
@@ -10734,6 +10832,7 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
                 Look::Swiss => "Inter and Inter Display",
                 Look::Fluent => "Segoe UI Variable",
                 Look::Bento => "Space Grotesk",
+                Look::Glass => if cfg!(windows) { "Segoe UI" } else { "Inter" },
             };
             ui.checkbox(&mut p.theme_font, format!("Use the design's font ({font}); off: the system font"));
             ui.end_row();
@@ -10849,7 +10948,7 @@ fn label_button(ui: &mut Ui, pal: &Palette, g: Glyph, text: &str, enabled: bool)
     let tw = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), pal.text).size().x);
     let (r, resp) = ui.allocate_exact_size(vec2(tw + 34.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, pal.hover_solid());
+        ui.painter().rect_filled(r, pal.pill(6.0, r.height()), if pal.glass() { pal.hover } else { pal.hover_solid() });
     }
     let c = if enabled { pal.text } else { pal.faint };
     paint_glyph(ui.painter(), Rect::from_center_size(r.left_center() + vec2(15.0, 0.0), vec2(15.0, 15.0)), g, c);
@@ -10860,9 +10959,9 @@ fn label_button(ui: &mut Ui, pal: &Palette, g: Glyph, text: &str, enabled: bool)
 fn small_toggle(ui: &mut Ui, pal: &Palette, g: Glyph, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
     if on {
-        ui.painter().rect_filled(rect, 4.0, pal.tint(0.18));
+        ui.painter().rect_filled(rect, pal.pill(4.0, rect.height()), pal.tint(0.18));
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, pal.hover);
+        ui.painter().rect_filled(rect, pal.pill(4.0, rect.height()), pal.hover);
     }
     paint_glyph(
         ui.painter(),
@@ -10906,9 +11005,9 @@ fn side_item(
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let p = ui.painter();
     if selected {
-        p.rect_filled(rect, 6.0, pal.tint(0.16));
+        p.rect_filled(rect, if pal.glass() { pal.r } else { 6.0 }, pal.tint(if pal.glass() { 0.24 } else { 0.16 }));
     } else if resp.hovered() {
-        p.rect_filled(rect, 6.0, pal.hover);
+        p.rect_filled(rect, if pal.glass() { pal.r } else { 6.0 }, pal.hover);
     }
     let ir = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
     match icon {
@@ -11133,7 +11232,7 @@ fn menu_row(ui: &mut Ui, pal: &Palette, label: &str, keys: &str, right: impl FnO
     let (r, resp) = ui.allocate_exact_size(vec2(w, ui.spacing().interact_size.y), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(r, theme::RADIUS, pal.hover_solid());
+        p.rect_filled(r, if pal.glass() { pal.r } else { theme::RADIUS as f32 }, if pal.glass() { pal.accent.gamma_multiply(MENU_GLOW) } else { pal.hover_solid() });
     }
     p.text(r.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::TEXT_M), pal.text);
     let sw = Rect::from_center_size(r.right_center() - vec2(pad + 13.0, 0.0), vec2(26.0, r.height()));
@@ -11160,11 +11259,32 @@ fn primary_button(ui: &Ui, text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_owned()).color(Color32::WHITE)).fill(accent.gamma_multiply(0.85))
 }
 
+fn sort_label(key: SortKey) -> String {
+    let name = match key {
+        SortKey::Name => "Name",
+        SortKey::Modified => "Modified",
+        SortKey::Created => "Created",
+        SortKey::Kind => "Type",
+        SortKey::Size => "Size",
+    };
+    format!("Sort: {name}")
+}
+
+/// Strength of the accent under the pointer in Glass menus.
+const MENU_GLOW: f32 = 0.38;
+
 /// Menus: roomier items, the same everywhere.
 fn menu_look(ui: &mut Ui) {
     ui.spacing_mut().button_padding = vec2(theme::SP_S, 3.0);
     ui.spacing_mut().interact_size.y = 24.0;
     ui.spacing_mut().item_spacing.y = 1.0;
+    // Glass menus light up in the accent color.
+    if ui.visuals().window_fill.a() < 255 {
+        let v = ui.visuals_mut();
+        let c = v.hyperlink_color.gamma_multiply(MENU_GLOW);
+        v.widgets.hovered.weak_bg_fill = c;
+        v.widgets.open.weak_bg_fill = c;
+    }
     ui.set_min_width(200.0);
 }
 
@@ -11289,21 +11409,33 @@ impl eframe::App for App {
         // Fluent: the files sit on a white sheet with a rounded corner over the mica.
         let sheet = pal.look == Look::Fluent && !tiled;
         let sheet_r = (pal.r + 4.0).round() as u8;
-        if tiled || sheet {
+        let glass = pal.glass();
+        if glass {
+            self.backdrop.update(&ctx, pal.dark);
+            let p = ctx.layer_painter(egui::LayerId::background());
+            let all = ctx.content_rect();
+            self.backdrop.paint(&p, all, crate::backdrop::place_on_monitor(self.hwnd), pal.canvas);
+            p.rect_filled(all, 0.0, pal.wash);
+        } else if tiled || sheet {
             ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.content_rect(), 0.0, pal.canvas);
         }
+        // Glass draws the top bar, sidebar and status line straight on the window.
+        let on_glass = |c: Color32| if glass { Color32::TRANSPARENT } else { c };
         let bar = |fill: Color32, x: i8, y: i8| {
             let f = egui::Frame::new()
                 .fill(fill)
                 .inner_margin(egui::Margin::symmetric(x, y));
-            if tiled {
+            if glass && fill == Color32::TRANSPARENT {
+                // Straight on the glass: no tile, only its margins.
+                f.outer_margin(egui::Margin::symmetric(half, 0))
+            } else if tiled {
                 f.outer_margin(egui::Margin::same(half)).corner_radius(rt)
             } else {
                 f
             }
         };
         egui::Panel::top("tabs")
-            .frame(egui::Frame::new().fill(if tiled { pal.canvas } else { pal.tabbar }))
+            .frame(egui::Frame::new().fill(if glass { Color32::TRANSPARENT } else if tiled { pal.canvas } else { pal.tabbar }))
             .exact_size(TAB_STRIP_H)
             .show_separator_line(false)
             .show(ui, |ui| self.tab_strip(ui));
@@ -11320,17 +11452,17 @@ impl eframe::App for App {
         }
         if prefs.toolbar == theme::Edge::Top {
             egui::Panel::top("toolbar")
-                .frame(bar(pal.chrome, 8, 7))
+                .frame(bar(on_glass(pal.chrome), if glass { 4 } else { 8 }, 7))
                 .show_separator_line(seps)
                 .show(ui, |ui| self.toolbar(ui));
         }
         egui::Panel::bottom("status")
-            .frame(bar(if tiled { pal.chrome } else { pal.tabbar }, 12, 2))
+            .frame(bar(on_glass(if tiled { pal.chrome } else { pal.tabbar }), 12, 2))
             .show_separator_line(seps)
             .show(ui, |ui| self.status_bar(ui));
         if prefs.toolbar == theme::Edge::Bottom {
             egui::Panel::bottom("toolbar")
-                .frame(bar(pal.chrome, 8, 7))
+                .frame(bar(on_glass(pal.chrome), if glass { 4 } else { 8 }, 7))
                 .show_separator_line(seps)
                 .show(ui, |ui| self.toolbar(ui));
         }
@@ -11353,7 +11485,7 @@ impl eframe::App for App {
         }
         if self.split {
             egui::Panel::bottom("fkeys")
-                .frame(bar(if tiled { pal.chrome } else { pal.tabbar }, 6, 3))
+                .frame(bar(on_glass(if tiled { pal.chrome } else { pal.tabbar }), 6, 3))
                 .show_separator_line(false)
                 .show(ui, |ui| self.fkey_bar(ui));
         }
@@ -11365,27 +11497,32 @@ impl eframe::App for App {
         side.resizable(true)
             .default_size(212.0)
             .size_range(150.0..=360.0)
-            .frame(bar(pal.sidebar, 8, 6))
+            .frame(bar(on_glass(pal.sidebar), if glass { 2 } else { 8 }, 6))
             .show_separator_line(seps && !sheet)
             .show(ui, |ui| self.sidebar(ui));
         if self.show_preview {
+            let under = ui.painter().add(egui::Shape::Noop);
+            let pane = if glass { egui::Frame::new().outer_margin(egui::Margin::same(half)) } else { bar(pal.chrome, 0, 0) };
             let lo = if self.info_mode { 380.0 } else { 200.0 };
-            if prefs.preview == theme::PreviewAt::Right {
+            let shown = if prefs.preview == theme::PreviewAt::Right {
                 egui::Panel::right("preview")
                     .resizable(true)
                     .default_size(300.0)
                     .size_range(lo..=640.0)
-                    .frame(bar(pal.chrome, 0, 0))
+                    .frame(pane)
                     .show_separator_line(seps)
-                    .show(ui, |ui| self.preview_pane(ui));
+                    .show(ui, |ui| self.preview_pane(ui))
             } else {
                 egui::Panel::bottom("preview_b")
                     .resizable(true)
                     .default_size(260.0)
                     .size_range(140.0..=640.0)
-                    .frame(bar(pal.chrome, 0, 0))
+                    .frame(pane)
                     .show_separator_line(seps)
-                    .show(ui, |ui| self.preview_pane(ui));
+                    .show(ui, |ui| self.preview_pane(ui))
+            };
+            if glass {
+                ui.painter().set(under, pal.glass_shape(shown.response.rect.shrink(half as f32), rt as f32));
             }
         }
         // The folder title, the action bar and the files make one tile.
@@ -11419,19 +11556,28 @@ impl eframe::App for App {
             }
             f.outer_margin(m).corner_radius(c)
         };
+        // Title, action bar and files share one outline.
+        let whole = ui.available_rect_before_wrap();
+        self.sheet = whole.shrink(half as f32);
         if title {
             egui::Panel::top("title")
-                .frame(part(0, pal.bg, 22, 12))
+                .frame(part(0, pal.sheet, 22, 12))
                 .show_separator_line(seps)
                 .show(ui, |ui| self.title_header(ui));
         }
         if self.action_bar {
             egui::Panel::top("actionbar")
-                .frame(part(1, pal.bg, 8, 4))
+                .frame(part(1, pal.sheet, 8, 4))
                 .show_separator_line(seps)
-                .show(ui, |ui| self.action_bar_ui(ui));
+                .show(ui, |ui| {
+                    if glass {
+                        let r = ui.max_rect().expand2(vec2(8.0, 4.0));
+                        ui.painter().with_clip_rect(r.expand(1.0)).hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.divider));
+                    }
+                    self.action_bar_ui(ui)
+                });
         }
-        let mut center = egui::Frame::new().fill(pal.bg);
+        let mut center = egui::Frame::new().fill(pal.sheet);
         if tiled {
             let mut m = egui::Margin::same(half);
             let mut c = egui::CornerRadius::same(rt);
@@ -11460,6 +11606,11 @@ impl eframe::App for App {
                     self.pane_view(ui);
                 }
             });
+        if glass {
+            let r = self.sheet;
+            ui.painter().rect_stroke(r, rt as f32, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+            ui.painter().add(theme::lit_edge(r, rt as f32, pal.rim));
+        }
         self.dialogs(&ctx);
         self.conflict_overlay(&ctx);
         self.update_taskbar(&ctx);
@@ -11475,6 +11626,9 @@ impl eframe::App for App {
             }
         }
         self.ring_paint(&ctx);
+        if glass {
+            crate::blur::frost_menus(&ctx, pal.menu(), pal.menu_radius().into(), pal.rim);
+        }
         if self.custom_titlebar {
             // No system frame: draw a hairline border so the window has an edge.
             ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("frame")))

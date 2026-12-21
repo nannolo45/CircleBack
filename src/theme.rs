@@ -3,7 +3,7 @@
 //! Everything is flat fills and 1 px strokes so it costs nothing to draw.
 //! Dark and light palettes follow the approved mockups; the accent is a setting.
 
-use egui::{Color32, Pos2, Rect, Stroke, Theme, vec2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, Theme, vec2};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -75,10 +75,11 @@ pub enum Look {
     Swiss,
     Fluent,
     Bento,
+    Glass,
 }
 
 impl Look {
-    pub const ALL: [Look; 4] = [Look::Classic, Look::Swiss, Look::Fluent, Look::Bento];
+    pub const ALL: [Look; 5] = [Look::Classic, Look::Swiss, Look::Fluent, Look::Bento, Look::Glass];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -86,6 +87,7 @@ impl Look {
             Look::Swiss => "Swiss",
             Look::Fluent => "Fluent",
             Look::Bento => "Bento",
+            Look::Glass => "Glass",
         }
     }
 
@@ -95,6 +97,7 @@ impl Look {
             Look::Swiss => "International style: black rules, one red accent, a big bold folder title.",
             Look::Fluent => "Native Windows 11 feel: mica chrome, a rounded white sheet, blue accent bars.",
             Look::Bento => "Tiled dashboard: every panel is its own rounded tile, lime marks focus.",
+            Look::Glass => "Frosted glass over your wallpaper, pill-shaped controls, and a near-solid sheet for the files.",
         }
     }
 
@@ -176,6 +179,8 @@ pub struct LookPrefs {
     pub sidebar: Side,
     pub preview: PreviewAt,
     pub toolbar: Edge,
+    /// Glass only: how much of the wallpaper shows through, in percent.
+    pub clarity: f32,
 }
 
 impl Default for LookPrefs {
@@ -198,6 +203,7 @@ impl LookPrefs {
             sidebar: Side::Left,
             preview: PreviewAt::Right,
             toolbar: Edge::Top,
+            clarity: 35.0,
         };
         match look {
             Look::Classic => base,
@@ -221,6 +227,12 @@ impl LookPrefs {
                 sel: SelStyle::Accent,
                 ..base
             },
+            Look::Glass => Self {
+                radius: 9.0,
+                gap: 8.0,
+                sel: SelStyle::Accent,
+                ..base
+            },
         }
     }
 
@@ -239,6 +251,7 @@ impl LookPrefs {
                     Look::Swiss => (0xff4b3e, 0xd3261b),
                     Look::Fluent => (0x60cdff, 0x005fb8),
                     Look::Bento => (0xc6f36b, 0x4f7a12),
+                    Look::Glass => (0x3fd0c2, 0x0b7a70),
                 };
                 hex(if dark { d } else { l })
             }
@@ -295,9 +308,56 @@ pub struct Palette {
     /// Width of lines between panels and columns.
     pub rule: f32,
     pub title_header: bool,
+    /// Fill of the sheet the files sit on: `bg`, but see-through for Glass.
+    pub sheet: Color32,
+    /// Glass: the wash over the wallpaper, the fill of pills and panes on it,
+    /// and the light along their top edge.
+    pub wash: Color32,
+    pub pane: Color32,
+    pub rim: Color32,
 }
 
 impl Palette {
+    pub fn glass(&self) -> bool {
+        self.look == Look::Glass
+    }
+
+    /// Corner radius of a control of height `h`: a full pill for Glass, else `r`.
+    pub fn pill(&self, r: f32, h: f32) -> f32 {
+        if self.glass() { h / 2.0 } else { r }
+    }
+
+    /// For painting files over their sheet, which is already there for Glass
+    /// (a second see-through coat would make it solid).
+    pub fn over_sheet(&self) -> Color32 {
+        if self.glass() { Color32::TRANSPARENT } else { self.bg }
+    }
+
+    /// Fill of menus and tooltips. See-through for Glass, where what is behind
+    /// them can be blurred.
+    pub fn menu(&self) -> Color32 {
+        if !self.glass() || !crate::blur::ready() {
+            return self.chrome;
+        }
+        let c = self.chrome;
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), if self.dark { 170 } else { 178 })
+    }
+
+    pub fn menu_radius(&self) -> u8 {
+        (self.r + 4.0).round().clamp(0.0, 24.0) as u8
+    }
+
+    /// A pane or pill of glass: soft shadow, fill, hairline and a lit top edge.
+    pub fn glass_shape(&self, rect: Rect, r: f32) -> Shape {
+        let shadow = egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(if self.dark { 50 } else { 20 }) };
+        Shape::Vec(vec![
+            shadow.as_shape(rect, r).into(),
+            egui::epaint::RectShape::new(rect, r, self.pane, Stroke::new(1.0, self.border), egui::StrokeKind::Inside).into(),
+            lit_edge(rect, r, self.rim),
+        ])
+    }
+
+
     pub fn new(dark: bool, look: Look, prefs: &LookPrefs) -> Self {
         let accent = prefs.accent_color(look, dark);
         let a = |alpha: f32| {
@@ -330,6 +390,10 @@ impl Palette {
                 r: 5.0,
                 rule: 1.0,
                 title_header: false,
+                sheet: Color32::TRANSPARENT,
+                wash: Color32::TRANSPARENT,
+                pane: Color32::TRANSPARENT,
+                rim: Color32::TRANSPARENT,
             }
         } else {
             Self {
@@ -357,6 +421,10 @@ impl Palette {
                 r: 5.0,
                 rule: 1.0,
                 title_header: false,
+                sheet: Color32::TRANSPARENT,
+                wash: Color32::TRANSPARENT,
+                pane: Color32::TRANSPARENT,
+                rim: Color32::TRANSPARENT,
             }
         };
         match (look, dark) {
@@ -461,6 +529,55 @@ impl Palette {
                 p.hover = Color32::from_black_alpha(9);
                 p.path_bg = hex(0xedf0e8);
             }
+            // `bg` and `chrome` are the solid versions of the sheet and the
+            // panes, for windows and for text drawn on a filled shape.
+            (Look::Glass, dark) => {
+                let wash = |c: u32| {
+                    let c = hex(c);
+                    let a = 1.0 - (prefs.clarity / 100.0).clamp(0.0, 0.9);
+                    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8)
+                };
+                let white = |a: f32| Color32::from_white_alpha((a * 255.0) as u8);
+                let ink = |a: f32| Color32::from_rgba_unmultiplied(20, 40, 55, (a * 255.0) as u8);
+                if dark {
+                    p.canvas = hex(0x1c2636);
+                    p.wash = wash(0x101620);
+                    p.chrome = hex(0x1f2937);
+                    p.bg = hex(0x10161f);
+                    p.sheet = Color32::from_rgba_unmultiplied(14, 19, 27, 189);
+                    p.focus_bg = white(0.045);
+                    p.pane = white(0.09);
+                    p.rim = white(0.34);
+                    p.border = white(0.13);
+                    p.divider = white(0.09);
+                    p.text = hex(0xeef3f6);
+                    p.muted = hex(0xb4c0ca);
+                    p.faint = hex(0x7f8c98);
+                    p.hover = white(0.08);
+                } else {
+                    p.canvas = hex(0xc9dde8);
+                    p.wash = wash(0xffffff);
+                    p.chrome = hex(0xf4f8fa);
+                    p.bg = Color32::WHITE;
+                    p.sheet = Color32::from_rgba_unmultiplied(255, 255, 255, 219);
+                    p.focus_bg = white(0.75);
+                    p.pane = white(0.52);
+                    p.rim = white(0.95);
+                    p.border = ink(0.14);
+                    p.divider = ink(0.10);
+                    p.text = hex(0x14202a);
+                    p.muted = hex(0x43515d);
+                    p.faint = hex(0x7d8a95);
+                    p.hover = ink(0.07);
+                }
+                p.tabbar = p.canvas;
+                p.sidebar = p.canvas;
+                p.field = p.chrome;
+                p.path_bg = a(0.24);
+            }
+        }
+        if look != Look::Glass {
+            p.sheet = p.bg;
         }
         p.r = prefs.radius;
         p.gap = prefs.gap;
@@ -516,7 +633,13 @@ impl Palette {
 
     /// Corner radius of tiles and windows.
     pub fn r_tile(&self) -> f32 {
-        if self.gap > 0.0 { (self.r * 1.6 + 4.0).min(22.0) } else { 0.0 }
+        if self.gap <= 0.0 {
+            0.0
+        } else if self.glass() {
+            self.r + 5.0
+        } else {
+            (self.r * 1.6 + 4.0).min(22.0)
+        }
     }
 
     fn visuals(&self) -> egui::Visuals {
@@ -526,12 +649,17 @@ impl Palette {
             egui::Visuals::light()
         };
         v.panel_fill = self.bg;
-        v.window_fill = self.chrome;
+        // Menus and tooltips; windows ask for the solid `chrome` themselves.
+        v.window_fill = self.menu();
+        if v.window_fill.a() < 255 {
+            // Drawn with the blur instead: under a see-through fill it would show.
+            v.popup_shadow = egui::Shadow::NONE;
+        }
         v.extreme_bg_color = self.field;
         v.faint_bg_color = self.chrome;
         v.hyperlink_color = self.accent;
         v.selection.bg_fill = self.tint(0.4);
-        v.selection.stroke = Stroke::new(1.0, self.sel_text);
+        v.selection.stroke = Stroke::new(1.0, if self.glass() { self.text } else { self.sel_text });
         v.window_stroke = Stroke::new(1.0, self.border);
         v.override_text_color = None;
         let r = self.r.round().clamp(0.0, 20.0) as u8;
@@ -561,7 +689,7 @@ impl Palette {
             wv.corner_radius = r.into();
             wv.expansion = 0.0;
         }
-        let rw = (self.r + 4.0).round().clamp(0.0, 24.0) as u8;
+        let rw = self.menu_radius();
         v.window_corner_radius = rw.into();
         v.menu_corner_radius = rw.into();
         v.slider_trailing_fill = true;
@@ -574,6 +702,24 @@ impl Palette {
         let f = |c: u8| (c as i16 + d).clamp(0, 255) as u8;
         Color32::from_rgb(f(base.r()), f(base.g()), f(base.b()))
     }
+}
+
+/// The light that catches the top edge of a piece of glass, fading out down
+/// the rounded corners.
+pub fn lit_edge(rect: Rect, r: f32, color: Color32) -> Shape {
+    let rect = rect.shrink(1.0);
+    let r = (r - 1.0).clamp(0.0, rect.height().min(rect.width()) / 2.0);
+    let steps = 8;
+    let mut pts = Vec::with_capacity(2 * steps + 2);
+    for (cx, from) in [(rect.left() + r, 180.0f32), (rect.right() - r, 270.0)] {
+        for k in 0..=steps {
+            let a = (from + 90.0 * k as f32 / steps as f32).to_radians();
+            pts.push(egui::pos2(cx + r * a.cos(), rect.top() + r + r * a.sin()));
+        }
+    }
+    let (top, fade) = (rect.top(), r.max(1.0));
+    let stroke = egui::epaint::PathStroke::new_uv(1.0, move |_, p| color.gamma_multiply(1.0 - ((p.y - top) / fade).clamp(0.0, 1.0)));
+    Shape::Path(egui::epaint::PathShape::line(pts, stroke))
 }
 
 /// Install both palettes so egui can follow the system theme by itself.
@@ -630,6 +776,10 @@ pub fn load_fonts(ctx: &egui::Context, look: Look, theme_font: bool) {
                     sys_bold.clone().or_else(|| Some(add("inter-sb", INTER_SEMI.to_vec()))),
                 )
             }
+            Look::Glass => (
+                sys.clone().or_else(|| Some(add("inter", INTER.to_vec()))),
+                sys_bold.clone().or_else(|| Some(add("inter-sb", INTER_SEMI.to_vec()))),
+            ),
             Look::Bento => (Some(add("grotesk", GROTESK.to_vec())), Some(add("grotesk-bold", GROTESK_BOLD.to_vec()))),
         }
     };

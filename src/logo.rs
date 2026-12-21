@@ -24,6 +24,7 @@ fn prims(look: Look, accent: Color32) -> Vec<Prim> {
         Color32::from_rgb((c.r() as f32 * f) as u8, (c.g() as f32 * f) as u8, (c.b() as f32 * f) as u8)
     };
     let back = shade(accent, 0.72);
+    let mix = |c: Color32, t: f32| c.lerp_to_gamma(Color32::WHITE, t);
     let ink = on_color(accent);
     let chevron = |w: f32| Prim::Line(vec![[27.0, 27.0], [36.0, 36.0], [27.0, 45.0]], w, ink);
     match look {
@@ -49,6 +50,14 @@ fn prims(look: Look, accent: Color32) -> Vec<Prim> {
             Prim::Rect([4.0, 15.0, 60.0, 56.0], 8.0, back),
             Prim::Rect([4.0, 20.0, 60.0, 56.0], 8.0, accent),
             Prim::Line(vec![[28.0, 29.5], [35.5, 37.5], [28.0, 45.5]], 4.5, ink),
+        ],
+        // Glass: rounded, with light along the top of the front sheet.
+        Look::Glass => vec![
+            Prim::Rect([4.0, 9.0, 28.0, 30.0], 7.0, back),
+            Prim::Rect([4.0, 15.0, 60.0, 56.0], 9.0, back),
+            Prim::Rect([4.0, 19.0, 60.0, 56.0], 9.0, mix(accent, 0.55)),
+            Prim::Rect([4.0, 21.0, 60.0, 56.0], 9.0, accent),
+            Prim::Line(vec![[28.0, 30.5], [35.5, 38.5], [28.0, 46.5]], 5.0, ink),
         ],
         // Bento: the folder sits on its own dark tile, like every panel.
         Look::Bento => vec![

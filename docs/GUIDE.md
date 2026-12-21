@@ -665,7 +665,10 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
   slate and teal; **Swiss** is white with black rules, one red accent and a big bold
   folder title; **Fluent** feels native on Windows 11 (mica sidebar, white rounded
   sheet, blue accent bars); **Bento** turns every panel into a rounded tile with a
-  lime focus color. Each design keeps its own settings: theme (match Windows, dark
+  lime focus color; **Glass** frosts the window over your blurred wallpaper, with
+  pill-shaped buttons, see-through menus and a near-solid sheet that keeps file names
+  easy to read (its **Clearness** setting says how much of the wallpaper shows; other
+  windows behind CircleBack don't show through). Each design keeps its own settings: theme (match Windows, dark
   or light), accent color (the design's own, a preset or any color), how the
   selected row looks (tint, bar, solid accent, solid ink), corner radius, space
   between panels (above 0 every panel is a tile), bold lines, the big folder title,
