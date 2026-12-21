@@ -195,7 +195,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Nearby").strong().size(theme::TEXT_M).color(pal.text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Open").clicked() {
+                if super::mini_button(ui, "Open").clicked() {
                     self.actions.push(Action::Nearby);
                 }
             });
@@ -404,7 +404,7 @@ fn window(ctx: &egui::Context, pal: &Palette, s: &Share, v: &View, w: &mut Win, 
                         ui.label(RichText::new("Transfers").size(theme::TEXT_L).strong());
                         if recent.iter().any(|t| t.state().over()) {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("Clear finished").clicked() {
+                                if super::mini_button(ui, "Clear finished").clicked() {
                                     s.clear(None);
                                 }
                             });
@@ -460,23 +460,29 @@ fn devices(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win) {
         if p.trusted {
             sub.push_str(" \u{b7} trusted");
         }
-        let text = ui.painter().with_clip_rect(Rect::from_min_max(rect.min, egui::pos2(rect.right() - 170.0, rect.bottom())));
-        text.text(rect.left_top() + vec2(44.0, 5.0), Align2::LEFT_TOP, &p.name, FontId::proportional(theme::TEXT_M), pal.text);
-        text.text(rect.left_top() + vec2(44.0, 24.0), Align2::LEFT_TOP, sub, FontId::proportional(theme::TEXT_S), pal.muted);
-        let inner = Rect::from_min_max(egui::pos2(rect.right() - 168.0, rect.top()), rect.max - vec2(8.0, 0.0));
-        {
+        let inner = Rect::from_min_max(egui::pos2(rect.left() + 120.0, rect.top()), rect.max - vec2(8.0, 0.0));
+        let buttons = {
             // Doesn't move the list's own cursor, also when there is no button.
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
             if !w.files.is_empty() && ui.add(primary_button(ui, "Send")).clicked() {
                 send_to = Some(p);
             }
             if p.trusted {
-                if ui.small_button("Stop trusting").on_hover_text("Ask again before taking its files").clicked() {
+                if super::mini_button(ui, "Stop trusting").on_hover_text("Ask again before taking its files").clicked() {
                     s.untrust(&p.fingerprint);
                 }
             } else if p.circleback && ui.button("Pair\u{2026}").on_hover_text("Compare a number on both screens; then files arrive without asking").clicked() {
                 s.pair(p);
             }
+            ui.min_rect().left()
+        };
+        // The name gets the room that the buttons leave.
+        let room = (buttons - theme::SP_S - (rect.left() + 44.0)).max(0.0);
+        for (y, text, size, color) in [(5.0, &p.name, theme::TEXT_M, pal.text), (24.0, &sub, theme::TEXT_S, pal.muted)] {
+            let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), FontId::proportional(size), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let g = ui.painter().layout_job(job);
+            ui.painter().galley(rect.left_top() + vec2(44.0, y), g, color);
         }
         let row = row.on_hover_text(format!("{}\nFingerprint {}", p.addr.ip(), &p.fingerprint[..16.min(p.fingerprint.len())]));
         if row.clicked() {
@@ -529,17 +535,17 @@ fn transfer_row(ui: &mut Ui, pal: &Palette, s: &Share, t: &Transfer, pin: Option
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !st.over() {
-                    if ui.small_button("Cancel").clicked() {
+                    if super::mini_button(ui, "Cancel").clicked() {
                         s.cancel(t.id);
                     }
                 } else if t.can_retry() {
-                    if ui.small_button("Send again").clicked() {
+                    if super::mini_button(ui, "Send again").clicked() {
                         s.retry(t.id);
                     }
                 } else if st == State::Done && !t.outgoing {
                     let first = t.results.lock().ok().and_then(|r| r.first().cloned());
                     if let Some(p) = first
-                        && ui.small_button("Show").clicked()
+                        && super::mini_button(ui, "Show").clicked()
                     {
                         actions.push(Action::ShowFile(p));
                         close = true;
@@ -614,11 +620,11 @@ fn receiving(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win, here:
     ui.horizontal(|ui| {
         ui.label("Files are saved in");
         ui.label(RichText::new(fs::display_name(&inbox)).strong()).on_hover_text(inbox.display().to_string());
-        if inbox != here && !(cfg!(windows) && fs::is_root(here)) && ui.small_button(format!("Use {}", fs::display_name(here))).on_hover_text(here.display().to_string()).clicked() {
+        if inbox != here && !(cfg!(windows) && fs::is_root(here)) && super::mini_button(ui, format!("Use {}", fs::display_name(here))).on_hover_text(here.display().to_string()).clicked() {
             let d = here.to_owned();
             s.change(|c| c.inbox = Some(d));
         }
-        if c.inbox.is_some() && ui.small_button("Use Downloads").clicked() {
+        if c.inbox.is_some() && super::mini_button(ui, "Use Downloads").clicked() {
             s.change(|c| c.inbox = None);
         }
     });
@@ -626,7 +632,7 @@ fn receiving(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win, here:
     for t in away {
         ui.horizontal(|ui| {
             ui.label(small(format!("Trusted, not here now: {}", t.name), pal.muted));
-            if ui.small_button("Stop trusting").clicked() {
+            if super::mini_button(ui, "Stop trusting").clicked() {
                 s.untrust(&t.fingerprint);
             }
         });

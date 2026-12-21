@@ -333,14 +333,10 @@ impl Palette {
         if self.glass() { Color32::TRANSPARENT } else { self.bg }
     }
 
-    /// Fill of menus and tooltips. See-through for Glass, where what is behind
+    /// Whether menus and tooltips are see-through: only where what is behind
     /// them can be blurred.
-    pub fn menu(&self) -> Color32 {
-        if !self.glass() || !crate::blur::ready() {
-            return self.chrome;
-        }
-        let c = self.chrome;
-        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), if self.dark { 170 } else { 178 })
+    pub fn glass_menus(&self) -> bool {
+        self.glass() && crate::blur::ready()
     }
 
     pub fn menu_radius(&self) -> u8 {
@@ -649,10 +645,11 @@ impl Palette {
             egui::Visuals::light()
         };
         v.panel_fill = self.bg;
-        // Menus and tooltips; windows ask for the solid `chrome` themselves.
-        v.window_fill = self.menu();
-        if v.window_fill.a() < 255 {
-            // Drawn with the blur instead: under a see-through fill it would show.
+        v.window_fill = self.chrome;
+        if self.glass_menus() {
+            // Marks menus and tooltips for `blur::frost_menus`, which makes
+            // them see-through and draws the shadow. Windows and dialogs keep
+            // their shadow, so they always stay solid.
             v.popup_shadow = egui::Shadow::NONE;
         }
         v.extreme_bg_color = self.field;

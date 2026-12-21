@@ -4,6 +4,12 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.30
+- Glass design: windows and dialogs, such as Send to a nearby device, are solid and easy to read
+- Text in small buttons no longer touches the edges, and long names are shortened to fit
+- In a narrow window, the bar above the files shows only icons instead of cutting off words
+- Sort menu: the selected line's name is readable again
+
 ## 0.17.29
 - When a new version is out, CircleBack asks if you want to update and lists what's new
 - After an update, a short "What's new" shows once
