@@ -9,7 +9,7 @@
 //! Fedora the update is the release's .rpm, installed with `pkexec dnf`.
 //!
 //! Downloads go through the system's curl (Windows 10 and later ship
-//! curl.exe), so CircleBack carries no TLS stack of its own. The file is
+//! curl.exe), which follows the system's certificates and proxy. The file is
 //! checked against the SHA-256 digest GitHub lists for it.
 
 use std::io::Read;

@@ -27,6 +27,7 @@ Contents
     - [Selecting without the mouse](#selecting-without-the-mouse)
     - [Renaming many files at once](#renaming-many-files-at-once)
     - [Folder rules: sorting Downloads](#folder-rules-sorting-downloads)
+    - [Sending files to nearby devices](#sending-files-to-nearby-devices)
     - [Recent, Starred, git, info and terminal](#10b-recent-starred-git-info-and-terminal)
 11. [Settings and keyboard shortcuts](#11-settings-and-keyboard-shortcuts)
 12. [All default shortcuts](#12-all-default-shortcuts)
@@ -613,6 +614,44 @@ Rules never replace a file (a taken name gets a number, like "photo (2).jpg"), n
 delete permanently, and leave folders, hidden files, unfinished downloads and files in
 use alone.
 
+### Sending files to nearby devices
+
+Send files straight to another computer or a phone on the same network, with no cloud
+and no cable. The other computer needs CircleBack; a phone needs the free
+[LocalSend](https://localsend.org) app (Android and iPhone).
+
+1. On the receiving computer, click **Nearby** at the bottom of the sidebar. On a phone,
+   open LocalSend.
+2. On this one, select files or folders and press **Alt+S** (also **Send** above the
+   files, the right-click menu, or Ctrl+K).
+3. Pick the device: ↑ ↓ and Enter, or its **Send** button.
+4. The other side is asked, and nothing is copied before it says yes.
+
+![The Nearby window](img/30-nearby.png)
+
+![The question on the receiving computer](img/31-nearby-question.png)
+
+To send from a phone to the computer, click **Nearby** on the computer, then choose the
+files in LocalSend on the phone and tap the computer's name.
+
+- **Pair** two computers to skip the question from then on: press **Pair…**, check that
+  both screens show the same six digits, and confirm on both. For a phone, tick **Always
+  accept files from this device** when it sends something. **Stop trusting** in the
+  Nearby window takes it back.
+- Files land in **Downloads**, or in the folder you choose in the Nearby window. **Save
+  here** in the question puts them in the folder you're looking at. Nothing is replaced:
+  a taken name gets a number, like "photo (2).jpg".
+- If the connection drops between two computers, **Send again** goes on where it stopped.
+- Other devices can see this computer only while the Nearby window is open. Tick
+  **Receive whenever CircleBack is open** to be reachable all the time.
+- Transfers are encrypted between the two devices, and go straight from one to the other.
+
+**A device doesn't show up?** Both must be on the same network (guest Wi-Fi often keeps
+devices apart). Press **Search again**, or **Add by address…** and type the other
+device's IP address. The first time, Windows may ask whether CircleBack may use the
+network: allow it on private networks. On Linux with a firewall, open port 53317 for TCP
+and UDP.
+
 ## 10b. Recent, Starred, git, info and terminal
 
 **Recent** (in the sidebar under Home) lists the files you opened from CircleBack and
@@ -781,6 +820,7 @@ and maximize buttons on the left or the right.
 | Properties | Alt+Enter, Ctrl+I |
 | Extract to a folder / extract here / Extract window | Ctrl+E / Alt+E / Ctrl+Shift+X |
 | Sort Downloads by your folder rules (preview first) | Ctrl+Shift+D |
+| Send the selection to a nearby computer or phone | Alt+S |
 | Compress to ZIP file | Alt+Z |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |

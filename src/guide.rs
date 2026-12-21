@@ -36,6 +36,8 @@ const IMAGES: &[(&str, &[u8])] = &[
     ("27-omnibox.png", include_bytes!("../docs/img/27-omnibox.png")),
     ("28-folder-rules.png", include_bytes!("../docs/img/28-folder-rules.png")),
     ("29-sort-preview.png", include_bytes!("../docs/img/29-sort-preview.png")),
+    ("30-nearby.png", include_bytes!("../docs/img/30-nearby.png")),
+    ("31-nearby-question.png", include_bytes!("../docs/img/31-nearby-question.png")),
 ];
 
 /// GitHub-style anchor: lower case, spaces to dashes, punctuation dropped.
