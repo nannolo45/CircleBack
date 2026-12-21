@@ -399,7 +399,8 @@ Linux) links are kept. Nothing is overwritten: a name that is taken gets "- Copy
 Progress, pause and cancel are in the operations panel (a cancelled zip leaves
 nothing behind), and **Ctrl+Z** removes the zip again.
 
-**Extracting archives:** CircleBack opens .zip, .7z, .tar, .tar.gz/.tgz, .tar.xz,
+**Extracting archives:** CircleBack opens .zip, .7z, .rar (RAR 1.5 to 7, .cbr comics
+too), .tar, .tar.gz/.tgz, .tar.xz,
 .tar.bz2 and .tar.zst archives, and single compressed files (.gz, .xz, .bz2, .zst),
 on Windows and Linux alike. Select one or more and use **Extract to "name"**
 (**Ctrl+E**) to put each into a new folder named after it (an archive that already
@@ -419,7 +420,22 @@ files away again. On Linux, while CircleBack is the default file manager, it is 
 the default app for archives, as GNOME Files is: opening a zip from Firefox's
 downloads, or double-clicking one, opens the Extract window. On Windows,
 double-clicking an archive in CircleBack always opens the Extract window.
-Password-protected archives and .rar files can't be opened yet.
+**Split archives** open as one. CircleBack knows these ways of naming the parts:
+
+| Parts | Made by |
+|---|---|
+| name.part1.rar, name.part2.rar, … | WinRAR, RAR 3 and later |
+| name.rar, name.r00, name.r01, … | older WinRAR |
+| name.z01, name.z02, …, name.zip | WinZip, 7-Zip, zip -s |
+| name.7z.001, name.zip.001, name.rar.001, … (also from .000) | 7-Zip, HJSplit, Total Commander |
+| name.zip.01 or name.7z.0001 (2 or 4 digits), name.zip.part1 | other splitters |
+| name.tar.gz.aa, name.tar.gz.ab, … | split on Linux |
+
+Numbered parts of a file with no archive name (backup.001, …) open too when the
+first part is a zip, 7z or rar. Keep all parts in the same folder and open any of
+them; CircleBack names a part that is missing. A .rar cut into numbered or lettered
+pieces is joined into a temporary file first, so its contents show up once
+extracted. Password-protected archives can't be opened yet.
 
 **Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties
 window on Windows. On Linux CircleBack shows its own: type, size (a folder's total is

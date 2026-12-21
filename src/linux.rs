@@ -1128,10 +1128,14 @@ pub fn extracts_by_default(path: &Path) -> bool {
 
 /// Make CircleBack's Extract entry the default for archives.
 fn set_archive_defaults() -> Result<(), String> {
+    set_defaults_for(&archive_mimes())
+}
+
+fn set_defaults_for(mimes: &[&str]) -> Result<(), String> {
     let ok = Command::new("xdg-mime")
         .arg("default")
         .arg(EXTRACT_DESKTOP_ID)
-        .args(archive_mimes())
+        .args(mimes)
         .status()
         .map_err(|e| format!("xdg-mime: {e}"))?
         .success();
@@ -1139,16 +1143,27 @@ fn set_archive_defaults() -> Result<(), String> {
 }
 
 /// Users who made CircleBack the default file manager before it could
-/// extract get archives too, once (a later choice of theirs is kept).
+/// extract get archives too, once per kind of archive: the marker lists the
+/// types already taken (empty: those before RAR), so a later choice of
+/// theirs is kept and new types (RAR) are still added.
 pub fn adopt_archives_once() {
     let marker = data_home().join("io.github.nannolo45.circleback/archives-adopted");
-    if marker.exists() || !is_default() {
+    if !is_default() {
+        return;
+    }
+    let all = archive_mimes();
+    let new: Vec<&str> = match fs::read_to_string(&marker) {
+        Ok(done) if done.trim().is_empty() => all.iter().copied().filter(|m| m.contains("rar")).collect(),
+        Ok(done) => all.iter().copied().filter(|m| !done.lines().any(|l| l == *m)).collect(),
+        Err(_) => all.clone(),
+    };
+    if new.is_empty() {
         return;
     }
     let Ok(exe) = exe() else { return };
-    if ensure_desktop_file(&exe).is_ok() && set_archive_defaults().is_ok() {
+    if ensure_desktop_file(&exe).is_ok() && set_defaults_for(&new).is_ok() {
         let _ = fs::create_dir_all(marker.parent().unwrap());
-        let _ = fs::write(&marker, "");
+        let _ = fs::write(&marker, all.join("\n") + "\n");
         reload_apps();
     }
 }

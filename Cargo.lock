@@ -638,10 +638,11 @@ dependencies = [
 
 [[package]]
 name = "circleback"
-version = "0.17.20"
+version = "0.17.22"
 dependencies = [
  "arboard",
  "bzip2",
+ "cc",
  "clipboard-win",
  "crossbeam-channel",
  "eframe",
@@ -667,6 +668,7 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "trash",
+ "unrar_sys",
  "vt100",
  "wayland-backend",
  "wayland-client",
@@ -4051,6 +4053,17 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unrar_sys"
+version = "0.5.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b77675b883cfbe6bf41e6b7a5cd6008e0a83ba497de3d96e41a064bbeead765"
+dependencies = [
+ "cc",
+ "libc",
+ "winapi",
+]
 
 [[package]]
 name = "urlencoding"

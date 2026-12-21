@@ -126,7 +126,7 @@ in CircleBack instead of File Explorer** (per user, no admin rights; untick to u
 Grab **`CircleBack-Setup-<version>.exe`** from the [Releases](../../releases) page and
 run it. Setup installs CircleBack just for you (`%LOCALAPPDATA%\Programs\CircleBack`, no
 administrator rights) or for everyone (Program Files), adds it to the Start menu and to
-**Settings → Apps** (to uninstall), and adds it under **Open with** for .zip, .7z and
+**Settings → Apps** (to uninstall), and adds it under **Open with** for .zip, .7z, .rar and
 .tar archives. To update, run a newer Setup: it finds the installed copy, closes
 CircleBack if it's open, replaces it and starts it again; settings are kept. Silent
 update: `CircleBack-Setup-<version>.exe /S`.
