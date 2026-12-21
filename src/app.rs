@@ -867,6 +867,15 @@ pub struct App {
     logo_key: Option<(Look, Color32)>,
     /// In-app drag in progress (platforms without native drag and drop).
     dragging: Option<Vec<PathBuf>>,
+    /// A native drag just ended: Windows kept the mouse release for itself,
+    /// so egui still thinks the button is down. Send it a release so the
+    /// next click and drag work.
+    release_after_drag: bool,
+    /// Wayland drag source, so files can be dragged out to other apps.
+    #[cfg(target_os = "linux")]
+    wl_drag: Option<crate::wl_drag::Dragger>,
+    #[cfg(target_os = "linux")]
+    wl_drag_tried: bool,
     /// Where things can be dropped, recorded while drawing: folder rows first,
     /// then whole columns. Used on the next frame.
     row_zones: Vec<(Rect, PathBuf)>,
@@ -1398,6 +1407,11 @@ impl App {
             hwnd: None,
             logo_key: None,
             dragging: None,
+            release_after_drag: false,
+            #[cfg(target_os = "linux")]
+            wl_drag: None,
+            #[cfg(target_os = "linux")]
+            wl_drag_tried: false,
             row_zones: Vec::new(),
             col_zones: Vec::new(),
             drop_hover: None,
@@ -1672,10 +1686,19 @@ impl App {
                 c.marked.insert(s);
             }
         }
-        if !c.marked.remove(&path) {
+        if c.marked.remove(&path) {
+            // Ctrl+click on a selected item takes it out. The cursor stays on
+            // it (drawn as an outline only) unless that leaves one item or
+            // none: then the one left is the selection, or nothing is.
+            c.selected = match c.marked.len() {
+                0 => None,
+                1 => c.marked.iter().next().cloned(),
+                _ => Some(path.clone()),
+            };
+        } else {
             c.marked.insert(path.clone());
+            c.selected = Some(path.clone());
         }
-        c.selected = Some(path.clone());
         c.anchor = Some(path);
         self.columns.truncate(col + 1);
         self.collapse_single_mark(col);
@@ -2092,7 +2115,10 @@ impl App {
                     // Real OLE drag: works with Explorer, the desktop, other
                     // apps, and back into CircleBack (arrives as a file drop).
                     Some(hwnd) => {
-                        if let Err(e) = shell::drag_out(hwnd, &paths) {
+                        let result = shell::drag_out(hwnd, &paths);
+                        self.release_after_drag = true;
+                        if let Err(e) = result {
+                            crate::crash::log(&format!("drag out of {} item(s) failed: {e}", paths.len()));
                             self.status = Some((format!("Drag failed: {e}"), true));
                         }
                     }
@@ -3449,6 +3475,23 @@ impl App {
         if let Some(paths) = self.dragging.clone() {
             let released = ctx.input(|i| i.pointer.any_released());
             let pos = ctx.input(|i| i.pointer.latest_pos());
+            // Wayland: past the edge of the window the drag becomes a real one,
+            // which other apps (Firefox, Files, ...) can take.
+            #[cfg(target_os = "linux")]
+            if let (Some(d), Some(p), false) = (&self.wl_drag, pos, released) {
+                if !ctx.content_rect().shrink(2.0).contains(p) && ctx.input(|i| i.pointer.primary_down()) {
+                    self.dragging = None;
+                    self.drop_hover = None;
+                    // The compositor keeps the mouse release from here on.
+                    self.release_after_drag = true;
+                    if let Err(e) = d.start(&paths) {
+                        crate::crash::log(&format!("Wayland drag failed: {e}"));
+                        self.status = Some((format!("Drag failed: {e}"), true));
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+            }
             let target = pos
                 .and_then(|p| self.zone_at(p))
                 .filter(|t| !paths.contains(t));
@@ -8191,9 +8234,10 @@ impl App {
                 let e = view.get(pos);
                 let marked = self.columns[i].marked.contains(&e.path);
                 let cursor = view.sel_pos == Some(pos);
-                // Selection mode: the cursor is only an outline, so you can
+                // Selection mode, or a cursor taken out of a multi-selection with
+                // Ctrl+click: the cursor is only an outline, so you can
                 // see which items are really selected.
-                let outline = cursor && self.selection_mode && i == self.active;
+                let outline = cursor && ((self.selection_mode && i == self.active) || (!marked && !self.columns[i].marked.is_empty()));
                 let selected = marked || (cursor && !outline);
                 self.cursor_outline = outline;
                 self.draw_row(ui, i, e, selected, is_active, true, &fields);
@@ -9078,9 +9122,10 @@ impl App {
                 let e = view.get(pos);
                 let marked = self.columns[a].marked.contains(&e.path);
                 let cursor = view.sel_pos == Some(pos);
-                // Selection mode: the cursor is only an outline, so you can
+                // Selection mode, or a cursor taken out of a multi-selection with
+                // Ctrl+click: the cursor is only an outline, so you can
                 // see which items are really selected.
-                let outline = cursor && self.selection_mode && a == self.active;
+                let outline = cursor && ((self.selection_mode && a == self.active) || (!marked && !self.columns[a].marked.is_empty()));
                 let selected = marked || (cursor && !outline);
                 self.cursor_outline = outline;
                 self.draw_row(ui, a, e, selected, true, false, &fields);
@@ -9211,7 +9256,7 @@ impl App {
                     let e = view.get(pos);
                     let marked = self.columns[a].marked.contains(&e.path);
                     let cursor = view.sel_pos == Some(pos);
-                    let outline = cursor && self.selection_mode;
+                    let outline = cursor && (self.selection_mode || (!marked && !self.columns[a].marked.is_empty()));
                     let selected = marked || (cursor && !outline);
                     let tile = Rect::from_min_size(
                         row.min + vec2(8.0 + c as f32 * tile_w, 0.0),
@@ -10453,6 +10498,27 @@ fn step_pos(step: isize, cur: Option<usize>, len: usize) -> usize {
     }
 }
 
+/// Drag source for Wayland windows (None on X11, or when it can't be set up).
+#[cfg(target_os = "linux")]
+fn wayland_dragger(frame: &eframe::Frame) -> Option<crate::wl_drag::Dragger> {
+    use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+    let RawDisplayHandle::Wayland(d) = frame.display_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let RawWindowHandle::Wayland(w) = frame.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    // Safety: winit keeps the display and the window's surface for as long
+    // as the app runs.
+    match unsafe { crate::wl_drag::Dragger::new(d.display.as_ptr(), w.surface.as_ptr()) } {
+        Ok(drag) => Some(drag),
+        Err(e) => {
+            crate::crash::log(&format!("Wayland drag and drop unavailable: {e}"));
+            None
+        }
+    }
+}
+
 fn native_hwnd(frame: &eframe::Frame) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match frame.window_handle().ok()?.as_raw() {
@@ -10590,6 +10656,11 @@ impl eframe::App for App {
             self.hwnd = native_hwnd(frame);
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| crate::crash::log("first frame"));
+        }
+        #[cfg(target_os = "linux")]
+        if !self.wl_drag_tried {
+            self.wl_drag_tried = true;
+            self.wl_drag = wayland_dragger(frame);
         }
         self.icons.poll(&ctx);
         self.thumbs.poll(&ctx);
@@ -10869,6 +10940,9 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
+        if self.release_after_drag {
+            ctx.request_repaint();
+        }
         if let Some(t) = self.copy_text.take() {
             ctx.copy_text(t);
         }
@@ -10889,6 +10963,18 @@ impl eframe::App for App {
     /// Tab switches panes in the split view. Take it before egui uses it to
     /// move keyboard focus between widgets.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if std::mem::take(&mut self.release_after_drag) {
+            let pos = self.drop_pointer(ctx).unwrap_or(egui::Pos2::ZERO);
+            raw.events.insert(
+                0,
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::default(),
+                },
+            );
+        }
         // The terminal has the keyboard: everything goes to the shell except
         // the keys that leave it (F4, Alt+arrows).
         if self.term_focus && self.show_term && self.dialog.is_none() && self.palette.is_none() && self.global_bar.is_none() && self.settings.is_none() {
