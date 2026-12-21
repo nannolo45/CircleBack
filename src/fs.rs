@@ -461,20 +461,30 @@ pub fn kind_label(e: &Entry) -> String {
 
 /// Picks a destination name in `dir` that does not exist yet, Windows style:
 /// "name - Copy.ext", "name - Copy (2).ext", ...
+/// Splits a name where a copy's suffix goes: before the extension, which
+/// for "x.tar.gz" is ".tar.gz". Folders and dotfiles keep their whole name.
+fn split_ext(name: &str, is_dir: bool) -> (&str, &str) {
+    if is_dir {
+        return (name, "");
+    }
+    let lower = name.to_lowercase();
+    for two in [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar.z"] {
+        if lower.len() > two.len() && lower.ends_with(two) {
+            return name.split_at(name.len() - two.len());
+        }
+    }
+    match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name, ""),
+    }
+}
+
 pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     let candidate = dir.join(name);
     if !candidate.exists() {
         return candidate;
     }
-    let p = Path::new(name);
-    let stem = p
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+    let (stem, ext) = split_ext(name, candidate.is_dir());
     for i in 1.. {
         let n = if i == 1 {
             format!("{stem} - Copy{ext}")
@@ -551,6 +561,12 @@ mod tests {
         assert_eq!(unique_dest(&dir, "a.txt"), dir.join("a - Copy.txt"));
         fs::write(dir.join("a - Copy.txt"), b"x").unwrap();
         assert_eq!(unique_dest(&dir, "a.txt"), dir.join("a - Copy (2).txt"));
+        std::fs::write(dir.join("p.tar.gz"), "").unwrap();
+        assert_eq!(unique_dest(&dir, "p.tar.gz"), dir.join("p - Copy.tar.gz"));
+        std::fs::create_dir(dir.join("v1.2")).unwrap();
+        assert_eq!(unique_dest(&dir, "v1.2"), dir.join("v1.2 - Copy"));
+        std::fs::write(dir.join(".bashrc"), "").unwrap();
+        assert_eq!(unique_dest(&dir, ".bashrc"), dir.join(".bashrc - Copy"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

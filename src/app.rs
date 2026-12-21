@@ -686,6 +686,25 @@ fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, ac
 
 /// UI interactions are collected while drawing and applied afterwards, which
 /// keeps borrowing simple and makes every action go through one place.
+/// Something that opens when a drag rests on it (spring-loaded).
+#[derive(Clone, PartialEq)]
+enum Spring {
+    Tab(usize),
+    /// A folder in pane `pane`, column `col`. `columns`: Miller columns,
+    /// where opening selects it; otherwise the view goes into it.
+    Folder { pane: usize, col: usize, path: PathBuf, columns: bool },
+}
+
+impl Spring {
+    /// How long the drag has to rest before it opens, in seconds.
+    fn delay(&self) -> f64 {
+        match self {
+            Spring::Tab(_) => 0.5,
+            Spring::Folder { .. } => 0.75,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Action {
     Select {
@@ -717,6 +736,8 @@ enum Action {
     NewTab(PathBuf),
     /// Start dragging the current selection (which includes `path`).
     StartDrag(PathBuf),
+    /// Clear the selection in a column (a click on blank space).
+    ClearSelection(usize),
     /// Show the Windows Explorer menu for the selection.
     ShellMenu,
     CloseTab(usize),
@@ -883,6 +904,15 @@ pub struct App {
     row_zones: Vec<(Rect, PathBuf)>,
     col_zones: Vec<(Rect, PathBuf)>,
     drop_hover: Option<PathBuf>,
+    /// Spring-loaded folders and tabs: hovering one while dragging opens it.
+    /// Recorded while drawing, used on the next frame.
+    spring_zones: Vec<(Rect, Spring)>,
+    /// What the drag is resting on, since when, and whether it has opened.
+    spring: Option<(Spring, f64, bool)>,
+    /// Where the pointer was when something last sprang open. Opening moves
+    /// things around (a new column slides in), so nothing else opens until
+    /// the pointer moves: otherwise it could tunnel through folders by itself.
+    spring_at: Option<egui::Pos2>,
     tabs: Vec<TabState>,
     tab: usize,
     ctx: egui::Context,
@@ -1419,6 +1449,9 @@ impl App {
             wl_drag_tried: false,
             row_zones: Vec::new(),
             col_zones: Vec::new(),
+            spring_zones: Vec::new(),
+            spring: None,
+            spring_at: None,
             drop_hover: None,
             tabs: vec![TabState::default()],
             tab: 0,
@@ -2142,18 +2175,21 @@ impl App {
                 {
                     paths = vec![path];
                 }
-                match self.hwnd.filter(|_| shell::NATIVE) {
-                    // Real OLE drag: works with Explorer, the desktop, other
-                    // apps, and back into CircleBack (arrives as a file drop).
-                    Some(hwnd) => {
-                        let result = shell::drag_out(hwnd, &paths);
-                        self.release_after_drag = true;
-                        if let Err(e) = result {
-                            crate::crash::log(&format!("drag out of {} item(s) failed: {e}", paths.len()));
-                            self.status = Some((format!("Drag failed: {e}"), true));
-                        }
-                    }
-                    None => self.dragging = Some(paths),
+                // The drag stays inside CircleBack while the pointer does, so
+                // tabs and folders can spring open under it. At the edge of
+                // the window it becomes a native one (see `handle_drops`).
+                self.dragging = Some(paths);
+                self.spring = None;
+            }
+            Action::ClearSelection(col) => {
+                if col < self.columns.len() {
+                    self.active = col;
+                    let c = &mut self.columns[col];
+                    c.selected = None;
+                    c.marked.clear();
+                    c.anchor = None;
+                    c.sel_hint = None;
+                    self.columns.truncate(col + 1);
                 }
             }
             Action::ShellMenu => {
@@ -3240,6 +3276,8 @@ impl App {
             let r = Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + tab_w - 2.0, full.bottom()));
             let resp = ui.interact(r, ui.scope_id().with(("tab", k)), Sense::click());
             let current = k == self.tab;
+            self.spring_zones.push((r, Spring::Tab(k)));
+            let springing = matches!(&self.spring, Some((Spring::Tab(t), _, false)) if *t == k);
             let radius = egui::CornerRadius {
                 nw: 8,
                 ne: 8,
@@ -3253,8 +3291,11 @@ impl App {
                     1.0,
                     pal.accent,
                 );
-            } else if resp.hovered() {
+            } else if resp.hovered() || springing {
                 painter.rect_filled(r.shrink2(vec2(0.0, 2.0)), 6.0, pal.hover);
+            }
+            if springing {
+                painter.rect_stroke(r.shrink2(vec2(0.0, 2.0)), 6.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
             }
             let dir = self.tab_dir(k);
             let icon = Rect::from_center_size(r.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
@@ -3497,27 +3538,28 @@ impl App {
                 self.drop_onto(dropped, t, mods);
             }
             self.drop_hover = None;
+            self.spring = None;
             return;
         }
 
         if let Some(paths) = self.dragging.clone() {
             let released = ctx.input(|i| i.pointer.any_released());
-            let pos = ctx.input(|i| i.pointer.latest_pos());
-            // Wayland: past the edge of the window the drag becomes a real one,
-            // which other apps (Firefox, Files, ...) can take.
-            #[cfg(target_os = "linux")]
-            if let (Some(d), Some(p), false) = (&self.wl_drag, pos, released) {
+            let pos = self.drop_pointer(ctx);
+            // Past the edge of the window the drag becomes a real one, which
+            // other apps (Explorer, Firefox, Files, ...) can take.
+            if let (Some(p), false) = (pos, released) {
                 if !ctx.content_rect().shrink(2.0).contains(p) && ctx.input(|i| i.pointer.primary_down()) {
-                    self.dragging = None;
-                    self.drop_hover = None;
-                    // The compositor keeps the mouse release from here on.
-                    self.release_after_drag = true;
-                    if let Err(e) = d.start(&paths) {
-                        crate::crash::log(&format!("Wayland drag failed: {e}"));
-                        self.status = Some((format!("Drag failed: {e}"), true));
+                    if let Some(native) = self.native_drag(ctx, &paths) {
+                        self.dragging = None;
+                        self.drop_hover = None;
+                        self.spring = None;
+                        if let Err(e) = native {
+                            crate::crash::log(&format!("drag out of {} item(s) failed: {e}", paths.len()));
+                            self.status = Some((format!("Drag failed: {e}"), true));
+                        }
+                        ctx.request_repaint();
+                        return;
                     }
-                    ctx.request_repaint();
-                    return;
                 }
             }
             let target = pos
@@ -3526,12 +3568,14 @@ impl App {
             if released {
                 self.dragging = None;
                 self.drop_hover = None;
+                self.spring = None;
                 if let Some(t) = target {
                     self.drop_onto(paths, t, mods);
                 }
                 return;
             }
             self.drop_hover = target;
+            self.spring_load(ctx, pos, &paths);
             if let Some(p) = pos {
                 let label = if paths.len() == 1 {
                     fs::display_name(&paths[0])
@@ -3551,7 +3595,101 @@ impl App {
 
         self.drop_hover = if hovering { target } else { None };
         if hovering {
+            // Files dragged in from another app spring folders open too.
+            self.spring_load(ctx, pos, &[]);
             ctx.request_repaint();
+        } else {
+            self.spring = None;
+        }
+    }
+
+    /// Hand the drag over to the system once it leaves the window. Returns
+    /// None where there is no native drag (the drag then stays in-app).
+    #[allow(unused_variables)]
+    fn native_drag(&mut self, ctx: &egui::Context, paths: &[PathBuf]) -> Option<Result<(), String>> {
+        // Windows: a real OLE drag. It runs until the button is let go, and
+        // Windows keeps the mouse release for itself.
+        if let Some(hwnd) = self.hwnd.filter(|_| shell::NATIVE) {
+            let result = shell::drag_out(hwnd, paths);
+            self.release_after_drag = true;
+            return Some(result);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(d) = &self.wl_drag {
+            // The compositor keeps the mouse release from here on.
+            self.release_after_drag = true;
+            return Some(d.start(paths));
+        }
+        None
+    }
+
+    /// Spring-loaded folders: a drag that rests on a tab switches to it, and
+    /// one that rests on a folder opens it, so you can travel anywhere
+    /// before letting go. `dragged` are never opened (can't drop into them).
+    fn spring_load(&mut self, ctx: &egui::Context, pos: Option<egui::Pos2>, dragged: &[PathBuf]) {
+        let hit = pos.and_then(|p| {
+            self.spring_zones
+                .iter()
+                .find(|(r, _)| r.contains(p))
+                .map(|(_, s)| s.clone())
+        });
+        let hit = hit.filter(|s| match s {
+            Spring::Tab(_) => true,
+            Spring::Folder { path, .. } => !dragged.contains(path),
+        });
+        let Some(hit) = hit else {
+            self.spring = None;
+            return;
+        };
+        let still = matches!((pos, self.spring_at), (Some(p), Some(a)) if p.distance(a) < 3.0);
+        if !still && self.spring_at.take().is_some() {
+            // The pointer moved on after an opening: start counting afresh.
+            self.spring = None;
+        }
+        let now = ctx.input(|i| i.time);
+        if self.spring.as_ref().map(|(s, ..)| s) != Some(&hit) {
+            // Something new slid under a pointer that hasn't moved: wait for it to move.
+            self.spring = Some((hit, now, still));
+        }
+        let Some((target, since, fired)) = self.spring.as_mut() else { return };
+        if *fired {
+            return;
+        }
+        let left = target.delay() - (now - *since);
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return;
+        }
+        *fired = true;
+        self.spring_at = pos;
+        match target.clone() {
+            Spring::Tab(k) => {
+                if k != self.tab {
+                    self.actions.push(Action::SwitchTab(k));
+                }
+            }
+            Spring::Folder { pane, col, path, columns } => {
+                if self.split && pane != self.pane {
+                    self.actions.push(Action::FocusPane(pane));
+                }
+                self.actions.push(if columns {
+                    Action::Select { col, path, is_dir: true }
+                } else {
+                    Action::Navigate(path)
+                });
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Spring target for a folder drawn in column `col` of the pane being drawn.
+    fn spring_folder(&self, col: usize, path: &Path) -> Spring {
+        let pane = if self.drawing_focused { self.pane } else { 1 - self.pane };
+        Spring::Folder {
+            pane,
+            col,
+            path: path.to_path_buf(),
+            columns: self.view == ViewMode::Columns,
         }
     }
 
@@ -8184,6 +8322,9 @@ impl App {
         let bg = body_ui.interact(body, body_ui.scope_id().with(("col_bg", i)), Sense::click_and_drag());
         if bg.clicked() {
             self.actions.push(Action::FocusColumn(i));
+            if blank_click(&bg) {
+                self.actions.push(Action::ClearSelection(i));
+            }
         }
         let dir = self.columns[i].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
@@ -8416,7 +8557,9 @@ impl App {
         }
         let resp = ui.interact(row, slot.id.with("row"), Sense::click_and_drag());
         if e.is_dir {
-            self.row_zones.push((Rect::from_x_y_ranges(row.x_range(), rect.y_range()), e.path.clone()));
+            let zone = Rect::from_x_y_ranges(row.x_range(), rect.y_range());
+            self.row_zones.push((zone, e.path.clone()));
+            self.spring_zones.push((zone, self.spring_folder(col, &e.path)));
         }
         let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
         let custom = e.is_dir && !is_drive && self.custom_folder(&e.path);
@@ -9125,6 +9268,9 @@ impl App {
         );
         self.col_zones.push((body, self.columns[a].dir.clone()));
         let bg = body_ui.interact(body, body_ui.scope_id().with("details_bg"), Sense::click_and_drag());
+        if bg.clicked() && blank_click(&bg) {
+            self.actions.push(Action::ClearSelection(a));
+        }
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
@@ -9217,6 +9363,9 @@ impl App {
         body_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         self.col_zones.push((body, self.columns[a].dir.clone()));
         let bg = body_ui.interact(body, body_ui.scope_id().with("grid_bg"), Sense::click_and_drag());
+        if bg.clicked() && blank_click(&bg) {
+            self.actions.push(Action::ClearSelection(a));
+        }
         let dir = self.columns[a].dir.clone();
         bg.context_menu(|ui| self.background_menu(ui, &dir));
 
@@ -9329,6 +9478,7 @@ impl App {
         let resp = ui.interact(rect, ui.scope_id().with(("tile", &e.path)), Sense::click_and_drag());
         if e.is_dir {
             self.row_zones.push((rect, e.path.clone()));
+            self.spring_zones.push((rect, self.spring_folder(col, &e.path)));
         }
         let pal = self.pal;
         let strong_sel = selected && self.drawing_focused;
@@ -10412,6 +10562,11 @@ enum SideIcon {
     Folder(Color32, Option<Glyph>),
 }
 
+/// A plain click on blank space (Ctrl or Shift keep the selection, like Explorer).
+fn blank_click(r: &egui::Response) -> bool {
+    !r.ctx.input(|i| i.modifiers.command || i.modifiers.shift)
+}
+
 fn side_item(
     ui: &mut Ui,
     pal: &Palette,
@@ -10708,6 +10863,7 @@ impl eframe::App for App {
         self.handle_drops(&ctx);
         self.row_zones.clear();
         self.col_zones.clear();
+        self.spring_zones.clear();
         self.loader.poll();
         for r in self.ops.poll() {
             if let Some(p) = r.select {
