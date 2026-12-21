@@ -548,6 +548,8 @@ fn owner_window() -> isize {
 mod tests {
     use super::*;
 
+    // The in-process helper uses a Unix socket pair (see Helper::in_process).
+    #[cfg(unix)]
     #[test]
     fn helper_steps_round_trip() {
         let dir = std::env::temp_dir().join(format!("cb-elev-{}", std::process::id()));

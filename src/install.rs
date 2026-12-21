@@ -26,6 +26,18 @@ pub fn is_installed_copy() -> bool {
     me.parent().is_some_and(|p| same(p, &dir))
 }
 
+/// The uninstaller the Windows installer puts next to the exe.
+pub const UNINSTALLER: &str = "Uninstall CircleBack.exe";
+
+/// Installed by the CircleBack installer (Setup): the folder it went to,
+/// which has the uninstaller beside the exe. Updates come from a newer
+/// installer, and Windows Settings > Apps removes it.
+pub fn installer_dir() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
+    let dir = me.parent()?;
+    dir.join(UNINSTALLER).is_file().then(|| dir.to_path_buf())
+}
+
 pub fn has_shortcut() -> bool {
     shortcut_path().is_some_and(|p| p.exists())
 }

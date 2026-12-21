@@ -624,9 +624,19 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
 
 Ctrl+Tab moves between the pages.
 
-**Install and pin to the taskbar (Windows):** CircleBack runs straight from the
-download, but Windows only offers **Pin to taskbar** for apps in the Start menu. In
-**Settings → General**, click **Install for this user**: CircleBack copies itself to
+**Install and update (Windows):** run **CircleBack Setup**
+(`CircleBack-Setup-<version>.exe`). Pick **Just for me** (no administrator rights) or
+**For everyone** (Program Files). Setup adds CircleBack to the Start menu, to
+**Settings → Apps** (uninstall it there) and to **Open with** for .zip, .7z and .tar
+archives (choose **Always** there to open archives with CircleBack's Extract window by
+double-click). To update, just run the Setup of a newer version: it finds your copy,
+closes CircleBack if it is open (after asking), replaces it, keeps your settings and
+starts it again. To pin to the taskbar, open Start, find CircleBack, right-click it and
+choose **Pin to taskbar**.
+
+Without Setup, CircleBack also runs straight from the downloaded exe, but Windows only
+offers **Pin to taskbar** for apps in the Start menu. In **Settings → General**, click
+**Install for this user**: CircleBack copies itself to
 `%LOCALAPPDATA%\Programs\CircleBack` (no administrator rights), adds a Start menu
 shortcut and restarts from there. Then open Start, find CircleBack, right-click it and
 choose **Pin to taskbar**. You can delete the downloaded folder afterwards. If
