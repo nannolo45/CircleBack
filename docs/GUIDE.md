@@ -387,6 +387,14 @@ Right-click empty space in a column (there is always some below the last item an
 the sides of each row) for: Paste, New folder or text document, Sort by, Refresh, Open
 in Terminal, Copy path and Properties.
 
+**Making a zip:** select files and folders and use **Compress to ZIP file**
+(**Alt+Z**, also in the right-click menu and the Ctrl+K palette). One item gives
+"name.zip", several give "Archive.zip" (press F2 to rename it), next to the
+originals. Folders go in with everything they hold, and dates, permissions and (on
+Linux) links are kept. Nothing is overwritten: a name that is taken gets "- Copy".
+Progress, pause and cancel are in the operations panel (a cancelled zip leaves
+nothing behind), and **Ctrl+Z** removes the zip again.
+
 **Extracting archives:** CircleBack opens .zip, .7z, .tar, .tar.gz/.tgz, .tar.xz,
 .tar.bz2 and .tar.zst archives, and single compressed files (.gz, .xz, .bz2, .zst),
 on Windows and Linux alike. Select one or more and use **Extract to "name"**
@@ -644,6 +652,7 @@ and maximize buttons on the left or the right.
 | Copy path | Ctrl+Shift+C |
 | Properties | Alt+Enter, Ctrl+I |
 | Extract to a folder / extract here | Ctrl+E / Alt+E |
+| Compress to ZIP file | Alt+Z |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |
 | Selection mode | Ctrl+M |
