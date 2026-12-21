@@ -30,6 +30,7 @@ use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_gly
 #[cfg(target_os = "linux")]
 mod linux_ui;
 mod extract_ui;
+mod rules_ui;
 
 /// Accept file:// URIs on the command line too (some launchers pass them).
 fn cli_uri_to_path(p: PathBuf) -> PathBuf {
@@ -392,6 +393,8 @@ struct Persisted {
     update_background: bool,
     /// Unix time of the last update check.
     update_last: i64,
+    /// Rules that sort the Downloads folder.
+    rules: crate::rules::RuleSet,
 }
 
 impl Default for Persisted {
@@ -441,6 +444,7 @@ impl Default for Persisted {
             update_check: true,
             update_background: true,
             update_last: 0,
+            rules: Default::default(),
         }
     }
 }
@@ -585,6 +589,8 @@ enum Dialog {
         never_ask: bool,
     },
     Extract(Box<extract_ui::ExtractDlg>),
+    /// What the folder rules are about to do.
+    SortByRules(Box<rules_ui::SortDlg>),
 }
 
 /// The Properties dialog (Linux; Windows opens the Explorer one).
@@ -836,6 +842,9 @@ enum Action {
     Extract { here: bool },
     /// Open the Extract dialog for the selected archives.
     ExtractDialog,
+    /// Preview, then sort the Downloads folder by the folder rules.
+    SortByRules,
+    UndoAutoSort,
     NewTextFile(PathBuf),
     /// Color the selected folders (None clears).
     FolderColor(Option<u8>),
@@ -1103,6 +1112,11 @@ pub struct App {
     /// What the taskbar / dock icon shows now, to only tell the OS on change.
     task_state: crate::taskbar::State,
     updater: crate::update::Updater,
+    rules: crate::rules::RuleSet,
+    organizer: crate::rules::Organizer,
+    /// What the rules did by themselves: undone on its own, not by Ctrl+Z.
+    auto_undo: Vec<crate::ops::UndoEntry>,
+    auto_note: Option<(String, std::time::Instant)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1207,6 +1221,7 @@ enum SettingsPage {
     General,
     Appearance,
     Toolbar,
+    Rules,
     Keys,
     Help,
 }
@@ -1366,6 +1381,7 @@ struct Settings {
     tb_sel: Option<usize>,
     /// Whether CircleBack is the default file manager (Windows), once checked.
     default_fm: Option<bool>,
+    rules: rules_ui::PageState,
 }
 
 /// The illustrated user guide (rendered by GitHub).
@@ -1462,10 +1478,15 @@ impl App {
             places.push((k.label().to_owned(), p));
         }
 
+        let ops = Ops::new(ctx.clone());
         let mut app = Self {
             ctx: ctx.clone(),
             loader: Loader::new(ctx.clone()),
-            ops: Ops::new(ctx.clone()),
+            rules: persisted.rules,
+            organizer: crate::rules::Organizer::new(ctx.clone(), ops.submitter()),
+            auto_undo: Vec::new(),
+            auto_note: None,
+            ops,
             icons: Icons::new(&ctx),
             hwnd: None,
             logo_key: None,
@@ -1612,6 +1633,7 @@ impl App {
             task_state: crate::taskbar::State::default(),
             updater: crate::update::Updater::new(persisted.update_check, persisted.update_background, persisted.update_last),
         };
+        app.organizer.set(&app.rules);
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
             .last_tabs
@@ -1866,9 +1888,12 @@ impl App {
         }
         if c.selected.as_ref() != Some(&path) {
             c.selected = Some(path.clone());
-            self.columns.truncate(col + 1);
-            if is_dir {
-                self.columns.push(Column::new(path));
+            // A folder left open by a click on blank space stays as it is.
+            if open_child(&self.columns, col) != Some(path.as_path()) {
+                self.columns.truncate(col + 1);
+                if is_dir {
+                    self.columns.push(Column::new(path));
+                }
             }
         } else if is_dir && self.columns.len() == col + 1 {
             self.columns.push(Column::new(path));
@@ -2133,7 +2158,12 @@ impl App {
         if view.len() == 0 {
             return;
         }
-        let pos = f(view.sel_pos, view.len()).min(view.len() - 1);
+        // Nothing selected but a folder still open: move on from that folder.
+        let from = view.sel_pos.or_else(|| {
+            let open = open_child(&self.columns, a)?;
+            (0..view.len()).find(|&k| view.get(k).path == open)
+        });
+        let pos = f(from, view.len()).min(view.len() - 1);
         let e = view.get(pos);
         self.select(a, e.path.clone(), e.is_dir);
     }
@@ -2226,7 +2256,11 @@ impl App {
                     c.marked.clear();
                     c.anchor = None;
                     c.sel_hint = None;
-                    self.columns.truncate(col + 1);
+                    if self.view == ViewMode::Columns {
+                        close_past_child(&mut self.columns, col);
+                    } else {
+                        self.columns.truncate(col + 1);
+                    }
                 }
             }
             Action::ShellMenu => {
@@ -2875,12 +2909,11 @@ impl App {
                 self.focus_search = true;
             }
             Action::Undo => match self.undo_stack.pop() {
-                Some(u) => {
-                    self.status = Some((format!("Undoing {}", u.label), false));
-                    self.ops.submit(Op::Undo(u));
-                }
+                Some(u) => self.start_undo(u),
                 None => self.status = Some(("Nothing to undo".to_owned(), false)),
             },
+            Action::SortByRules => self.sort_by_rules(),
+            Action::UndoAutoSort => self.undo_auto_sort(),
             Action::MarkCursor { advance } => {
                 let a = self.active;
                 if let Some(p) = self.columns[a].selected.clone() {
@@ -4109,7 +4142,11 @@ impl App {
         }
         if self.settings.is_some() {
             if !text_focused && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-                self.settings = None;
+                // Esc leaves the rule editor first.
+                let editing = self.settings.as_mut().is_some_and(|s| s.rules.edit.take().is_some());
+                if !editing {
+                    self.settings = None;
+                }
             }
             return;
         }
@@ -4223,6 +4260,7 @@ impl App {
                     C::ExtractHere => Action::Extract { here: true },
                     C::ExtractToFolder => Action::Extract { here: false },
                     C::ExtractTo => Action::ExtractDialog,
+                    C::SortByRules => Action::SortByRules,
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -4389,6 +4427,12 @@ impl App {
                                 continue;
                             }
                             self.activate(a, p, d);
+                        } else if let Some(p) = open_child(&self.columns, a).map(Path::to_path_buf) {
+                            // Nothing selected, but a folder is still open
+                            // after a click on blank space: go into it.
+                            if self.view == ViewMode::Columns {
+                                self.activate(a, p, true);
+                            }
                         }
                     }
                 }
@@ -5629,6 +5673,11 @@ impl App {
         add("Select", "Mark item".into(), k(C::ToggleMark), vec![Action::MarkCursor { advance: false }]);
         if let Some(u) = self.undo_stack.last() {
             add("Edit", format!("Undo {}", u.label), k(C::Undo), vec![Action::Undo]);
+        }
+        add("Folder", "Sort Downloads by your folder rules…".into(), k(C::SortByRules), vec![Action::SortByRules]);
+        add("Folder", "Edit folder rules".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Rules)]);
+        if let Some(u) = self.auto_undo.last() {
+            add("Edit", format!("Undo the automatic {}", u.label), String::new(), vec![Action::UndoAutoSort]);
         }
         if !self.ops.jobs.is_empty() {
             add("Edit", "Cancel all file operations".into(), String::new(), vec![Action::CancelAllOps]);
@@ -7249,6 +7298,7 @@ impl App {
                         ui.label(small(text, pal.accent));
                     }
                 }
+                self.sorted_badge(ui);
                 ui.label(small(
                     match self.view {
                         ViewMode::Columns => "Columns",
@@ -7451,6 +7501,7 @@ impl App {
         let mut ab = self.action_bar;
         let mut lk = self.look;
         let mut lks = self.looks;
+        let mut rules = self.rules.clone();
         let buttons_left = self.buttons_left;
         egui::Window::new("Settings")
             .title_bar(false)
@@ -7493,7 +7544,8 @@ impl App {
                         (SettingsPage::General, "General"),
                         (SettingsPage::Appearance, "Design"),
                         (SettingsPage::Toolbar, "Top bar"),
-                        (SettingsPage::Keys, "Keyboard shortcuts"),
+                        (SettingsPage::Rules, "Folder rules"),
+                        (SettingsPage::Keys, "Shortcuts"),
                         (SettingsPage::Help, "Help and guide"),
                     ] {
                         if ui.selectable_label(st.page == p, label).clicked() {
@@ -7509,7 +7561,8 @@ impl App {
                     st.page = match st.page {
                         SettingsPage::General => SettingsPage::Appearance,
                         SettingsPage::Appearance => SettingsPage::Toolbar,
-                        SettingsPage::Toolbar => SettingsPage::Keys,
+                        SettingsPage::Toolbar => SettingsPage::Rules,
+                        SettingsPage::Rules => SettingsPage::Keys,
                         SettingsPage::Keys => SettingsPage::Help,
                         SettingsPage::Help => SettingsPage::General,
                     };
@@ -7540,6 +7593,15 @@ impl App {
                             default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
                         }
                         general_page(ui, &pal, &mut g);
+                        ui.add_space(theme::SP_L);
+                    });
+                    return;
+                }
+                if st.page == SettingsPage::Rules {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_max_width(620.0);
+                        let problem = self.organizer.problem();
+                        rules_ui::page(ui, &pal, &mut st.rules, &mut rules, problem, !self.auto_undo.is_empty(), &mut self.actions);
                         ui.add_space(theme::SP_L);
                     });
                     return;
@@ -7672,6 +7734,10 @@ impl App {
         }
         self.toolbar = normalize_toolbar(&tb);
         self.action_bar = ab;
+        if rules != self.rules {
+            self.rules = rules;
+            self.organizer.set(&self.rules);
+        }
         if lk != self.look || lks != self.looks {
             self.look = lk;
             self.looks = lks;
@@ -8554,7 +8620,10 @@ impl App {
                 let outline = cursor && ((self.selection_mode && i == self.active) || (!marked && !self.columns[i].marked.is_empty()));
                 let selected = marked || (cursor && !outline);
                 self.cursor_outline = outline;
-                self.draw_row(ui, i, e, selected, is_active, true, &fields);
+                // Nothing selected here, but this folder is still open in the
+                // next column: show it as part of the open path.
+                let open = !selected && !outline && open_child(&self.columns, i) == Some(e.path.as_path());
+                self.draw_row(ui, i, e, selected || open, is_active && !open, true, &fields);
             }
         });
         self.packed_name_w = None;
@@ -8614,7 +8683,12 @@ impl App {
             c.selected = None;
             c.anchor = None;
         }
-        self.columns.truncate(col + 1);
+        if self.view == ViewMode::Columns && self.columns[col].marked.is_empty() {
+            // Nothing touched yet: the same as a click on blank space.
+            close_past_child(&mut self.columns, col);
+        } else {
+            self.columns.truncate(col + 1);
+        }
         // Near the top or bottom edge, the list scrolls along.
         let edge = if p.y > body.bottom() - 8.0 {
             (p.y - body.bottom() + 8.0).min(40.0)
@@ -9227,6 +9301,10 @@ impl App {
         });
         ui.separator();
         self.sort_menu(ui, dir);
+        if self.rules.folder().as_deref() == Some(dir) && self.menu_item(ui, "Sort by your folder rules\u{2026}", keymap::Command::SortByRules).clicked() {
+            self.actions.push(Action::SortByRules);
+            ui.close();
+        }
         if ui.button("Refresh").clicked() {
             self.actions.push(Action::Refresh);
             ui.close();
@@ -9935,6 +10013,7 @@ impl App {
                 Dialog::Properties(pr) => {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
+                Dialog::SortByRules(d) => submit = rules_ui::sort_dialog(ui, d, &mut close, &mut act),
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);
                 }
@@ -10884,6 +10963,25 @@ fn side_item_muted(ui: &mut Ui, pal: &Palette, g: Glyph, label: &str) -> egui::R
     resp
 }
 
+/// The folder shown in the column after `col`.
+fn open_child(columns: &[Column], col: usize) -> Option<&Path> {
+    columns.get(col + 1).map(|c| c.dir.as_path())
+}
+
+/// A click on blank space in column `col`: the folder open right after it
+/// stays, anything deeper closes. So the last column survives a click in its
+/// parent and closes on a click in its grandparent.
+fn close_past_child(columns: &mut Vec<Column>, col: usize) {
+    if columns.len() > col + 2 {
+        columns.truncate(col + 2);
+        // What it had selected was the folder that just closed.
+        let child = &mut columns[col + 1];
+        child.selected = None;
+        child.sel_hint = None;
+        child.anchor = None;
+    }
+}
+
 /// Columns from the root down to `dir`, each with its child on the path selected.
 fn chain_columns(dir: &Path) -> Vec<Column> {
     let chain = fs::ancestors_from_root(dir);
@@ -11117,7 +11215,12 @@ impl eframe::App for App {
         self.col_zones.clear();
         self.spring_zones.clear();
         self.loader.poll();
+        self.poll_rules();
         for r in self.ops.poll() {
+            if r.auto {
+                self.auto_sorted(r.message, r.is_error, r.undo);
+                continue;
+            }
             if let Some(p) = r.select {
                 self.pending_select = Some(p);
             }
@@ -11615,6 +11718,7 @@ impl eframe::App for App {
             update_check: self.updater.auto_check,
             update_background: self.updater.background,
             update_last: self.updater.last_check,
+            rules: self.rules.clone(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
     }
@@ -11725,4 +11829,36 @@ fn looks_like_path(t: &str) -> bool {
         || t.starts_with('~')
         || t.to_lowercase().starts_with("smb:")
         || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs(columns: &[Column]) -> Vec<&str> {
+        columns.iter().map(|c| c.dir.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn blank_click_keeps_the_child_and_closes_deeper_columns() {
+        let chain = || {
+            let mut cols: Vec<Column> = ["/a", "/a/b", "/a/b/c"].iter().map(|d| Column::new(PathBuf::from(d))).collect();
+            cols[0].selected = Some("/a/b".into());
+            cols[1].selected = Some("/a/b/c".into());
+            cols
+        };
+        // The last column and its parent: nothing closes.
+        for col in [2, 1] {
+            let mut cols = chain();
+            close_past_child(&mut cols, col);
+            assert_eq!(dirs(&cols), ["/a", "/a/b", "/a/b/c"]);
+        }
+        // The grandparent: only the last column closes.
+        let mut cols = chain();
+        close_past_child(&mut cols, 0);
+        assert_eq!(dirs(&cols), ["/a", "/a/b"]);
+        assert_eq!(cols[1].selected, None);
+        assert_eq!(open_child(&cols, 0), Some(Path::new("/a/b")));
+        assert_eq!(open_child(&cols, 1), None);
+    }
 }
