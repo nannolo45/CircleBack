@@ -90,7 +90,7 @@ Prefer a separate search box? Tick **Separate search box** in **Settings → Top
 | Up one level | Ctrl+Up |
 | Type a path | Ctrl+L (the whole path is selected, so just type) |
 | Select several | Ctrl+click (Ctrl+click a selected item to take it out), Shift+click, Shift+arrows, Ctrl+A, or drag a rectangle from blank space (hold Ctrl to add) |
-| Select nothing | Click blank space in a folder (Ctrl or Shift+click keeps the selection) |
+| Select nothing | Click blank space in a folder (Ctrl or Shift+click keeps the selection). In columns, the folder open next to it stays open; folders deeper than that close |
 
 Folders open as soon as you select them, so you can browse a tree just with Up,
 Down, Left and Right. Left closes the folder you are in and puts you back on it in

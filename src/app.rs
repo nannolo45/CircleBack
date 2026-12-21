@@ -1866,9 +1866,12 @@ impl App {
         }
         if c.selected.as_ref() != Some(&path) {
             c.selected = Some(path.clone());
-            self.columns.truncate(col + 1);
-            if is_dir {
-                self.columns.push(Column::new(path));
+            // A folder left open by a click on blank space stays as it is.
+            if open_child(&self.columns, col) != Some(path.as_path()) {
+                self.columns.truncate(col + 1);
+                if is_dir {
+                    self.columns.push(Column::new(path));
+                }
             }
         } else if is_dir && self.columns.len() == col + 1 {
             self.columns.push(Column::new(path));
@@ -2133,7 +2136,12 @@ impl App {
         if view.len() == 0 {
             return;
         }
-        let pos = f(view.sel_pos, view.len()).min(view.len() - 1);
+        // Nothing selected but a folder still open: move on from that folder.
+        let from = view.sel_pos.or_else(|| {
+            let open = open_child(&self.columns, a)?;
+            (0..view.len()).find(|&k| view.get(k).path == open)
+        });
+        let pos = f(from, view.len()).min(view.len() - 1);
         let e = view.get(pos);
         self.select(a, e.path.clone(), e.is_dir);
     }
@@ -2226,7 +2234,11 @@ impl App {
                     c.marked.clear();
                     c.anchor = None;
                     c.sel_hint = None;
-                    self.columns.truncate(col + 1);
+                    if self.view == ViewMode::Columns {
+                        close_past_child(&mut self.columns, col);
+                    } else {
+                        self.columns.truncate(col + 1);
+                    }
                 }
             }
             Action::ShellMenu => {
@@ -4389,6 +4401,12 @@ impl App {
                                 continue;
                             }
                             self.activate(a, p, d);
+                        } else if let Some(p) = open_child(&self.columns, a).map(Path::to_path_buf) {
+                            // Nothing selected, but a folder is still open
+                            // after a click on blank space: go into it.
+                            if self.view == ViewMode::Columns {
+                                self.activate(a, p, true);
+                            }
                         }
                     }
                 }
@@ -8554,7 +8572,10 @@ impl App {
                 let outline = cursor && ((self.selection_mode && i == self.active) || (!marked && !self.columns[i].marked.is_empty()));
                 let selected = marked || (cursor && !outline);
                 self.cursor_outline = outline;
-                self.draw_row(ui, i, e, selected, is_active, true, &fields);
+                // Nothing selected here, but this folder is still open in the
+                // next column: show it as part of the open path.
+                let open = !selected && !outline && open_child(&self.columns, i) == Some(e.path.as_path());
+                self.draw_row(ui, i, e, selected || open, is_active && !open, true, &fields);
             }
         });
         self.packed_name_w = None;
@@ -8614,7 +8635,12 @@ impl App {
             c.selected = None;
             c.anchor = None;
         }
-        self.columns.truncate(col + 1);
+        if self.view == ViewMode::Columns && self.columns[col].marked.is_empty() {
+            // Nothing touched yet: the same as a click on blank space.
+            close_past_child(&mut self.columns, col);
+        } else {
+            self.columns.truncate(col + 1);
+        }
         // Near the top or bottom edge, the list scrolls along.
         let edge = if p.y > body.bottom() - 8.0 {
             (p.y - body.bottom() + 8.0).min(40.0)
@@ -10884,6 +10910,25 @@ fn side_item_muted(ui: &mut Ui, pal: &Palette, g: Glyph, label: &str) -> egui::R
     resp
 }
 
+/// The folder shown in the column after `col`.
+fn open_child(columns: &[Column], col: usize) -> Option<&Path> {
+    columns.get(col + 1).map(|c| c.dir.as_path())
+}
+
+/// A click on blank space in column `col`: the folder open right after it
+/// stays, anything deeper closes. So the last column survives a click in its
+/// parent and closes on a click in its grandparent.
+fn close_past_child(columns: &mut Vec<Column>, col: usize) {
+    if columns.len() > col + 2 {
+        columns.truncate(col + 2);
+        // What it had selected was the folder that just closed.
+        let child = &mut columns[col + 1];
+        child.selected = None;
+        child.sel_hint = None;
+        child.anchor = None;
+    }
+}
+
 /// Columns from the root down to `dir`, each with its child on the path selected.
 fn chain_columns(dir: &Path) -> Vec<Column> {
     let chain = fs::ancestors_from_root(dir);
@@ -11725,4 +11770,36 @@ fn looks_like_path(t: &str) -> bool {
         || t.starts_with('~')
         || t.to_lowercase().starts_with("smb:")
         || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs(columns: &[Column]) -> Vec<&str> {
+        columns.iter().map(|c| c.dir.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn blank_click_keeps_the_child_and_closes_deeper_columns() {
+        let chain = || {
+            let mut cols: Vec<Column> = ["/a", "/a/b", "/a/b/c"].iter().map(|d| Column::new(PathBuf::from(d))).collect();
+            cols[0].selected = Some("/a/b".into());
+            cols[1].selected = Some("/a/b/c".into());
+            cols
+        };
+        // The last column and its parent: nothing closes.
+        for col in [2, 1] {
+            let mut cols = chain();
+            close_past_child(&mut cols, col);
+            assert_eq!(dirs(&cols), ["/a", "/a/b", "/a/b/c"]);
+        }
+        // The grandparent: only the last column closes.
+        let mut cols = chain();
+        close_past_child(&mut cols, 0);
+        assert_eq!(dirs(&cols), ["/a", "/a/b"]);
+        assert_eq!(cols[1].selected, None);
+        assert_eq!(open_child(&cols, 0), Some(Path::new("/a/b")));
+        assert_eq!(open_child(&cols, 1), None);
+    }
 }
