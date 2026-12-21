@@ -6,14 +6,14 @@
 //! stops and waits for the user's answer (Replace / Keep both / Skip, with
 //! "apply to all").
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::copy;
 use crate::elevate::{self, Cmd};
 use crate::fs;
 
@@ -412,7 +412,14 @@ fn test_refusal(cmd: &Cmd) -> Option<std::io::Error> {
     None
 }
 
-impl Worker<'_> {
+/// The way to the UI, for every thread of a job.
+#[derive(Clone, Copy)]
+struct Report<'a> {
+    ctrl: &'a Ctrl,
+    ctx: &'a egui::Context,
+}
+
+impl Report<'_> {
     fn update(&self, f: impl FnOnce(&mut Progress)) {
         if let Ok(mut p) = self.ctrl.progress.lock() {
             f(&mut p);
@@ -440,6 +447,53 @@ impl Worker<'_> {
             let g = self.ctrl.answer.lock().unwrap_or_else(|e| e.into_inner());
             let _ = self.ctrl.cv.wait_timeout(g, Duration::from_millis(200));
         }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.ctrl.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Copy `f`, counting it in the progress; `stop` ends it early.
+    fn copy_file(&self, f: &copy::File, stop: &AtomicBool) -> std::io::Result<()> {
+        self.update(|p| p.current = fs::display_name(&f.src));
+        let sent = std::cell::Cell::new(0u64);
+        let r = copy::copy_file(&f.src, &f.dst, &|n| {
+            self.checkpoint()?;
+            if stop.load(Ordering::Relaxed) {
+                return Err(std::io::Error::other("stopped"));
+            }
+            // Never more than was counted before the start, even if the file
+            // grows or has more to it (Windows counts what is attached).
+            let n = n.min(f.size - sent.get());
+            sent.set(sent.get() + n);
+            // A small file is counted once, when it is done.
+            if sent.get() < f.size {
+                self.update(|p| p.done_bytes += n);
+            } else {
+                sent.set(sent.get() - n);
+            }
+            Ok(())
+        });
+        self.update(|p| {
+            p.done_bytes += f.size - sent.get();
+            p.done_items += 1;
+        });
+        r
+    }
+}
+
+impl<'a> Worker<'a> {
+    fn report(&self) -> Report<'a> {
+        Report { ctrl: self.ctrl, ctx: self.ctx }
+    }
+
+    fn update(&self, f: impl FnOnce(&mut Progress)) {
+        self.report().update(f);
+    }
+
+    /// Wait while paused; Err when cancelled.
+    fn checkpoint(&self) -> std::io::Result<()> {
+        self.report().checkpoint()
     }
 
     /// Do `local`. When Windows refuses it for lack of rights (Program
@@ -783,7 +837,7 @@ impl Worker<'_> {
             };
             let mut message = format!("{what} can't go to the {TRASH_NAME} on this drive");
             if !errors.is_empty() {
-                message.push_str(&format!("; also: {}", errors.join("; ")));
+                message.push_str(&format!("; also: {}", list_errors(&errors)));
             }
             return OpResult {
                 message,
@@ -822,7 +876,7 @@ impl Worker<'_> {
             }
         } else {
             OpResult {
-                message: format!("{summary} failed: {}", errors.join("; ")),
+                message: format!("{summary} failed: {}", list_errors(&errors)),
                 is_error: true,
                 select,
                 undo,
@@ -881,7 +935,7 @@ impl Worker<'_> {
             message.push_str(&format!("; {left} in use or changed, left alone"));
         }
         if !errors.is_empty() {
-            message.push_str(&format!("; {} failed: {}", errors.len(), errors.join("; ")));
+            message.push_str(&format!("; {} failed: {}", errors.len(), list_errors(&errors)));
         }
         OpResult {
             message,
@@ -906,6 +960,7 @@ impl Worker<'_> {
         }
         // Outermost first: undo runs backwards.
         undo.extend(missing.into_iter().rev().map(UndoStep::RemoveEmptyDir));
+        self.update(|p| p.done_items += 1);
         r?;
         undo.push(UndoStep::MoveBack { now: dst, was: s.src.clone() });
         Ok(())
@@ -921,22 +976,10 @@ impl Worker<'_> {
         select: &mut Option<PathBuf>,
         errors: &mut Vec<String>,
     ) {
-        // Count the work first, for the progress bar.
-        self.update(|p| p.scanning = true);
-        let (mut items, mut bytes) = (0u64, 0u64);
-        for s in sources {
-            let (i, b) = measure(s);
-            items += i;
-            bytes += b;
-            if self.cancelled() {
-                break;
-            }
-        }
-        self.update(|p| {
-            p.scanning = false;
-            p.total_items = items;
-            p.total_bytes = bytes;
-        });
+        self.update(|p| p.total_items = sources.len() as u64);
+        // Names are settled first, questions included; then everything is
+        // copied together. Moves within a drive are done on the way.
+        let mut batch = Batch::default();
         let mut remembered: Option<Choice> = None;
         for s in sources {
             if self.checkpoint().is_err() {
@@ -949,6 +992,7 @@ impl Worker<'_> {
                 .unwrap_or_default();
             let same_dir = s.parent() == Some(dest_dir);
             if mv && same_dir {
+                self.update(|p| p.done_items += 1);
                 continue; // moving into the same folder does nothing
             }
             if dest_dir.starts_with(s) {
@@ -956,6 +1000,12 @@ impl Worker<'_> {
                 continue;
             }
             let mut dst = dest_dir.join(&name);
+            // Another source of the same name is waiting: it goes first, and
+            // then this one is a clash like any other.
+            if batch.has(&dst) && !self.copy_batch(std::mem::take(&mut batch), dest_dir, mv, steps, select, errors) {
+                return;
+            }
+            let mut replace = false;
             if dst.exists() || std::fs::symlink_metadata(&dst).is_ok() {
                 // Copying into the same folder always makes "name - Copy".
                 let choice = if same_dir {
@@ -969,161 +1019,438 @@ impl Worker<'_> {
                         return;
                     }
                     Some(Choice::Skip) => {
-                        let (i, b) = measure(s);
-                        self.update(|p| {
-                            p.done_items += i;
-                            p.done_bytes += b;
-                        });
+                        self.update(|p| p.done_items += 1);
                         continue;
                     }
-                    Some(Choice::KeepBoth) => dst = fs::unique_dest(dest_dir, &name),
-                    Some(Choice::Replace) if is_own_exe(&dst) => {
-                        // This very CircleBack is running from it, so Windows
-                        // won't delete it; it can be renamed though. Set it
-                        // aside and remove it later (at the next start, or
-                        // when Windows restarts if that needs administrator).
-                        let aside = elevate::aside_name(&dst);
-                        if let Err(e) = self.guarded(Cmd::Rename(&dst, &aside), || std::fs::rename(&dst, &aside)) {
-                            errors.push(format!("{name}: could not replace the running CircleBack: {e}"));
-                            continue;
+                    Some(Choice::KeepBoth) => {
+                        dst = fs::unique_dest(dest_dir, &name);
+                        if batch.has(&dst) {
+                            if !self.copy_batch(std::mem::take(&mut batch), dest_dir, mv, steps, select, errors) {
+                                return;
+                            }
+                            dst = fs::unique_dest(dest_dir, &name);
                         }
-                        if let Admin::Granted(h) = &mut self.admin {
-                            let _ = h.call(Cmd::DeleteAtReboot(&aside));
-                        }
-                        steps.push(UndoStep::MoveBack {
-                            now: aside,
-                            was: dst.clone(),
-                        });
-                        self.replaced_running = true;
                     }
-                    Some(Choice::Replace) => {
-                        let r = self.guarded(Cmd::Trash(&dst), || trash::delete(&dst).map_err(elevate::trash_error));
-                        if let Err(e) = r {
-                            errors.push(format!("{name}: could not replace: {e}"));
-                            continue;
-                        }
-                        steps.push(UndoStep::Restore(dst.clone()));
-                    }
+                    Some(Choice::Replace) => replace = true,
                 }
             }
-            let r = if mv {
-                self.move_one(s, &dst)
-            } else {
-                self.copy_tree(s, &dst)
-            };
-            match r {
-                Ok(()) => {
-                    steps.push(if mv {
-                        UndoStep::MoveBack {
-                            now: dst.clone(),
-                            was: s.clone(),
-                        }
-                    } else {
-                        UndoStep::Remove(dst.clone())
-                    });
-                    *select = Some(dst);
-                }
-                Err(e) if e.to_string() == CANCELLED => {
-                    // Remove a half-copied item.
-                    if !mv {
-                        let _ = remove_any(&dst);
+            // What replaces something arrives under another name, so the old
+            // item stays until the new one is all there.
+            let target = if replace { work_name(dest_dir) } else { dst.clone() };
+            let item = Pending { src: s.clone(), dst, target, replace };
+            if !mv {
+                batch.add(item);
+                continue;
+            }
+            match self.rename_item(s, &item.target) {
+                Ok(true) => {
+                    self.update(|p| p.done_items += 1);
+                    if self.put_in_place(&item, steps, errors) {
+                        steps.push(UndoStep::MoveBack { now: item.dst.clone(), was: s.clone() });
+                        *select = Some(item.dst);
+                    } else if let Err(e) = self.rename_item(&item.target, s) {
+                        errors.push(format!("{name}: it is now called {}: {e}", item.target.display()));
                     }
-                    errors.push(CANCELLED.into());
-                    return;
                 }
+                Ok(false) => batch.add(item),
                 Err(e) => errors.push(format!("{name}: {e}")),
             }
         }
+        self.copy_batch(batch, dest_dir, mv, steps, select, errors);
     }
 
-    fn move_one(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
+    /// Move by renaming. Ok(false): not possible, it is on another drive.
+    fn rename_item(&mut self, src: &Path, dst: &Path) -> std::io::Result<bool> {
         self.update(|p| p.current = fs::display_name(src));
-        let renamed = match test_refusal(&Cmd::Rename(src, dst)) {
-            Some(e) => Err(e),
-            None => std::fs::rename(src, dst),
-        };
-        let renamed = match renamed {
-            Err(e) if elevate::is_denied(&e) || is_sharing(&e) => self.elevated(Cmd::Rename(src, dst), e),
-            r => r,
-        };
-        match renamed {
-            Ok(()) => {
-                let (i, b) = measure(dst);
-                self.update(|p| {
-                    p.done_items += i;
-                    p.done_bytes += b;
-                });
-                Ok(())
-            }
+        match self.guarded(Cmd::Rename(src, dst), || std::fs::rename(src, dst)) {
+            Ok(()) => Ok(true),
             // Refused, even as administrator, or held open by a program.
             Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy) => Err(e),
-            Err(_) => {
-                // Another drive: copy, then remove the original.
-                self.copy_tree(src, dst)?;
-                self.guarded(Cmd::Remove(src), || remove_any(src))
-            }
+            Err(_) => Ok(false),
         }
     }
 
-    fn copy_tree(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
-        self.checkpoint()?;
-        let meta = std::fs::symlink_metadata(src)?;
-        if meta.is_dir() {
-            self.guarded(Cmd::MakeDir(dst), || std::fs::create_dir(dst))?;
-            self.update(|p| p.done_items += 1);
-            for de in std::fs::read_dir(src)? {
-                let de = de?;
-                self.copy_tree(&de.path(), &dst.join(de.file_name()))?;
+    /// An item that replaces another has arrived: the old one goes to the
+    /// Recycle Bin and the new one takes its name.
+    fn put_in_place(&mut self, item: &Pending, steps: &mut Vec<UndoStep>, errors: &mut Vec<String>) -> bool {
+        if !item.replace {
+            return true;
+        }
+        let dst = &item.dst;
+        let name = fs::display_name(dst);
+        if is_own_exe(dst) {
+            // This very CircleBack is running from it, so Windows won't
+            // delete it; it can be renamed though. Set it aside and remove it
+            // later (at the next start, or when Windows restarts if that
+            // needs administrator).
+            let aside = elevate::aside_name(dst);
+            if let Err(e) = self.guarded(Cmd::Rename(dst, &aside), || std::fs::rename(dst, &aside)) {
+                errors.push(format!("{name}: could not replace the running CircleBack: {e}"));
+                return false;
             }
-            Ok(())
+            if let Admin::Granted(h) = &mut self.admin {
+                let _ = h.call(Cmd::DeleteAtReboot(&aside));
+            }
+            steps.push(UndoStep::MoveBack { now: aside, was: dst.clone() });
+            self.replaced_running = true;
         } else {
-            self.copy_file(src, dst, &meta)
+            let r = self.guarded(Cmd::Trash(dst), || trash::delete(dst).map_err(elevate::trash_error));
+            if let Err(e) = r {
+                errors.push(format!("{name}: could not replace: {e}"));
+                return false;
+            }
+            steps.push(UndoStep::Restore(dst.clone()));
         }
+        let r = self.guarded(Cmd::Rename(&item.target, dst), || std::fs::rename(&item.target, dst));
+        if let Err(e) = r {
+            errors.push(format!("{name}: could not replace: {e}"));
+            return false;
+        }
+        true
     }
 
-    fn copy_file(&mut self, src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
-        self.update(|p| p.current = fs::display_name(src));
-        let mut from = std::fs::File::open(src).map_err(|e| explain_in_use(src, e))?;
-        let opened = match test_refusal(&Cmd::Copy(src, dst)) {
-            Some(e) => Err(e),
-            None => std::fs::OpenOptions::new().write(true).create_new(true).open(dst),
-        };
-        let mut to = match opened {
-            Ok(f) => f,
-            Err(e) if elevate::is_denied(&e) => {
-                // The whole file in one go, as administrator.
-                drop(from);
-                self.elevated(Cmd::Copy(src, dst), e)?;
-                self.update(|p| {
-                    p.done_bytes += meta.len();
-                    p.done_items += 1;
-                });
-                return Ok(());
+    /// Move one item to a free name, across drives if need be. The caller
+    /// has counted it in the progress, and counts it as done.
+    fn move_one(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
+        if self.rename_item(src, dst)? {
+            if let Ok(m) = std::fs::symlink_metadata(dst).map(|m| if m.is_file() { m.len() } else { 0 }) {
+                self.update(|p| p.done_bytes += m);
             }
-            Err(e) => return Err(e),
-        };
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            if let Err(e) = self.checkpoint() {
-                drop(to);
-                let _ = std::fs::remove_file(dst);
-                return Err(e);
-            }
-            let n = from.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            to.write_all(&buf[..n])?;
-            self.update(|p| p.done_bytes += n as u64);
+            return Ok(());
         }
-        if let Ok(t) = meta.modified() {
-            let _ = to.set_modified(t);
-        }
-        drop(to);
-        let _ = std::fs::set_permissions(dst, meta.permissions());
-        self.update(|p| p.done_items += 1);
-        Ok(())
+        let items = self.ctrl.progress.lock().map_or(0, |p| p.done_items);
+        let mut batch = Batch { counted: true, ..Batch::default() };
+        batch.add(Pending { src: src.into(), dst: dst.into(), target: dst.into(), replace: false });
+        let mut errors = Vec::new();
+        self.copy_batch(batch, dst.parent().unwrap_or(dst), true, &mut Vec::new(), &mut None, &mut errors);
+        self.update(|p| p.done_items = items);
+        if errors.is_empty() { Ok(()) } else { Err(std::io::Error::other(errors.join("; "))) }
     }
+
+    /// Copy everything in `batch`, several files at once where the disks
+    /// allow it. For a move, each original is removed once all of it has
+    /// arrived. False when cancelled.
+    fn copy_batch(
+        &mut self,
+        batch: Batch,
+        dest_dir: &Path,
+        mv: bool,
+        steps: &mut Vec<UndoStep>,
+        select: &mut Option<PathBuf>,
+        errors: &mut Vec<String>,
+    ) -> bool {
+        if batch.items.is_empty() {
+            return true;
+        }
+        let report = self.report();
+        // What there is to do, for the progress bar too.
+        self.update(|p| p.scanning = true);
+        let mut parts: Vec<Part> = Vec::with_capacity(batch.items.len());
+        for item in batch.items {
+            match copy::plan(&item.src, &item.target, &|| report.checkpoint()) {
+                Ok(tree) => parts.push(Part { item, tree, made: false, failed: Vec::new() }),
+                Err(_) => {
+                    self.update(|p| p.scanning = false);
+                    errors.push(CANCELLED.into());
+                    return false;
+                }
+            }
+        }
+        self.update(|p| {
+            p.scanning = false;
+            for part in parts.iter().filter(|_| !batch.counted) {
+                p.total_items += part.tree.items().saturating_sub(1);
+                p.total_bytes += part.tree.bytes();
+            }
+        });
+
+        // Folders first. What belongs in one that can't be made is left out.
+        let mut missing: std::collections::HashSet<PathBuf> = Default::default();
+        'dirs: for part in &mut parts {
+            part.failed.append(&mut part.tree.problems);
+            for d in &part.tree.dirs {
+                if self.checkpoint().is_err() {
+                    break 'dirs;
+                }
+                if d.dst.parent().is_some_and(|p| missing.contains(p)) {
+                    missing.insert(d.dst.clone());
+                    continue;
+                }
+                match self.guarded(Cmd::MakeDir(&d.dst), || std::fs::create_dir(&d.dst)) {
+                    Ok(()) => part.made = true,
+                    Err(e) => {
+                        missing.insert(d.dst.clone());
+                        part.failed.push((d.src.clone(), e));
+                    }
+                }
+                self.update(|p| p.done_items += 1);
+            }
+        }
+
+        // Then the files.
+        let all: Vec<(usize, &copy::File)> = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, p)| p.tree.files.iter().map(move |f| (i, f)))
+            .filter(|(_, f)| !f.dst.parent().is_some_and(|p| missing.contains(p)))
+            .collect();
+        let mut done = vec![false; all.len()];
+        let mut failed: Vec<(usize, std::io::Error)> = Vec::new();
+        let mut todo = Vec::with_capacity(all.len());
+        for i in copy::order(&all.iter().map(|(_, f)| (f.size, f.dst.as_path())).collect::<Vec<_>>()) {
+            match test_refusal(&Cmd::Copy(&all[i].1.src, &all[i].1.dst)) {
+                Some(e) => failed.push((i, e)),
+                None => todo.push(i),
+            }
+        }
+        let threads = match todo.len() {
+            0 | 1 => todo.len(),
+            n => copy::threads(parts.iter().map(|p| p.item.src.as_path()), dest_dir).min(n),
+        };
+        let full = AtomicBool::new(false);
+        let next = AtomicUsize::new(0);
+        let results: Mutex<Vec<(usize, std::io::Result<()>)>> = Mutex::new(Vec::with_capacity(todo.len()));
+        let work = || {
+            while !full.load(Ordering::Relaxed) && report.checkpoint().is_ok() {
+                let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                let r = report.copy_file(all[i].1, &full);
+                if let Err(e) = &r {
+                    if e.kind() == std::io::ErrorKind::StorageFull {
+                        full.store(true, Ordering::Relaxed);
+                    } else if full.load(Ordering::Relaxed) || report.cancelled() {
+                        return; // stopped halfway, not a failure of its own
+                    }
+                }
+                results.lock().unwrap_or_else(|e| e.into_inner()).push((i, r));
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 1..threads {
+                // Without another thread, those there are do the work.
+                let _ = std::thread::Builder::new().name("file-copy".into()).spawn_scoped(s, &work);
+            }
+            work();
+        });
+        for (i, r) in results.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            match r {
+                Ok(()) => done[i] = true,
+                Err(e) => failed.push((i, e)),
+            }
+        }
+        let full = full.into_inner();
+
+        // Files that were refused: as administrator, one by one.
+        failed.sort_by_key(|f| f.0);
+        let mut troubles: Vec<(usize, PathBuf, std::io::Error)> = Vec::new();
+        for (i, e) in failed {
+            let (part, f) = (all[i].0, all[i].1);
+            let refused = elevate::is_denied(&e) || is_sharing(&e);
+            let r = if !refused || full || self.checkpoint().is_err() || matches!(self.admin, Admin::Refused(_)) {
+                Err(e)
+            } else if let Err(e) = std::fs::File::open(&f.src) {
+                Err(explain_in_use(&f.src, e))
+            } else {
+                self.elevated(Cmd::Copy(&f.src, &f.dst), e)
+            };
+            match r {
+                Ok(()) => done[i] = true,
+                Err(e) => troubles.push((part, f.src.clone(), e)),
+            }
+        }
+        let mut complete = vec![true; parts.len()];
+        let mut arrived = vec![false; parts.len()];
+        for (i, (part, _)) in all.iter().enumerate() {
+            complete[*part] &= done[i];
+            arrived[*part] |= done[i];
+        }
+        drop(all);
+        for (part, src, e) in troubles {
+            parts[part].failed.push((src, e));
+        }
+
+        // Links and folder dates last, and each item is settled.
+        let cancelled = self.cancelled();
+        for (k, mut part) in parts.into_iter().enumerate() {
+            part.made |= arrived[k];
+            if !cancelled && !full {
+                for l in &part.tree.links {
+                    let Some(dst) = l.dst.as_ref().filter(|d| !d.parent().is_some_and(|p| missing.contains(p))) else { continue };
+                    match copy::copy_link(&l.src, dst) {
+                        Ok(()) => part.made = true,
+                        Err(e) => part.failed.push((l.src.clone(), e)),
+                    }
+                    self.update(|p| p.done_items += 1);
+                }
+                for d in part.tree.dirs.iter().rev().filter(|d| !missing.contains(&d.dst)) {
+                    copy::finish_dir(&d.src, &d.dst);
+                }
+            }
+            let ok = part.failed.is_empty() && complete[k] && (part.made || !(cancelled || full));
+            let Part { item, tree, made, failed } = part;
+            let name = fs::display_name(&item.src);
+            if !ok {
+                if let Some((p, e)) = failed.first() {
+                    let what = if *p == item.src {
+                        format!("{name}: {e}")
+                    } else {
+                        format!("{name}: {} not copied: {}: {e}", count(failed.len()), fs::display_name(p))
+                    };
+                    errors.push(what);
+                }
+                if !made {
+                    continue;
+                }
+                // Half of an item is of no use when the job stopped, and
+                // can't replace a whole one.
+                if cancelled || full || item.replace {
+                    let _ = self.guarded(Cmd::Remove(&item.target), || remove_any(&item.target));
+                } else {
+                    steps.push(UndoStep::Remove(item.dst.clone()));
+                    *select = Some(item.dst);
+                }
+                continue;
+            }
+            if !self.put_in_place(&item, steps, errors) {
+                let _ = self.guarded(Cmd::Remove(&item.target), || remove_any(&item.target));
+                continue;
+            }
+            if !mv {
+                steps.push(UndoStep::Remove(item.dst.clone()));
+            } else {
+                match self.remove_originals(&tree) {
+                    Ok(()) => steps.push(UndoStep::MoveBack { now: item.dst.clone(), was: item.src }),
+                    Err(e) => errors.push(format!("{name}: copied, but the original could not be removed: {e}")),
+                }
+            }
+            *select = Some(item.dst);
+        }
+        if full {
+            errors.push(format!("there is not enough space in {}", fs::display_name(dest_dir)));
+        }
+        if cancelled {
+            errors.push(CANCELLED.into());
+        }
+        !cancelled && !full
+    }
+
+    /// Remove what was copied from `tree`, and nothing else: files that came
+    /// or changed since then stay. Returns the first thing that went wrong.
+    fn remove_originals(&mut self, tree: &copy::Tree) -> std::io::Result<()> {
+        let mut first = Ok(());
+        let mut note = |p: &Path, r: std::io::Result<()>| {
+            if let (Err(e), true) = (r, first.is_ok()) {
+                first = Err(std::io::Error::new(e.kind(), format!("{}: {e}", fs::display_name(p))));
+            }
+        };
+        for f in tree.files.iter().filter(|f| !f.linked) {
+            let same = std::fs::symlink_metadata(&f.src).is_ok_and(|m| m.len() == f.size && m.modified().ok() == f.modified);
+            let r = if same {
+                self.guarded(Cmd::Remove(&f.src), || remove_original(&f.src, false))
+            } else {
+                Err(std::io::Error::other("it changed during the move, so it was kept"))
+            };
+            note(&f.src, r);
+        }
+        for l in &tree.links {
+            note(&l.src, copy::remove_link(&l.src));
+        }
+        for d in tree.dirs.iter().rev().filter(|d| !d.linked) {
+            let r = remove_original(&d.src, true);
+            let empty = || std::fs::read_dir(&d.src).is_ok_and(|mut rd| rd.next().is_none());
+            let r = match r {
+                Err(e) if elevate::is_denied(&e) && empty() => self.elevated(Cmd::Remove(&d.src), e),
+                r => r,
+            };
+            note(&d.src, r);
+        }
+        first
+    }
+}
+
+/// One thing the user copies or moves, with its name settled.
+struct Pending {
+    src: PathBuf,
+    dst: PathBuf,
+    /// Where it is written: `dst`, or a work name when it replaces something.
+    target: PathBuf,
+    replace: bool,
+}
+
+#[derive(Default)]
+struct Batch {
+    items: Vec<Pending>,
+    names: std::collections::HashSet<String>,
+    /// The progress knows of these already.
+    counted: bool,
+}
+
+impl Batch {
+    fn key(p: &Path) -> String {
+        p.to_string_lossy().to_lowercase()
+    }
+    fn has(&self, dst: &Path) -> bool {
+        self.names.contains(&Self::key(dst))
+    }
+    fn add(&mut self, item: Pending) {
+        self.names.insert(Self::key(&item.dst));
+        self.items.push(item);
+    }
+}
+
+/// A `Pending` on its way.
+struct Part {
+    item: Pending,
+    tree: copy::Tree,
+    /// Something of it is at the target, put there by this job.
+    made: bool,
+    failed: Vec<(PathBuf, std::io::Error)>,
+}
+
+/// A name in `dir` for something that isn't complete yet.
+fn work_name(dir: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let p = dir.join(format!(".cb-copy-{}-{}.part", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        if std::fs::symlink_metadata(&p).is_err() {
+            return p;
+        }
+    }
+}
+
+/// Remove a file or an empty folder, also when it is marked read-only
+/// (which stops Windows, but not a move in File Explorer).
+fn remove_original(p: &Path, dir: bool) -> std::io::Result<()> {
+    let remove = || if dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) };
+    let r = remove();
+    #[cfg(windows)]
+    if let Err(e) = &r
+        && elevate::is_denied(e)
+        && let Ok(m) = std::fs::symlink_metadata(p)
+        && m.permissions().readonly()
+    {
+        let old = m.permissions();
+        let mut open = m.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        open.set_readonly(false);
+        if std::fs::set_permissions(p, open).is_ok() {
+            let again = remove();
+            if again.is_err() {
+                let _ = std::fs::set_permissions(p, old);
+            }
+            return again;
+        }
+    }
+    r
+}
+
+/// The errors of a job in one line, the first few of many.
+fn list_errors(errors: &[String]) -> String {
+    const MOST: usize = 5;
+    let mut s = errors[..errors.len().min(MOST)].join("; ");
+    if errors.len() > MOST {
+        s.push_str(&format!("; and {} more", errors.len() - MOST));
+    }
+    s
 }
 
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -1132,27 +1459,11 @@ fn count(n: usize) -> String {
     if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
 }
 
-/// Items and bytes under `p`.
-fn measure(p: &Path) -> (u64, u64) {
-    let Ok(m) = std::fs::symlink_metadata(p) else {
-        return (0, 0);
-    };
-    if !m.is_dir() {
-        return (1, m.len());
-    }
-    let (mut items, mut bytes) = (1u64, 0u64);
-    if let Ok(rd) = std::fs::read_dir(p) {
-        for de in rd.flatten() {
-            let (i, b) = measure(&de.path());
-            items += i;
-            bytes += b;
-        }
-    }
-    (items, bytes)
-}
-
 fn remove_any(p: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(p)?.is_dir() {
+    let m = std::fs::symlink_metadata(p)?;
+    if m.file_type().is_symlink() {
+        copy::remove_link(p)
+    } else if m.is_dir() {
         std::fs::remove_dir_all(p)
     } else {
         std::fs::remove_file(p)
@@ -1260,7 +1571,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
                     errors.push(format!("{} already exists", was.display()));
                     continue;
                 }
-                if let Err(e) = self.guarded(Cmd::Rename(now, was), || fs::move_path(now, was)) {
+                if let Err(e) = self.move_one(now, was) {
                     errors.push(format!("{}: {e}", was.display()));
                 }
             }
@@ -1507,6 +1818,322 @@ mod tests {
         };
         let ctx = egui::Context::default();
         Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(op)
+    }
+
+    /// Links stay links, a pipe is reported instead of waited for, and the
+    /// rest of the folder still arrives.
+    #[cfg(unix)]
+    #[test]
+    fn copies_links_dates_modes_and_the_rest_after_a_failure() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!("cb-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/real/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("a/real/f.sh"), "x").unwrap();
+        std::fs::set_permissions(dir.join("a/real/f.sh"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        symlink("real", dir.join("a/link")).unwrap();
+        symlink("real/f.sh", dir.join("a/flink")).unwrap();
+        symlink("nowhere", dir.join("a/broken")).unwrap();
+        symlink("..", dir.join("a/loop")).unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        std::fs::File::options().write(true).open(dir.join("a/real/f.sh")).unwrap().set_modified(old).unwrap();
+        std::fs::File::open(dir.join("a/real")).unwrap().set_modified(old).unwrap();
+        std::fs::set_permissions(dir.join("a/real/deep"), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let r = run(Op::Copy { sources: vec![dir.join("a")], dest_dir: dir.join("out") });
+        assert!(!r.is_error, "{}", r.message);
+        let out = dir.join("out/a");
+        for (l, to) in [("link", "real"), ("flink", "real/f.sh"), ("broken", "nowhere"), ("loop", "..")] {
+            assert_eq!(std::fs::read_link(out.join(l)).unwrap(), Path::new(to));
+        }
+        let m = std::fs::metadata(out.join("real/f.sh")).unwrap();
+        assert_eq!((m.modified().unwrap(), m.permissions().mode() & 0o777), (old, 0o750));
+        assert_eq!(std::fs::metadata(out.join("real")).unwrap().modified().unwrap(), old);
+        assert_eq!(std::fs::metadata(out.join("real/deep")).unwrap().permissions().mode() & 0o777, 0o500);
+        // One thing that can't be copied: said by name, the rest is there,
+        // and it can be undone.
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("a/pipe")).status().unwrap().success());
+        let r = run(Op::Copy { sources: vec![dir.join("a")], dest_dir: dir.join("a/real/../../out2") });
+        assert!(r.is_error, "no such folder");
+        std::fs::create_dir(dir.join("out2")).unwrap();
+        let r = run(Op::Copy { sources: vec![dir.join("a")], dest_dir: dir.join("out2") });
+        assert!(r.is_error && r.message.contains("pipe"), "{}", r.message);
+        assert!(dir.join("out2/a/real/f.sh").exists() && r.undo.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two sources of one name in one job, and a replaced folder that can't
+    /// be copied whole: nothing is lost.
+    #[cfg(unix)]
+    #[test]
+    fn same_names_and_failed_replace_lose_nothing() {
+        let dir = std::env::temp_dir().join(format!("cb-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["x/n", "y", "out/n"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("x/a.txt"), "x").unwrap();
+        std::fs::write(dir.join("y/a.txt"), "y").unwrap();
+        std::fs::write(dir.join("out/n/keep"), "old").unwrap();
+        let answered = |choice: Choice, op: Op| {
+            let ctrl = Arc::new(Ctrl {
+                paused: AtomicBool::new(false),
+                cancel: AtomicBool::new(false),
+                answer: Mutex::new(None),
+                cv: Condvar::new(),
+                progress: Mutex::new(Progress::default()),
+                last_repaint: AtomicU64::new(0),
+            });
+            let c = ctrl.clone();
+            let t = std::thread::spawn(move || {
+                for _ in 0..1000 {
+                    if c.progress.lock().unwrap().conflict.is_some() {
+                        *c.answer.lock().unwrap() = Some((choice, true));
+                        c.cv.notify_all();
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                false
+            });
+            let ctx = egui::Context::default();
+            let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(op);
+            assert!(t.join().unwrap(), "asked");
+            let p = ctrl.progress.lock().unwrap().clone();
+            assert_eq!(p.done_bytes, p.total_bytes);
+            r
+        };
+        let r = answered(
+            Choice::KeepBoth,
+            Op::Copy { sources: vec![dir.join("x/a.txt"), dir.join("y/a.txt")], dest_dir: dir.join("out") },
+        );
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("out/a.txt")).unwrap(), "x");
+        assert_eq!(std::fs::read_to_string(dir.join("out/a - Copy.txt")).unwrap(), "y");
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("x/n/pipe")).status().unwrap().success());
+        std::fs::write(dir.join("x/n/new"), "new").unwrap();
+        let r = answered(Choice::Replace, Op::Copy { sources: vec![dir.join("x/n")], dest_dir: dir.join("out") });
+        assert!(r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("out/n/keep")).unwrap(), "old");
+        assert!(!dir.join("out/n/new").exists());
+        // A move within a drive replaces too.
+        std::fs::remove_file(dir.join("x/n/pipe")).unwrap();
+        let r = answered(Choice::Replace, Op::Move { sources: vec![dir.join("x/n")], dest_dir: dir.join("out") });
+        assert!(!r.is_error, "{}", r.message);
+        assert!(dir.join("out/n/new").exists() && !dir.join("x/n").exists());
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert!(dir.join("x/n/new").exists() && dir.join("out/n/keep").exists());
+        // No work names are left behind.
+        let left = std::fs::read_dir(dir.join("out")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".cb-")).count();
+        assert_eq!(left, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// How fast a paste is, by hand:
+    /// CB_COPY_BENCH=/a/work/folder cargo test copy_speed -- --ignored --nocapture
+    /// (CB_COPY_BENCH_TO names another folder to copy to)
+    #[test]
+    #[ignore]
+    fn copy_speed() {
+        let work = PathBuf::from(std::env::var("CB_COPY_BENCH").unwrap());
+        let to = std::env::var("CB_COPY_BENCH_TO").map_or_else(|_| work.clone(), PathBuf::from).join("cb-bench-out");
+        let mut x = 1u64;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n / 8).flat_map(|_| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x ^ (x >> 29)).to_le_bytes()
+            }).collect()
+        };
+        for (name, dirs, files, size) in [("small", 100, 100, 4 << 10), ("photos", 3, 50, 10 << 20), ("big", 1, 1, 1 << 30)] {
+            let src = work.join(format!("cb-bench-{name}"));
+            let data = noise(size);
+            for d in 0..dirs {
+                std::fs::create_dir_all(src.join(format!("d{d}"))).unwrap();
+                for f in 0..files {
+                    std::fs::write(src.join(format!("d{d}/f{f}")), &data).unwrap();
+                }
+            }
+            let mut times = Vec::new();
+            for _ in 0..4 {
+                let _ = std::fs::remove_dir_all(&to);
+                std::fs::create_dir_all(&to).unwrap();
+                let t = Instant::now();
+                let r = run(Op::Copy { sources: vec![src.clone()], dest_dir: to.clone() });
+                times.push(t.elapsed().as_secs_f64());
+                assert!(!r.is_error, "{}", r.message);
+            }
+            times.remove(0); // reads the files into memory
+            times.sort_by(f64::total_cmp);
+            let threads = copy::threads(std::iter::once(src.as_path()), &to);
+            println!("{name}: {:.2} s ({:.2} to {:.2}), {threads} at a time at most", times[1], times[0], times[2]);
+            std::fs::remove_dir_all(&src).unwrap();
+        }
+        std::fs::remove_dir_all(&to).unwrap();
+    }
+
+    /// Many files in many folders, copied by several threads: all there with
+    /// their contents, and a cancel leaves only whole items.
+    #[test]
+    fn copies_many_files_and_cancels_cleanly() {
+        let dir = std::env::temp_dir().join(format!("cb-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        for d in 0..8 {
+            std::fs::create_dir_all(dir.join(format!("src/d{d}/in"))).unwrap();
+            for f in 0..40 {
+                std::fs::write(dir.join(format!("src/d{d}/in/f{f}")), vec![d as u8 ^ f as u8; f * 500]).unwrap();
+            }
+        }
+        std::fs::write(dir.join("src/big"), vec![7u8; 9 << 20]).unwrap();
+        let sources: Vec<PathBuf> = std::fs::read_dir(dir.join("src")).unwrap().map(|e| e.unwrap().path()).collect();
+        let r = run(Op::Copy { sources: sources.clone(), dest_dir: dir.join("out") });
+        assert!(!r.is_error, "{}", r.message);
+        for d in 0..8 {
+            for f in 0..40 {
+                let got = std::fs::read(dir.join(format!("out/d{d}/in/f{f}"))).unwrap();
+                assert!(got == vec![d as u8 ^ f as u8; f * 500], "d{d}/f{f}");
+            }
+        }
+        assert_eq!(std::fs::metadata(dir.join("out/big")).unwrap().len(), 9 << 20);
+        // Cancelled at different moments: what is left is whole.
+        for wait in [0, 1, 3, 8] {
+            std::fs::remove_dir_all(dir.join("out")).unwrap();
+            std::fs::create_dir(dir.join("out")).unwrap();
+            let ctrl = Arc::new(Ctrl {
+                paused: AtomicBool::new(false),
+                cancel: AtomicBool::new(false),
+                answer: Mutex::new(None),
+                cv: Condvar::new(),
+                progress: Mutex::new(Progress::default()),
+                last_repaint: AtomicU64::new(0),
+            });
+            let c = ctrl.clone();
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(wait));
+                c.cancel.store(true, Ordering::Relaxed);
+            });
+            let ctx = egui::Context::default();
+            let _ = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }
+                .run(Op::Copy { sources: sources.clone(), dest_dir: dir.join("out") });
+            t.join().unwrap();
+            for e in std::fs::read_dir(dir.join("out")).unwrap() {
+                let e = e.unwrap();
+                if e.file_name() == "big" {
+                    assert_eq!(e.metadata().unwrap().len(), 9 << 20);
+                } else {
+                    assert_eq!(std::fs::read_dir(e.path().join("in")).unwrap().count(), 40);
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A move that has to copy: originals go only when all is there, and
+    /// files that changed meanwhile stay.
+    #[test]
+    fn originals_are_removed_only_when_unchanged() {
+        let dir = std::env::temp_dir().join(format!("cb-orig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("a/one"), "1").unwrap();
+        std::fs::write(dir.join("a/sub/two"), "2").unwrap();
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut p = std::fs::metadata(dir.join("a/one")).unwrap().permissions();
+            p.set_readonly(true);
+            std::fs::set_permissions(dir.join("a/one"), p).unwrap();
+        }
+        let ctrl = Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        };
+        let ctx = egui::Context::default();
+        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false };
+        let mut go = |to: &str| {
+            let mut batch = Batch::default();
+            let dst = dir.join("out").join(to);
+            batch.add(Pending { src: dir.join("a"), dst: dst.clone(), target: dst, replace: false });
+            let (mut steps, mut errors) = (Vec::new(), Vec::new());
+            assert!(w.copy_batch(batch, &dir.join("out"), true, &mut steps, &mut None, &mut errors));
+            (steps, errors)
+        };
+        let (steps, errors) = go("a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(matches!(steps[..], [UndoStep::MoveBack { .. }]));
+        assert!(!dir.join("a").exists() && dir.join("out/a/one").exists() && dir.join("out/a/sub/two").exists());
+        // A file that arrives after the count is not deleted with the rest.
+        std::fs::create_dir(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/one"), "1").unwrap();
+        let tree = copy::plan(&dir.join("a"), &dir.join("x"), &|| Ok(())).unwrap();
+        std::fs::write(dir.join("a/late"), "late").unwrap();
+        std::fs::write(dir.join("a/one"), "changed").unwrap();
+        assert!(w.remove_originals(&tree).is_err());
+        assert!(dir.join("a/late").exists() && dir.join("a/one").exists());
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut p = std::fs::metadata(dir.join("out/a/one")).unwrap().permissions();
+            p.set_readonly(false);
+            std::fs::set_permissions(dir.join("out/a/one"), p).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The mark that makes Windows warn about downloaded programs stays, and
+    /// so do attributes; links to folders are copied as folders.
+    #[cfg(windows)]
+    #[test]
+    fn keeps_the_download_mark_attributes_and_linked_folders() {
+        use std::os::windows::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("cb-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/real")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("a/setup.exe"), "x").unwrap();
+        std::fs::write(dir.join("a/setup.exe:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        std::fs::write(dir.join("a/real/f"), "f").unwrap();
+        let sh = |args: &[&std::ffi::OsStr]| assert!(std::process::Command::new("cmd").arg("/c").args(args).status().unwrap().success());
+        let p = |s: &str| dir.join(s).into_os_string();
+        sh(&["mklink".as_ref(), "/J".as_ref(), &p("a\\junction"), &p("a\\real")]);
+        sh(&["mklink".as_ref(), "/J".as_ref(), &p("a\\real\\up"), &p("a")]);
+        sh(&["attrib".as_ref(), "+h".as_ref(), &p("a\\real")]);
+        // The junction that leads back is named, everything else arrives.
+        let r = run(Op::Copy { sources: vec![dir.join("a")], dest_dir: dir.join("out") });
+        assert!(r.is_error && r.message.contains("leads back"), "{}", r.message);
+        let mark = std::fs::read_to_string(dir.join("out/a/setup.exe:Zone.Identifier")).unwrap();
+        assert!(mark.contains("ZoneId=3"));
+        assert_eq!(std::fs::read_to_string(dir.join("out/a/junction/f")).unwrap(), "f");
+        assert!(std::fs::metadata(dir.join("out/a/real")).unwrap().file_attributes() & 2 != 0, "hidden");
+        // Moving by copy removes the junction, not what it points to.
+        std::fs::remove_dir(dir.join("a/real/up")).unwrap();
+        std::fs::create_dir(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target/t"), "t").unwrap();
+        std::fs::remove_dir(dir.join("a/junction")).unwrap();
+        sh(&["mklink".as_ref(), "/J".as_ref(), &p("a\\junction"), &p("target")]);
+        let ctrl = Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        };
+        let ctx = egui::Context::default();
+        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false };
+        let mut batch = Batch::default();
+        let dst = dir.join("out/moved");
+        batch.add(Pending { src: dir.join("a"), dst: dst.clone(), target: dst, replace: false });
+        let mut errors = Vec::new();
+        assert!(w.copy_batch(batch, &dir.join("out"), true, &mut Vec::new(), &mut None, &mut errors));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!dir.join("a").exists());
+        assert!(dir.join("target/t").exists() && dir.join("out/moved/junction/t").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Steps refused under a folder go through the administrator helper;

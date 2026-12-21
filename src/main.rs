@@ -6,6 +6,7 @@ mod archive;
 mod volumes;
 mod batch;
 mod clipboard;
+mod copy;
 mod crash;
 mod default_fm;
 mod elevate;
