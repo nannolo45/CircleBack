@@ -433,8 +433,9 @@ progress bar, speed and time left. **Pause** and **Resume** hold a job between
 files and blocks; **Cancel** stops it and removes a half-copied file. More jobs wait
 their turn underneath.
 
-When a name already exists, the job stops and asks once, showing both items with
-their sizes and dates (the newer one is marked):
+When a name already exists, the job stops and asks in a box over the whole window,
+showing both items with their sizes and dates (the newer one is marked, and items
+with the same size and date are pointed out as probably the same file):
 
 | Key | Choice |
 |---|---|
@@ -445,7 +446,14 @@ their sizes and dates (the newer one is marked):
 | Shift+R / Shift+K / Shift+S | The choice, for all clashes at once |
 | Esc | Cancel the job |
 
-Copying into the same folder always keeps both.
+**Later** hides the question and lets you keep working; the job waits, and
+**Answer…** in the operations panel brings the question back. Folders are not
+merged: Replace swaps the whole folder. Copying into the same folder always keeps both.
+
+While jobs run, the taskbar button (Windows) shows their progress; it turns yellow
+while a job is paused or waiting for an answer, and flashes when a question comes up
+while you're in another app. On Linux, docks that show app progress (Dash to Dock,
+Dash to Panel, KDE Plasma) show it on the CircleBack icon and mark it urgent.
 
 ### Selecting without the mouse
 

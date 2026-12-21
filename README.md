@@ -109,8 +109,9 @@ where Windows really keeps them, OneDrive included), and any folder can be given
 of eight colors.
 
 **Operations:** copies and moves show progress in a panel with pause and cancel.
-When a name exists it asks once: Replace, Keep both or Skip, with "Apply to all"
-(keys R, K, S; Shift for all).
+When a name exists it asks once, over the whole window: Replace, Keep both or Skip,
+with "Apply to all" (keys R, K, S; Shift for all). Progress and a waiting question show
+on the taskbar button.
 
 **Drag and drop:** drag files onto a folder or a column to move them (copy when the
 target is on another drive; hold Ctrl to copy, Shift to move). On Windows you can also
