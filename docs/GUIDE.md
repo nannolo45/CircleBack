@@ -472,6 +472,23 @@ to skip the question. Scripts can also be opened as a document from that prompt.
   asking.
 - Copies and moves run in the background in the operations panel (below).
 
+### How copying works
+
+CircleBack lets the system copy each file and copies several at once where the
+disks allow it: up to 16 on a fast (NVMe) SSD, up to 8 on other SSDs, two on network
+drives, and one after the other on hard disks, USB sticks and memory cards, which get
+slower otherwise. On Fedora's usual disk format (Btrfs), copies within the same drive are
+nearly instant, because both copies share their space until one of them changes.
+
+- Copies keep their dates, attributes and permissions. The mark that Windows puts on
+  downloaded files stays too, so Windows still warns about a copied program.
+- **Links:** on Linux a link is copied as a link. On Windows, what it points to is
+  copied, as in File Explorer.
+- If some files in a folder can't be copied, the rest still are, and the message says
+  what is missing. When you move to another drive, an original is deleted only after
+  everything in it has arrived.
+- If the disk is full, the job stops and unfinished items are removed.
+
 ### Undo (Ctrl+Z)
 
 **Ctrl+Z** reverses the last file operation: a copy (the copies go to the Recycle
@@ -487,7 +504,7 @@ The command palette shows what Ctrl+Z will undo ("Undo move of 3 items").
 
 While a copy or move runs, a panel above the status bar shows each job with a
 progress bar, speed and time left. **Pause** and **Resume** hold a job between
-files and blocks; **Cancel** stops it and removes a half-copied file. More jobs wait
+files and blocks; **Cancel** stops it and removes half-copied items. More jobs wait
 their turn underneath.
 
 When a name already exists, the job stops and asks in a box over the whole window,
@@ -496,7 +513,7 @@ with the same size and date are pointed out as probably the same file):
 
 | Key | Choice |
 |---|---|
-| R | **Replace** (the existing item goes to the Recycle Bin, so Ctrl+Z brings it back) |
+| R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back) |
 | K | **Keep both** (the new one becomes "name - Copy") |
 | S | **Skip** |
 | A | Tick **Apply to all**, for every other clash in this job |
