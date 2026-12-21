@@ -1,0 +1,40 @@
+# What's new in CircleBack
+
+Each version's list is what CircleBack shows when an update is out, and once
+after it has updated. Keep the items short and in plain words, one line each.
+New versions go at the top, under a "## x.y.z" heading.
+
+## 0.17.29
+- When a new version is out, CircleBack asks if you want to update and lists what's new
+- After an update, a short "What's new" shows once
+
+## 0.17.28
+- Send files to nearby computers and phones on your network (works with the LocalSend app)
+
+## 0.17.27
+- New Glass design: frosted panels over your wallpaper
+
+## 0.17.26
+- Much faster copying of big files and folders
+- Copies keep the "downloaded from the internet" mark and links
+
+## 0.17.25
+- Folder rules: sort your Downloads folder by file type, with a preview first and undo
+- Rules can run by themselves when new files arrive
+
+## 0.17.24
+- Clicking empty space in a parent column keeps the last column open
+
+## 0.17.23
+- CircleBack updates itself from GitHub: one click, or quietly when you close it
+
+## 0.17.22
+- Extracts RAR archives, including multi-part ones
+- More kinds of split archives (.001, .partN, .aa) open as one
+
+## 0.17.21
+- Split archives (.7z.001, .z01 + .zip) extract in one go
+
+## 0.17.20
+- CircleBack Setup: a proper Windows installer, just for you or for everyone
+- Archives get CircleBack under "Open with"

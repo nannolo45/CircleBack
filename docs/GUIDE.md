@@ -745,7 +745,9 @@ double-click). To pin to the taskbar, open Start, find CircleBack, right-click i
 choose **Pin to taskbar**.
 
 **Updates:** CircleBack looks for a new version on its GitHub Releases page once a day
-when it starts. When one is out, the status bar shows **Update to x.y.z**: click it and
+when it starts. When one is out, a window asks whether to update and lists what's new
+(and after updating, a short **What's new** shows once). The status bar also shows
+**Update to x.y.z**: click it and
 CircleBack downloads the new CircleBack Setup, checks it, closes, updates and starts
 again. Right-click the button for **What's new** or **Later**. With **Download updates
 in the background** on (Settings → General → Updates), the new version downloads

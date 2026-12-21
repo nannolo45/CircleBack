@@ -30,11 +30,25 @@ const CHECK_EVERY: Duration = Duration::from_secs(20 * 3600);
 #[derive(Clone, Debug)]
 pub struct Release {
     pub version: String,
+    tag: String,
     pub page: String,
+    /// What's new, newest version first: from CHANGELOG.md at the release's
+    /// tag (every version since this one), else the release's own text.
+    pub notes: Vec<Notes>,
     /// The installer for this system; `None` when the release has none
     /// (then only the release page is offered).
     pub asset: Option<Asset>,
 }
+
+/// One version's list of changes, in plain words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notes {
+    pub version: String,
+    pub items: Vec<String>,
+}
+
+/// The changelog built into this copy, for "What's new" after an update.
+pub const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 
 #[derive(Clone, Debug)]
 pub struct Asset {
@@ -79,6 +93,11 @@ pub struct Updater {
     pub last_check: i64,
     /// The release hidden with "Later" until the next start.
     dismissed: Option<String>,
+    /// Show the "new version" window (set when an automatic check finds
+    /// one, or when a background download is ready).
+    pub prompt: bool,
+    /// The last check was automatic (it may open the window).
+    auto: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     cancel: Arc<AtomicBool>,
@@ -95,6 +114,8 @@ impl Updater {
             background,
             last_check,
             dismissed: None,
+            prompt: false,
+            auto: false,
             tx,
             rx,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -102,11 +123,28 @@ impl Updater {
         }
     }
 
+    /// For screenshots: CIRCLEBACK_FAKE_UPDATE=<version> shows the update
+    /// window for that version with the built-in notes, without asking GitHub.
+    fn fake(&mut self) -> bool {
+        let Ok(v) = std::env::var("CIRCLEBACK_FAKE_UPDATE") else { return false };
+        let notes = changelog_between(CHANGELOG, "0.17.26", env!("CARGO_PKG_VERSION"));
+        self.state = State::Available(Release {
+            tag: format!("v{v}"),
+            page: RELEASES_URL.to_owned(),
+            notes,
+            asset: Some(Asset { name: String::new(), url: String::new(), size: 0, sha256: None }),
+            version: v,
+        });
+        self.prompt = true;
+        true
+    }
+
     /// Called every frame: starts the automatic check and takes in results.
     pub fn poll(&mut self, ctx: &egui::Context) {
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
-            if self.auto_check && now() - self.last_check >= CHECK_EVERY.as_secs() as i64 {
+            if self.fake() {
+            } else if self.auto_check && now() - self.last_check >= CHECK_EVERY.as_secs() as i64 {
                 self.check(false);
             }
         }
@@ -114,11 +152,14 @@ impl Updater {
             match m {
                 Msg::Checked(r, manual) => {
                     self.last_check = now();
+                    self.auto = !manual;
                     match r {
                         Ok(Some(rel)) => {
                             if self.background && rel.asset.is_some() && cfg!(windows) {
+                                // The window opens once the download is ready.
                                 self.download(rel, false);
                             } else {
+                                self.prompt = !manual;
                                 self.state = State::Available(rel);
                             }
                         }
@@ -142,6 +183,8 @@ impl Updater {
                             self.state = State::Ready { rel, file };
                             if then_install {
                                 self.install_now();
+                            } else if self.auto {
+                                self.prompt = true;
                             }
                         }
                         Err(e) => self.state = State::Failed(e),
@@ -177,7 +220,14 @@ impl Updater {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let r = latest().map(|rel| rel.filter(|r| is_newer(&r.version, env!("CARGO_PKG_VERSION"))));
+            let r = latest().map(|rel| {
+                rel.filter(|r| is_newer(&r.version, env!("CARGO_PKG_VERSION"))).map(|mut r| {
+                    if let Some(n) = fetch_changelog(&r.tag, &r.version) {
+                        r.notes = n;
+                    }
+                    r
+                })
+            });
             let _ = tx.send(Msg::Checked(r, manual));
             if let Some(c) = ctx {
                 c.request_repaint();
@@ -328,6 +378,8 @@ struct ApiRelease {
     #[serde(default)]
     html_url: String,
     #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
     draft: bool,
     #[serde(default)]
     prerelease: bool,
@@ -369,6 +421,7 @@ fn latest() -> Result<Option<Release>, String> {
 
 fn to_release(r: ApiRelease) -> Release {
     let version = r.tag_name.trim_start_matches(['v', 'V']).to_owned();
+    let notes = body_notes(&version, r.body.as_deref().unwrap_or(""));
     let asset = r
         .assets
         .into_iter()
@@ -386,9 +439,80 @@ fn to_release(r: ApiRelease) -> Release {
         });
     Release {
         version,
+        tag: r.tag_name,
+        notes,
         page: if r.html_url.is_empty() { RELEASES_URL.to_owned() } else { r.html_url },
         asset,
     }
+}
+
+/// CHANGELOG.md as it is at the release's tag: the versions after this one.
+fn fetch_changelog(tag: &str, version: &str) -> Option<Vec<Notes>> {
+    let dir = work_dir().ok()?;
+    let out = dir.join("changelog.md");
+    let url = format!("https://raw.githubusercontent.com/nannolo45/circleback/{tag}/CHANGELOG.md");
+    let code = curl_to_file(&url, &out, false, None).ok();
+    let text = std::fs::read_to_string(&out).ok();
+    let _ = std::fs::remove_file(&out);
+    let notes = changelog_between(&text.filter(|_| code == Some(200))?, env!("CARGO_PKG_VERSION"), version);
+    (!notes.is_empty()).then_some(notes)
+}
+
+/// The sections of a changelog ("## 1.2.3" headings, "- item" lines) for
+/// the versions after `from`, up to and including `to`, newest first.
+pub fn changelog_between(text: &str, from: &str, to: &str) -> Vec<Notes> {
+    let mut out: Vec<Notes> = Vec::new();
+    let mut keep = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(h) = t.strip_prefix("## ") {
+            let v = h.trim().trim_start_matches(['v', 'V']);
+            let v = v.split([' ', '(']).next().unwrap_or("").to_owned();
+            keep = is_newer(&v, from) && !is_newer(&v, to);
+            if keep {
+                out.push(Notes { version: v, items: Vec::new() });
+            }
+        } else if keep {
+            if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                if let Some(n) = out.last_mut() {
+                    n.items.push(item.trim().to_owned());
+                }
+            } else if !t.is_empty() {
+                // A wrapped item continues on the next line.
+                if let Some(last) = out.last_mut().and_then(|n| n.items.last_mut()) {
+                    last.push(' ');
+                    last.push_str(t);
+                }
+            }
+        }
+    }
+    out.retain(|n| !n.items.is_empty());
+    out.sort_by(|a, b| {
+        if is_newer(&a.version, &b.version) {
+            std::cmp::Ordering::Less
+        } else if is_newer(&b.version, &a.version) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    out
+}
+
+/// The release's own text as a list: its "- " / "* " lines, without the
+/// "by @someone in https://…" that GitHub's generated notes add.
+fn body_notes(version: &str, body: &str) -> Vec<Notes> {
+    let items: Vec<String> = body
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- ").or_else(|| l.trim().strip_prefix("* ")))
+        .filter(|l| !l.starts_with("Full Changelog") && !l.starts_with("@"))
+        .map(|l| match l.find(" by @") {
+            Some(i) => l[..i].trim().to_owned(),
+            None => l.trim().to_owned(),
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    if items.is_empty() { Vec::new() } else { vec![Notes { version: version.to_owned(), items }] }
 }
 
 /// The release file that updates this copy of CircleBack.
@@ -660,12 +784,32 @@ mod tests {
         );
         let r = to_release(serde_json::from_str(&j).unwrap());
         assert_eq!(r.version, "9.1.0");
+        assert_eq!(r.notes, vec![]);
         if cfg!(windows) {
             let a = r.asset.unwrap();
             assert_eq!(a.url, "https://x/setup");
             assert_eq!(a.size, 42);
             assert_eq!(a.sha256.as_deref(), Some("abcdef"));
         }
+    }
+
+    #[test]
+    fn changelog() {
+        let text = "# Changes\n\n## 0.17.30\n- Newest thing\n\n## 0.17.29 (2026-12-21)\n- A window shows what's new\n  when an update is out\n* Second\n\n## 0.17.28\n- Old\n";
+        let n = changelog_between(text, "0.17.28", "0.17.30");
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0].version, "0.17.30");
+        assert_eq!(n[1].items, vec!["A window shows what's new when an update is out".to_owned(), "Second".to_owned()]);
+        assert!(changelog_between(text, "0.17.30", "0.17.30").is_empty());
+        // The built-in changelog parses and has this version.
+        assert!(changelog_between(CHANGELOG, "0.17.0", env!("CARGO_PKG_VERSION")).iter().any(|n| n.version == env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn generated_notes() {
+        let b = "## What's Changed\n* 0.17.29: update window by @nannolo45 in https://github.com/x/pull/27\n\n**Full Changelog**: https://x";
+        let n = body_notes("0.17.29", b);
+        assert_eq!(n[0].items, vec!["0.17.29: update window".to_owned()]);
     }
 
     #[test]
