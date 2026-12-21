@@ -75,11 +75,17 @@ jobs:
           TAG="v${{ needs.version.outputs.version }}"
           cp target/release/circleback.exe circleback.exe
           7z a "circleback-${TAG}-windows-x64.zip" circleback.exe > /dev/null
+          # The release text is this version's list from CHANGELOG.md (what
+          # CircleBack shows in its update window); GitHub's own if it has none.
+          awk -v v="${{ needs.version.outputs.version }}" '
+            /^## / { h=$2; sub(/^v/, "", h); keep = (h == v); next }
+            keep' CHANGELOG.md > notes.md
+          if grep -q '[^[:space:]]' notes.md; then NOTES=(--notes-file notes.md); else NOTES=(--generate-notes); fi
           # A draft first, so the updater never sees a release without its files.
           gh release create "$TAG" dist/CircleBack-Setup-*.exe circleback.exe "circleback-${TAG}-windows-x64.zip" \
             --target "${{ github.sha }}" \
             --title "CircleBack ${TAG}" \
-            --generate-notes \
+            "${NOTES[@]}" \
             --draft
 
   linux:

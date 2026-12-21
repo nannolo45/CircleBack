@@ -394,6 +394,8 @@ struct Persisted {
     update_background: bool,
     /// Unix time of the last update check.
     update_last: i64,
+    /// The version that last ran, for "What's new" after an update.
+    last_version: String,
     /// Rules that sort the Downloads folder.
     rules: crate::rules::RuleSet,
 }
@@ -445,6 +447,7 @@ impl Default for Persisted {
             update_check: true,
             update_background: true,
             update_last: 0,
+            last_version: String::new(),
             rules: Default::default(),
         }
     }
@@ -1122,6 +1125,8 @@ pub struct App {
     /// What the taskbar / dock icon shows now, to only tell the OS on change.
     task_state: crate::taskbar::State,
     updater: crate::update::Updater,
+    /// "What's new" after an update: shown once.
+    whats_new: Option<Vec<crate::update::Notes>>,
     rules: crate::rules::RuleSet,
     organizer: crate::rules::Organizer,
     /// What the rules did by themselves: undone on its own, not by Ctrl+Z.
@@ -1649,6 +1654,10 @@ impl App {
             conflict_later: None,
             task_state: crate::taskbar::State::default(),
             updater: crate::update::Updater::new(persisted.update_check, persisted.update_background, persisted.update_last),
+            whats_new: Some(&persisted.last_version)
+                .filter(|v| !v.is_empty() && crate::update::is_newer(env!("CARGO_PKG_VERSION"), v))
+                .map(|v| crate::update::changelog_between(crate::update::CHANGELOG, v, env!("CARGO_PKG_VERSION")))
+                .filter(|n| !n.is_empty()),
             nearby: nearby_ui::Nearby::default(),
         };
         app.organizer.set(&app.rules);
@@ -6963,6 +6972,102 @@ impl App {
         self.task_state = state;
     }
 
+    /// "A new version is out" with what's new, and "What's new" once after
+    /// an update. Waits while another question is open.
+    fn update_window(&mut self, ctx: &egui::Context) {
+        use crate::update::State;
+        if self.dialog.is_some() || self.ops.pending_conflict().is_some() {
+            return;
+        }
+        let pal = self.pal;
+        let frame = egui::Frame::window(&ctx.global_style())
+            .fill(pal.chrome)
+            .inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8));
+        if let Some(notes) = self.whats_new.clone() {
+            let mut close = false;
+            egui::Modal::new(Id::unique("whats_new")).frame(frame).show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(RichText::new("Updated").size(theme::TEXT_S).color(pal.muted));
+                ui.label(RichText::new(format!("What's new in CircleBack {}", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_XL).strong().color(pal.text));
+                ui.add_space(theme::SP_S);
+                notes_list(ui, &pal, &notes);
+                ui.add_space(theme::SP_M);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
+                    ui.spacing_mut().interact_size.y = 28.0;
+                    if ui.add(primary_button(ui, "OK")).clicked() {
+                        close = true;
+                    }
+                });
+                if ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+            });
+            if close {
+                self.whats_new = None;
+            }
+            return;
+        }
+        if !self.updater.prompt || self.settings.is_some() {
+            return;
+        }
+        let Some(rel) = self.updater.release().cloned() else {
+            self.updater.prompt = false;
+            return;
+        };
+        let ready = matches!(self.updater.state, State::Ready { .. });
+        let mut go = false;
+        let mut later = false;
+        egui::Modal::new(Id::unique("update_prompt")).frame(frame).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.label(RichText::new("Update available").size(theme::TEXT_S).color(pal.muted));
+            ui.label(RichText::new(format!("CircleBack {} is {}", rel.version, if ready { "ready to install" } else { "out" })).size(theme::TEXT_XL).strong().color(pal.text));
+            ui.label(RichText::new(format!("You have {}.", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_M).color(pal.muted));
+            ui.add_space(theme::SP_S);
+            if rel.notes.is_empty() {
+                ui.label(RichText::new("No list of changes came with this version.").size(theme::TEXT_S).color(pal.muted));
+            } else {
+                notes_list(ui, &pal, &rel.notes);
+            }
+            ui.add_space(theme::SP_M);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::SP_S;
+                ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
+                ui.spacing_mut().interact_size.y = 28.0;
+                let label = if rel.asset.is_none() {
+                    "Open the download page"
+                } else if cfg!(windows) {
+                    "Update and restart"
+                } else {
+                    "Update now"
+                };
+                if ui.add(primary_button(ui, label)).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    go = true;
+                }
+                let later_label = if ready && cfg!(windows) { "When I close CircleBack" } else { "Later" };
+                if ui.button(later_label).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    later = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.link("Release page").clicked() {
+                        let _ = open::that_detached(&rel.page);
+                    }
+                });
+            });
+            if !ready && rel.asset.is_some() {
+                set_hint(ui, &pal, "CircleBack downloads the new version, closes, updates and opens again. Your tabs and settings stay.");
+            }
+        });
+        if go {
+            self.updater.prompt = false;
+            self.actions.push(Action::UpdateNow);
+        } else if later {
+            self.updater.prompt = false;
+        }
+    }
+
     /// "This name already exists": a question over the whole window, so it
     /// can't be missed while a long copy waits on it.
     fn conflict_overlay(&mut self, ctx: &egui::Context) {
@@ -10567,6 +10672,24 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
 
 /// Settings → General on Windows: install for this user (Start menu
 /// shortcut), which is what taskbar pinning needs.
+/// What's new, as bullets; a heading per version when there are several.
+fn notes_list(ui: &mut Ui, pal: &Palette, notes: &[crate::update::Notes]) {
+    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+        for n in notes {
+            if notes.len() > 1 {
+                ui.add_space(theme::SP_XS);
+                ui.label(RichText::new(n.version.clone()).size(theme::TEXT_S).strong().color(pal.muted));
+            }
+            for item in &n.items {
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new("•").color(pal.accent));
+                    ui.add(egui::Label::new(RichText::new(item.clone()).size(theme::TEXT_M).color(pal.text)).wrap());
+                });
+            }
+        }
+    });
+}
+
 /// Settings > General > Updates: the version, Check now and the options.
 fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
     use crate::update::State;
@@ -10629,6 +10752,12 @@ fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
             }
         }
     });
+    if let Some(r) = up.release().filter(|r| !r.notes.is_empty()).cloned() {
+        ui.add_space(theme::SP_XS);
+        ui.label(RichText::new("What's new").size(theme::TEXT_S).strong().color(pal.muted));
+        notes_list(ui, pal, &r.notes);
+        ui.add_space(theme::SP_XS);
+    }
     ui.checkbox(&mut up.auto_check, "Check for updates when CircleBack starts (once a day)");
     if cfg!(windows) {
         ui.add_enabled(
@@ -11660,6 +11789,7 @@ impl eframe::App for App {
         }
         self.dialogs(&ctx);
         self.conflict_overlay(&ctx);
+        self.update_window(&ctx);
         self.update_taskbar(&ctx);
         self.settings_window(&ctx);
         self.quick_look_overlay(&ctx);
@@ -11920,6 +12050,7 @@ impl eframe::App for App {
             update_check: self.updater.auto_check,
             update_background: self.updater.background,
             update_last: self.updater.last_check,
+            last_version: env!("CARGO_PKG_VERSION").to_owned(),
             rules: self.rules.clone(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
