@@ -4,6 +4,12 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.31
+- Right-clicking an open folder and choosing Send, Delete, Rename or Copy now works on that folder, not on an item inside it
+- Double-clicking a folder no longer selects the first item inside it
+- With search results showing, Delete, Rename, Copy and Send work on the result you picked
+- The Nearby window no longer slows the computer down while it looks for devices
+
 ## 0.17.30
 - Glass design: windows and dialogs, such as Send to a nearby device, are solid and easy to read
 - Text in small buttons no longer touches the edges, and long names are shortened to fit

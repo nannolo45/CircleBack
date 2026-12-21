@@ -623,7 +623,8 @@ and no cable. The other computer needs CircleBack; a phone needs the free
 1. On the receiving computer, click **Nearby** at the bottom of the sidebar. On a phone,
    open LocalSend.
 2. On this one, select files or folders and press **Alt+S** (also **Send** above the
-   files, the right-click menu, or Ctrl+K).
+   files, the right-click menu, or Ctrl+K). With nothing selected, the folder you are in
+   is sent; the window names what will go.
 3. Pick the device: ↑ ↓ and Enter, or its **Send** button.
 4. The other side is asked, and nothing is copied before it says yes.
 

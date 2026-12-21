@@ -321,10 +321,7 @@ fn pairing(ctx: &egui::Context, pal: &Palette, s: &Share, v: &View) {
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(egui::Label::new(RichText::new(format!("Pair with \u{201c}{}\u{201d}", p.name)).size(theme::TEXT_L).strong().color(pal.text)).wrap());
         let Some(code) = &p.code else {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Connecting\u{2026}");
-            });
+            ui.label("Connecting\u{2026}");
             if ui.button("Cancel  Esc").clicked() {
                 s.answer_pairing(false);
             }
@@ -336,10 +333,7 @@ fn pairing(ctx: &egui::Context, pal: &Palette, s: &Share, v: &View) {
             ui.add_space(theme::SP_S);
         });
         if p.mine == Some(true) {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Waiting for the other device\u{2026}");
-            });
+            ui.label("Waiting for the other device\u{2026}");
             if ui.button("Cancel  Esc").clicked() {
                 s.answer_pairing(false);
             }
@@ -429,10 +423,9 @@ fn devices(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win) {
         ui.label(RichText::new(p).color(ui.visuals().error_fg_color));
     }
     if v.peers.is_empty() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Looking for devices\u{2026}");
-        });
+        // No spinner: it would redraw the whole app at full speed for as long
+        // as the window stays open with nobody around.
+        ui.label("Looking for devices\u{2026}");
         ui.add(
             egui::Label::new(small(
                 "Both devices need to be on the same network. On the other computer, open Nearby in CircleBack. On a phone, open the free LocalSend app.",
