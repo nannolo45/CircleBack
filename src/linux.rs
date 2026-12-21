@@ -689,6 +689,11 @@ fn apps() -> std::sync::Arc<AppDb> {
     g.1.clone()
 }
 
+/// Read the apps and default-app lists again (after changing defaults).
+fn reload_apps() {
+    *app_db().lock().unwrap() = (Instant::now(), std::sync::Arc::new(load_apps()));
+}
+
 fn load_apps() -> AppDb {
     let mut apps = HashMap::new();
     for d in data_dirs() {
@@ -1098,36 +1103,111 @@ fn user_desktop_file() -> PathBuf {
     data_home().join("applications").join(DESKTOP_ID)
 }
 
+/// The hidden "Extract with CircleBack" entry: the default app for archives
+/// while CircleBack is the default file manager, as GNOME Files is.
+pub const EXTRACT_DESKTOP_ID: &str = "io.github.nannolo45.CircleBack.Extract.desktop";
+const EXTRACT_DESKTOP: &str = include_str!("../packaging/linux/io.github.nannolo45.CircleBack.Extract.desktop");
+
+fn archive_mimes() -> Vec<&'static str> {
+    EXTRACT_DESKTOP
+        .lines()
+        .find_map(|l| l.strip_prefix("MimeType="))
+        .unwrap_or_default()
+        .split(';')
+        .filter(|m| !m.is_empty())
+        .collect()
+}
+
+/// True when opening this archive should extract it (CircleBack's Extract
+/// entry is its default app).
+pub fn extracts_by_default(path: &Path) -> bool {
+    apps_for(&[path.to_path_buf()])
+        .first()
+        .is_some_and(|a| a.id == EXTRACT_DESKTOP_ID)
+}
+
+/// Make CircleBack's Extract entry the default for archives.
+fn set_archive_defaults() -> Result<(), String> {
+    let ok = Command::new("xdg-mime")
+        .arg("default")
+        .arg(EXTRACT_DESKTOP_ID)
+        .args(archive_mimes())
+        .status()
+        .map_err(|e| format!("xdg-mime: {e}"))?
+        .success();
+    if ok { Ok(()) } else { Err("xdg-mime could not set the default for archives".into()) }
+}
+
+/// Users who made CircleBack the default file manager before it could
+/// extract get archives too, once (a later choice of theirs is kept).
+pub fn adopt_archives_once() {
+    let marker = data_home().join("io.github.nannolo45.circleback/archives-adopted");
+    if marker.exists() || !is_default() {
+        return;
+    }
+    let Ok(exe) = exe() else { return };
+    if ensure_desktop_file(&exe).is_ok() && set_archive_defaults().is_ok() {
+        let _ = fs::create_dir_all(marker.parent().unwrap());
+        let _ = fs::write(&marker, "");
+        reload_apps();
+    }
+}
+
 fn fm1_service_file() -> PathBuf {
     data_home().join(format!("dbus-1/services/{FM1}.service"))
 }
 
+fn fm1_service_text(exe: &Path) -> String {
+    format!("[D-BUS Service]\nName={FM1}\nExec=\"{}\" --file-manager-service\n", exe.display())
+}
+
 fn exe() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| e.to_string())
+    std::env::current_exe().map(undeleted).map_err(|e| e.to_string())
+}
+
+/// After an update replaces the binary, a process that is still running
+/// (the resident service) sees its own path as "/usr/bin/circleback
+/// (deleted)". The new binary is at the path without that suffix.
+fn undeleted(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(s) => PathBuf::from(s),
+        None => p,
+    }
 }
 
 /// The desktop entry GNOME needs to know CircleBack can open folders. The
 /// RPM installs one system-wide; a tarball or bare binary gets one in
 /// ~/.local, pointing at wherever this copy lives.
 fn ensure_desktop_file(exe: &Path) -> Result<(), String> {
-    let system = data_dirs()
-        .into_iter()
-        .skip(1)
-        .any(|d| d.join("applications").join(DESKTOP_ID).is_file());
+    let installed = |id: &str| {
+        data_dirs()
+            .into_iter()
+            .skip(1)
+            .any(|d| d.join("applications").join(id).is_file())
+    };
     let user = user_desktop_file();
-    if system && !user.exists() {
+    let user_extract = user.with_file_name(EXTRACT_DESKTOP_ID);
+    let write_main = !installed(DESKTOP_ID) || user.exists();
+    let write_extract = !installed(EXTRACT_DESKTOP_ID) || user_extract.exists();
+    if !write_main && !write_extract {
         return Ok(());
     }
-    let icon_dir = data_home().join("icons/hicolor/scalable/apps");
-    fs::create_dir_all(&icon_dir).map_err(|e| e.to_string())?;
-    let _ = fs::write(
-        icon_dir.join("io.github.nannolo45.CircleBack.svg"),
-        include_bytes!("../assets/icon/circleback.svg"),
-    );
+    let exec = format!("Exec=\"{}\"", exe.display());
     fs::create_dir_all(user.parent().unwrap()).map_err(|e| e.to_string())?;
-    let text = include_str!("../packaging/linux/io.github.nannolo45.CircleBack.desktop")
-        .replace("Exec=circleback", &format!("Exec=\"{}\"", exe.display()));
-    fs::write(&user, text).map_err(|e| e.to_string())?;
+    if write_main {
+        let icon_dir = data_home().join("icons/hicolor/scalable/apps");
+        fs::create_dir_all(&icon_dir).map_err(|e| e.to_string())?;
+        let _ = fs::write(
+            icon_dir.join("io.github.nannolo45.CircleBack.svg"),
+            include_bytes!("../assets/icon/circleback.svg"),
+        );
+        let text = include_str!("../packaging/linux/io.github.nannolo45.CircleBack.desktop")
+            .replace("Exec=circleback", &exec);
+        fs::write(&user, text).map_err(|e| e.to_string())?;
+    }
+    if write_extract {
+        fs::write(&user_extract, EXTRACT_DESKTOP.replace("Exec=circleback", &exec)).map_err(|e| e.to_string())?;
+    }
     let _ = Command::new("update-desktop-database")
         .arg(user.parent().unwrap())
         .stderr(Stdio::null())
@@ -1177,13 +1257,11 @@ pub fn enable_for(exe: &str) -> Result<(), String> {
     if !ok {
         return Err("xdg-mime could not set the default".into());
     }
+    set_archive_defaults()?;
+    reload_apps();
     let svc = fm1_service_file();
     fs::create_dir_all(svc.parent().unwrap()).map_err(|e| e.to_string())?;
-    fs::write(
-        &svc,
-        format!("[D-BUS Service]\nName={FM1}\nExec=\"{}\" --file-manager-service\n", exe.display()),
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(&svc, fm1_service_text(&exe)).map_err(|e| e.to_string())?;
     reload_dbus();
     enable_resident(&exe)?;
     Ok(())
@@ -1196,15 +1274,21 @@ pub fn disable() -> Result<(), String> {
         let out: Vec<String> = text
             .lines()
             .filter_map(|l| {
-                let Some(rest) = l.strip_prefix("inode/directory=") else {
+                let Some((mime, rest)) = l.split_once('=').filter(|(m, _)| {
+                    *m == "inode/directory" || archive_mimes().contains(m)
+                }) else {
                     return Some(l.to_owned());
                 };
-                let ids: Vec<&str> = rest.split(';').filter(|i| !i.is_empty() && *i != DESKTOP_ID).collect();
-                (!ids.is_empty()).then(|| format!("inode/directory={};", ids.join(";")))
+                let ids: Vec<&str> = rest
+                    .split(';')
+                    .filter(|i| !i.is_empty() && *i != DESKTOP_ID && *i != EXTRACT_DESKTOP_ID)
+                    .collect();
+                (!ids.is_empty()).then(|| format!("{mime}={};", ids.join(";")))
             })
             .collect();
         fs::write(&list, out.join("\n") + "\n").map_err(|e| e.to_string())?;
     }
+    reload_apps();
     let _ = fs::remove_file(fm1_service_file());
     let _ = fs::remove_file(autostart_file());
     stop_resident();
@@ -1231,7 +1315,7 @@ pub fn serve_file_manager1(resident: bool) {
         let Some(path) = uri_to_path(target).or_else(|| target.starts_with('/').then(|| PathBuf::from(target))) else {
             return;
         };
-        let Ok(me) = std::env::current_exe() else { return };
+        let Ok(me) = exe() else { return };
         let mut c = Command::new(me);
         c.arg(path);
         if !startup_id.is_empty() {
@@ -1286,31 +1370,96 @@ fn autostart_file() -> PathBuf {
     config_home().join("autostart/io.github.nannolo45.CircleBack-FileManager1.desktop")
 }
 
+/// The login entry for the resident service. No X-GNOME-Autostart-Phase:
+/// systemd's autostart generator, which starts login apps on GNOME today,
+/// skips entries that have one (0.15.4 to 0.17.9 set it, so the service
+/// never started at login and GNOME Files kept the "show in folder" name).
+fn autostart_text(exe: &Path) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=CircleBack folder service\n\
+         Comment=Opens CircleBack when apps ask to show a file in its folder\n\
+         Exec=\"{}\" --file-manager-service --resident\nNoDisplay=true\n\
+         X-GNOME-Autostart-enabled=true\n",
+        exe.display()
+    )
+}
+
 /// Start the resident "show in folder" service now and at every login.
 fn enable_resident(exe: &Path) -> Result<(), String> {
     let f = autostart_file();
     fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
-    fs::write(
-        &f,
-        format!(
-            "[Desktop Entry]\nType=Application\nName=CircleBack folder service\n\
-             Comment=Opens CircleBack when apps ask to show a file in its folder\n\
-             Exec=\"{}\" --file-manager-service --resident\nNoDisplay=true\n\
-             X-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Phase=Applications\n",
-            exe.display()
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(&f, autostart_text(exe)).map_err(|e| e.to_string())?;
     stop_resident();
+    start_resident(exe);
+    Ok(())
+}
+
+fn start_resident(exe: &Path) {
     if let Ok(mut c) = Command::new(exe)
         .args(["--file-manager-service", "--resident"])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
         std::thread::spawn(move || c.wait());
     }
-    Ok(())
+}
+
+/// The resident services of this user that run the current binary. One
+/// still running a binary an update replaced is stopped (it can't open
+/// windows of the new version reliably), so it counts as not running.
+fn resident_running() -> bool {
+    let me = unsafe { libc::getuid() };
+    let mut found = false;
+    let Ok(dir) = fs::read_dir("/proc") else { return false };
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+        let Ok(cmd) = fs::read(e.path().join("cmdline")) else { continue };
+        let args: Vec<&[u8]> = cmd.split(|b| *b == 0).collect();
+        if !args.iter().any(|a| *a == b"--file-manager-service") || !args.iter().any(|a| *a == b"--resident") {
+            continue;
+        }
+        use std::os::unix::fs::MetadataExt;
+        if fs::metadata(e.path()).map(|m| m.uid()).ok() != Some(me) {
+            continue;
+        }
+        let stale = fs::read_link(e.path().join("exe"))
+            .map(|p| p.to_string_lossy().ends_with(" (deleted)"))
+            .unwrap_or(false);
+        if stale {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        } else {
+            found = true;
+        }
+    }
+    found
+}
+
+/// Run in the background at every start of the CircleBack window while it
+/// is the default file manager: brings the login entry up to date and
+/// starts the resident service when it isn't running, so "Show in folder"
+/// in Firefox and other apps reaches CircleBack and not GNOME Files.
+pub fn keep_file_manager_service() {
+    if !is_registered() || !is_default() {
+        return;
+    }
+    let Ok(exe) = exe() else { return };
+    let f = autostart_file();
+    let want = autostart_text(&exe);
+    if fs::read_to_string(&f).ok().as_deref() != Some(want.as_str()) {
+        let _ = fs::create_dir_all(f.parent().unwrap());
+        let _ = fs::write(&f, want);
+    }
+    // The D-Bus activation file too, in case this copy moved.
+    let svc = fm1_service_text(&exe);
+    if fs::read_to_string(fm1_service_file()).ok().as_deref() != Some(svc.as_str()) {
+        let _ = fs::write(fm1_service_file(), svc);
+        reload_dbus();
+    }
+    if !resident_running() {
+        start_resident(&exe);
+    }
 }
 
 fn stop_resident() {
@@ -1331,9 +1480,13 @@ mod default_fm_tests {
         super::enable_for(&exe).unwrap();
         assert!(super::is_default());
         assert!(super::is_registered());
+        let zip = std::path::Path::new("/tmp/some.zip");
+        assert!(super::extracts_by_default(zip));
         if std::env::var_os("CB_KEEP").is_none() {
             super::disable().unwrap();
             assert!(!super::is_default());
+            super::reload_apps();
+            assert!(!super::extracts_by_default(zip));
             assert!(!super::is_registered());
         }
     }

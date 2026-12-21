@@ -379,13 +379,26 @@ Right-click a folder and choose **Open in other pane** to send it across.
 
 Right-click an item for: Open, Open with, Open in new tab, Open in other pane, Add to
 Favorites, Open in system Explorer, Open in Terminal, **Folder color**, Compress to
-ZIP file, Extract here (for .zip files), Cut, Copy, Paste, Copy path, Rename, Delete,
-New folder and Properties. **Show more options** (or Shift+right-click) opens the full
+ZIP file, Extract here and Extract to "name" (for archives, see below), Cut, Copy,
+Paste, Copy path, Rename, Delete, New folder and Properties. **Show more options** (or Shift+right-click) opens the full
 Windows menu with everything your other apps add (7-Zip, Send to, ...).
 
 Right-click empty space in a column (there is always some below the last item and at
 the sides of each row) for: Paste, New folder or text document, Sort by, Refresh, Open
 in Terminal, Copy path and Properties.
+
+**Extracting archives:** CircleBack opens .zip, .7z, .tar, .tar.gz/.tgz, .tar.xz,
+.tar.bz2 and .tar.zst archives, and single compressed files (.gz, .xz, .bz2, .zst),
+on Windows and Linux alike. Select one or more and use **Extract to "name"**
+(**Ctrl+E**) to put each into a new folder named after it (an archive that already
+holds one folder of that name isn't nested twice), or **Extract here** (**Alt+E**) to
+put the contents next to the archive. Both are in the right-click menu and the
+Ctrl+K palette. Nothing is overwritten: a name that is taken gets "- Copy". Progress,
+pause and cancel are in the operations panel, and **Ctrl+Z** takes the extracted
+files away again. On Linux, while CircleBack is the default file manager, it is also
+the default app for archives, as GNOME Files is: opening a zip from Firefox's
+downloads, or double-clicking one, extracts it into a folder next to it.
+Password-protected archives and .rar files can't be opened yet.
 
 **Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties
 window on Windows. On Linux CircleBack shows its own: type, size (a folder's total is
@@ -630,6 +643,7 @@ and maximize buttons on the left or the right.
 | New folder | Ctrl+Shift+N, F7 |
 | Copy path | Ctrl+Shift+C |
 | Properties | Alt+Enter, Ctrl+I |
+| Extract to a folder / extract here | Ctrl+E / Alt+E |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |
 | Selection mode | Ctrl+M |
