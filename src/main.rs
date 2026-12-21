@@ -3,6 +3,8 @@
 
 mod app;
 mod archive;
+mod backdrop;
+mod blur;
 mod volumes;
 mod batch;
 mod clipboard;
