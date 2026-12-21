@@ -23,6 +23,7 @@ Contents
 10. [Copying, moving and drag and drop](#10-copying-moving-and-drag-and-drop)
     - [Undo (Ctrl+Z)](#undo-ctrlz)
     - [The operations panel](#the-operations-panel)
+    - [Protected folders and files in use (Windows)](#protected-folders-and-files-in-use-windows)
     - [Selecting without the mouse](#selecting-without-the-mouse)
     - [Renaming many files at once](#renaming-many-files-at-once)
     - [Recent, Starred, git, info and terminal](#10b-recent-starred-git-info-and-terminal)
@@ -48,11 +49,13 @@ Contents
 
 ![Typing / in the path box lists folders](img/27-omnibox.png)
 
-The path box shows where you are; click a part to jump there. It also does three
-other jobs, depending on what you type into it:
+The path box shows where you are; click a part to jump there. Click the empty part
+and the whole path appears, selected, ready to edit or copy. Delete it and the box
+shows the search hint. It also does three other jobs, depending on what you type
+into it:
 
-- **Words:** click the empty part (or press **Ctrl+F**, or just start typing in the
-  files) and type. The folder is filtered as you type; **Enter** searches all
+- **Words:** type over the path (or press **Ctrl+F**, or just start typing in the
+  files). The folder is filtered as you type; **Enter** searches all
   subfolders.
 - **A path:** start with **/** (or `C:`, `\\server`, `~`, `smb://`). The path box
   turns into a path editor with folder suggestions; **Tab** completes, **Enter** goes
@@ -315,7 +318,7 @@ it, **Esc** closes the search tab. Typing more refines the search. Turn off
 
 **Search everywhere:** press **Ctrl+Shift+F**. A large search bar opens over the
 window and shows the best results while you type, searching your own folders first
-and then every drive. The chips under it add quick filters (Folders, Documents,
+and then every drive. The chips under it add quick filters (Folders, Files, Documents,
 Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
 **Up / Down** choose, **Enter** shows the item in its folder in a new tab,
 **Ctrl+Enter** opens it, **Shift+Enter** opens all the results in a tab (with sorting
@@ -401,12 +404,21 @@ nothing behind), and **Ctrl+Z** removes the zip again.
 on Windows and Linux alike. Select one or more and use **Extract to "name"**
 (**Ctrl+E**) to put each into a new folder named after it (an archive that already
 holds one folder of that name isn't nested twice), or **Extract here** (**Alt+E**) to
-put the contents next to the archive. Both are in the right-click menu and the
-Ctrl+K palette. Nothing is overwritten: a name that is taken gets "- Copy". Progress,
+put the contents next to the archive. **Extract to…** (**Ctrl+Shift+X**) opens the
+Extract window: it lists what the archive holds and its unpacked size, and lets you
+type any destination folder (~ is your home; a missing folder is created), click
+the box or **Browse…** to pick one from a folder list (click a folder to open it,
+Up one level to go back; in the box, Up/Down choose a folder and Tab or Enter
+opens it, typing filters the list), or pick
+one with a click (next to the archive, this folder, the other pane, Favorites,
+Home), choose whether to put it in a new folder named after the archive, and
+whether to go there when done. Enter extracts, Esc cancels. All three are in the
+right-click menu and the Ctrl+K palette. Nothing is overwritten: a name that is taken gets "- Copy". Progress,
 pause and cancel are in the operations panel, and **Ctrl+Z** takes the extracted
 files away again. On Linux, while CircleBack is the default file manager, it is also
 the default app for archives, as GNOME Files is: opening a zip from Firefox's
-downloads, or double-clicking one, extracts it into a folder next to it.
+downloads, or double-clicking one, opens the Extract window. On Windows,
+double-clicking an archive in CircleBack always opens the Extract window.
 Password-protected archives and .rar files can't be opened yet.
 
 **Properties** (also **Alt+Enter** or **Ctrl+I**) opens the Explorer Properties
@@ -483,6 +495,24 @@ While jobs run, the taskbar button (Windows) shows their progress; it turns yell
 while a job is paused or waiting for an answer, and flashes when a question comes up
 while you're in another app. On Linux, docks that show app progress (Dash to Dock,
 Dash to Panel, KDE Plasma) show it on the CircleBack icon and mark it urgent.
+
+### Protected folders and files in use (Windows)
+
+Some folders, such as Program Files and C:\Windows, need administrator permission
+to change. When Windows refuses a copy, move, replace, rename or delete there,
+CircleBack asks for permission with the usual Windows prompt (the screen dims and
+asks "Do you want to allow this app to make changes?"), just like File Explorer.
+Click **Yes** and the job goes on; one prompt covers the whole job. Click **No** and
+the refused items are reported, and nothing else changes. CircleBack itself keeps
+running without administrator rights.
+
+If a file is open in another program, administrator rights don't help: CircleBack
+names the program ("it is open in Notepad"), so you can close it there and try again.
+
+To update CircleBack, copy the new CircleBack.exe over the old one, even while that
+old one is running: choose **Replace** and the running copy is set aside as
+CircleBack.exe.old (deleted later on its own). Restart CircleBack to use the new
+version.
 
 ### Selecting without the mouse
 
@@ -658,7 +688,7 @@ and maximize buttons on the left or the right.
 | New folder | Ctrl+Shift+N, F7 |
 | Copy path | Ctrl+Shift+C |
 | Properties | Alt+Enter, Ctrl+I |
-| Extract to a folder / extract here | Ctrl+E / Alt+E |
+| Extract to a folder / extract here / Extract window | Ctrl+E / Alt+E / Ctrl+Shift+X |
 | Compress to ZIP file | Alt+Z |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |

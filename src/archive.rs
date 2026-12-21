@@ -119,6 +119,78 @@ pub fn extract(archive: &Path, dest: &Path, progress: &mut Progress) -> io::Resu
     }
 }
 
+/// What an archive holds, for the Extract dialog.
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    /// Path inside the archive, size, is a folder. At most `limit` entries.
+    pub entries: Vec<(String, u64, bool)>,
+    pub files: u64,
+    pub size: u64,
+    /// The names at the top level (so the dialog can tell whether the
+    /// archive already holds a single folder).
+    pub tops: Vec<String>,
+}
+
+/// Read the list of entries without extracting. Tar archives must be read
+/// all the way through, so call this off the UI thread.
+pub fn list(archive: &Path, limit: usize) -> io::Result<Listing> {
+    let Some(kind) = kind(archive) else {
+        return Err(io::Error::other("not an archive CircleBack can open"));
+    };
+    let mut l = Listing::default();
+    let mut add = |name: &str, size: u64, dir: bool| {
+        let name = name.trim_start_matches("./").trim_end_matches('/');
+        if name.is_empty() {
+            return;
+        }
+        if !dir {
+            l.files += 1;
+            l.size += size;
+        }
+        let top = name.split(['/', '\\']).next().unwrap_or(name).to_owned();
+        if !l.tops.contains(&top) && l.tops.len() < 1000 {
+            l.tops.push(top);
+        }
+        if l.entries.len() < limit {
+            l.entries.push((name.to_owned(), size, dir));
+        }
+    };
+    let file = File::open(archive)?;
+    let read = Rc::new(Cell::new(0u64));
+    let src = Counting { inner: file, pos: read };
+    match kind {
+        Kind::Zip => {
+            let mut z = zip::ZipArchive::new(BufReader::new(src)).map_err(zip_err)?;
+            for i in 0..z.len() {
+                let f = z.by_index_raw(i).map_err(zip_err)?;
+                let name = f.name().map(|n| n.into_owned()).unwrap_or_default();
+                add(&name, f.size(), f.is_dir());
+            }
+        }
+        Kind::SevenZ => {
+            let r = sevenz_rust2::ArchiveReader::new(BufReader::new(src), sevenz_rust2::Password::empty())
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            for f in &r.archive().files {
+                add(f.name(), f.size(), f.is_directory());
+            }
+        }
+        Kind::Tar(c) => {
+            let r = decoder(BufReader::with_capacity(1 << 16, src), c)?;
+            let mut ar = tar::Archive::new(r);
+            for e in ar.entries()? {
+                let e = e?;
+                let name = e.path()?.to_string_lossy().into_owned();
+                let dir = e.header().entry_type().is_dir();
+                add(&name, e.size(), dir);
+            }
+        }
+        Kind::Single(_) => {
+            add(&stem(archive), std::fs::metadata(archive)?.len(), false);
+        }
+    }
+    Ok(l)
+}
+
 /// Detect the real compression from the first bytes, so a mislabeled
 /// `.tar.gz` that is a plain tar (common with some downloads) still opens.
 fn sniff(r: &mut BufReader<Counting>, named: Codec) -> io::Result<Codec> {
@@ -460,6 +532,18 @@ mod tests {
             let r = extract(&p, &out, &mut |_, _| Ok(()));
             println!("{}: {:?}", p.display(), r.as_ref().err());
         }
+    }
+
+    #[test]
+    fn listing() {
+        let d = tmp("list");
+        let arch = d.join("t.tar");
+        std::fs::write(&arch, make_tar(&d)).unwrap();
+        let l = list(&arch, 10).unwrap();
+        assert_eq!(l.files, 1);
+        assert_eq!(l.size, 9);
+        assert_eq!(l.tops, vec!["top".to_owned()]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

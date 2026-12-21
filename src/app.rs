@@ -29,6 +29,7 @@ use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_gly
 
 #[cfg(target_os = "linux")]
 mod linux_ui;
+mod extract_ui;
 
 /// Accept file:// URIs on the command line too (some launchers pass them).
 fn cli_uri_to_path(p: PathBuf) -> PathBuf {
@@ -574,6 +575,7 @@ enum Dialog {
         script: bool,
         never_ask: bool,
     },
+    Extract(Box<extract_ui::ExtractDlg>),
 }
 
 /// The Properties dialog (Linux; Windows opens the Explorer one).
@@ -821,6 +823,8 @@ enum Action {
     /// Extract the selected archives: `here` puts their contents next to
     /// them, otherwise each goes into a folder named after it.
     Extract { here: bool },
+    /// Open the Extract dialog for the selected archives.
+    ExtractDialog,
     NewTextFile(PathBuf),
     /// Color the selected folders (None clears).
     FolderColor(Option<u8>),
@@ -842,6 +846,9 @@ enum Action {
     NewFolder(PathBuf),
     CopyPath(PathBuf),
     EditPath,
+    /// Omnibox click: show the current path selected; deleting it leaves a
+    /// search box, typing a word searches, > runs a command.
+    OmniPath,
     TogglePreview,
     ToggleSplit,
     /// Give keyboard focus to pane 0 (left) or 1 (right) of the split view.
@@ -929,6 +936,14 @@ pub struct App {
     path_edit_focus: bool,
     /// Put the caret at the end instead of selecting the whole path.
     path_caret_end: bool,
+    /// The path box was opened from the omnibox: what is typed there can
+    /// still become a search or a command.
+    path_omni: bool,
+    /// Frames left to keep the whole path selected after a click opened it
+    /// (the click that opened the box would otherwise place the caret).
+    path_select_hold: u8,
+    /// Put the search box caret after the text when it gets focus.
+    search_caret_end: bool,
     recent_dirs: Vec<PathBuf>,
     recent_files: Vec<PathBuf>,
     starred: HashSet<PathBuf>,
@@ -1140,8 +1155,9 @@ struct GlobalBar {
 }
 
 /// Quick filters shown as chips under the global search bar.
-const SEARCH_CHIPS: [(&str, &str); 7] = [
+const SEARCH_CHIPS: [(&str, &str); 8] = [
     ("Folders", "type:folder"),
+    ("Files", "type:file"),
     ("Documents", "type:doc"),
     ("Images", "type:image"),
     ("Music", "type:audio"),
@@ -1464,6 +1480,9 @@ impl App {
             omni: true,
             path_edit_focus: false,
             path_caret_end: false,
+            path_omni: false,
+            path_select_hold: 0,
+            search_caret_end: false,
             dialog: None,
             clipboard: None,
             clip_seq: 0,
@@ -1606,7 +1625,7 @@ impl App {
         #[cfg(target_os = "linux")]
         std::thread::spawn(crate::linux::adopt_archives_once);
         if extract_arg && let Some(a) = cli_select.clone().filter(|p| crate::archive::is_archive(p)) {
-            app.extract(vec![a], false);
+            app.extract_dialog(vec![a]);
         }
         if cli_select.is_some() {
             app.pending_select = cli_select;
@@ -1862,11 +1881,15 @@ impl App {
             }
             return;
         }
-        // Archives whose default app is CircleBack's own "Extract" entry:
-        // extract right here instead of starting another window.
+        // Archives open the Extract window: always on Windows (Explorer
+        // would open a zip as a folder), and on Linux while CircleBack's own
+        // "Extract" entry is their default app.
         #[cfg(target_os = "linux")]
-        if crate::archive::is_archive(path) && crate::linux::extracts_by_default(path) {
-            self.extract(vec![path.to_path_buf()], false);
+        let ours = crate::linux::extracts_by_default(path);
+        #[cfg(not(target_os = "linux"))]
+        let ours = true;
+        if ours && crate::archive::is_archive(path) {
+            self.extract_dialog(vec![path.to_path_buf()]);
             return;
         }
         if let Err(e) = open::that_detached(path) {
@@ -2270,6 +2293,10 @@ impl App {
                 let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
                 self.ops.submit(Op::Compress { sources, dest });
             }
+            Action::ExtractDialog => {
+                let sel = self.selection();
+                self.extract_dialog(sel);
+            }
             Action::Extract { here } => {
                 let archives: Vec<PathBuf> = self
                     .selection()
@@ -2363,7 +2390,7 @@ impl App {
                             items
                                 .iter()
                                 .copied()
-                                .find(|&k| matches!(self.ring_items[k].2, Action::EditPath | Action::FocusSearch))
+                                .find(|&k| matches!(self.ring_items[k].2, Action::EditPath | Action::OmniPath | Action::FocusSearch))
                         })
                         .unwrap_or(items[0]),
                     // Bottom: under the sidebar the Settings button, under
@@ -2734,6 +2761,13 @@ impl App {
             Action::EditPath => {
                 self.path_edit = Some(self.current_dir().display().to_string());
                 self.path_edit_focus = true;
+                self.path_omni = false;
+            }
+            Action::OmniPath => {
+                self.path_edit = Some(self.current_dir().display().to_string());
+                self.path_edit_focus = true;
+                self.path_omni = true;
+                self.path_select_hold = 3;
             }
             Action::TogglePreview => self.show_preview = !self.show_preview,
             Action::ToggleSplit => {
@@ -3806,7 +3840,7 @@ impl App {
             if let Some(k) = HINT_KEYS.find(c).and_then(|n| order.get(n).copied()) {
                 self.ring = Some((zone, k));
                 let a = self.ring_items[k].2.clone();
-                if matches!(a, Action::EditPath | Action::FocusSearch | Action::GlobalSearch) {
+                if matches!(a, Action::EditPath | Action::OmniPath | Action::FocusSearch | Action::GlobalSearch) {
                     self.ring = None;
                 }
                 self.apply(a);
@@ -3839,7 +3873,7 @@ impl App {
         if go {
             let a = self.ring_items[items[pos]].2.clone();
             // Typing places take the keyboard; buttons keep the bar focused.
-            if matches!(a, Action::EditPath | Action::FocusSearch | Action::GlobalSearch) {
+            if matches!(a, Action::EditPath | Action::OmniPath | Action::FocusSearch | Action::GlobalSearch) {
                 self.ring = None;
             }
             self.apply(a);
@@ -3921,7 +3955,7 @@ impl App {
                 Dir::Up => {
                     let path = (0..self.ring_items.len()).find(|&k| {
                         self.ring_items[k].0 == Zone::Top
-                            && matches!(self.ring_items[k].2, Action::EditPath | Action::FocusSearch)
+                            && matches!(self.ring_items[k].2, Action::EditPath | Action::OmniPath | Action::FocusSearch)
                     });
                     self.ctx.memory_mut(|m| m.stop_text_input());
                     self.path_edit = None;
@@ -4169,6 +4203,7 @@ impl App {
                     C::Compress => Action::Compress,
                     C::ExtractHere => Action::Extract { here: true },
                     C::ExtractToFolder => Action::Extract { here: false },
+                    C::ExtractTo => Action::ExtractDialog,
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -4465,7 +4500,7 @@ impl App {
                         } else {
                             self.breadcrumb(ui, path_w);
                         }
-                        self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), if self.omni { Action::FocusSearch } else { Action::EditPath });
+                        self.ring_reg(Zone::Top, Rect::from_min_size(at, vec2(path_w, 30.0)), if self.omni { Action::OmniPath } else { Action::EditPath });
                     }
                     ToolItem::NewFolder | ToolItem::Cut | ToolItem::Copy | ToolItem::Paste | ToolItem::Rename | ToolItem::Delete => {
                         let (g, tip, enabled, act) = match item {
@@ -4903,6 +4938,38 @@ impl App {
             );
             if te.changed() {
                 self.path_sel = None;
+                if self.path_omni {
+                    // Opened from the omnibox: the path is only a starting point.
+                    let t = text.clone();
+                    if t.is_empty() || !looks_like_path(&t) {
+                        self.path_edit = None;
+                        self.path_omni = false;
+                        self.path_drop = None;
+                        if let Some(q) = t.strip_prefix('>') {
+                            te.surrender_focus();
+                            self.actions.push(Action::OpenPalette(q.trim_start().to_owned()));
+                        } else {
+                            let a = self.active;
+                            let c = &mut self.columns[a];
+                            c.filter = t;
+                            c.marked.clear();
+                            c.selected = None;
+                            c.select_first = true;
+                            self.columns.truncate(a + 1);
+                            self.search_caret_end = true;
+                            self.actions.push(Action::FocusSearch);
+                        }
+                        return;
+                    }
+                }
+            }
+            if self.path_select_hold > 0 {
+                self.path_select_hold -= 1;
+                if te.changed() {
+                    self.path_select_hold = 0;
+                } else if !self.path_edit_focus {
+                    self.path_edit_focus = true;
+                }
             }
             if self.path_edit_focus {
                 te.request_focus();
@@ -5117,14 +5184,14 @@ impl App {
         if self.omni {
             if resp
                 .on_hover_text(format!(
-                    "Click to search here ({}). Type / for a path ({}), > for a command ({})",
-                    self.keymap.label(keymap::Command::Search),
+                    "Click to edit the path ({}). Delete it or type a word to search here ({}), > for a command ({})",
                     self.keymap.label(keymap::Command::EditPath),
+                    self.keymap.label(keymap::Command::Search),
                     self.keymap.label(keymap::Command::Palette)
                 ))
                 .clicked()
             {
-                self.actions.push(Action::FocusSearch);
+                self.actions.push(Action::OmniPath);
             }
         } else if resp.on_hover_text(format!("Click to type a path ({})", self.keymap.label(keymap::Command::EditPath))).clicked() {
             self.actions.push(Action::EditPath);
@@ -5163,6 +5230,17 @@ impl App {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let before = self.columns[a].filter.clone();
+        if self.focus_search {
+            // Take the keyboard before the box reads this frame's keys, so
+            // nothing typed while it opens is lost.
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+            if std::mem::take(&mut self.search_caret_end) {
+                let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                let end = self.columns[a].filter.chars().count();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(end))));
+                state.store(ui.ctx(), id);
+            }
+        }
         let resp = child.add(
             egui::TextEdit::singleline(&mut self.columns[a].filter)
                 .id(id)
@@ -5190,11 +5268,7 @@ impl App {
         // Omnibox: a path or a command typed here goes where it belongs.
         if self.omni && self.columns[a].filter != before && before.is_empty() {
             let t = self.columns[a].filter.clone();
-            let is_path = t.starts_with('/')
-                || t.starts_with('\\')
-                || t.starts_with('~')
-                || t.to_lowercase().starts_with("smb:")
-                || (t.len() >= 2 && t.as_bytes()[1] == b':' && t.as_bytes()[0].is_ascii_alphabetic());
+            let is_path = looks_like_path(&t);
             if let Some(q) = t.strip_prefix('>') {
                 self.columns[a].filter.clear();
                 resp.surrender_focus();
@@ -5219,6 +5293,7 @@ impl App {
                 self.path_edit = Some(text);
                 self.path_edit_focus = true;
                 self.path_caret_end = true;
+                self.path_omni = true;
                 return;
             }
         }
@@ -5506,6 +5581,7 @@ impl App {
                     let to = if nsel > 1 { "Extract each to its own folder".to_owned() } else { to };
                     add("Selection", "Extract here".into(), k(C::ExtractHere), vec![Action::Extract { here: true }]);
                     add("Selection", to, k(C::ExtractToFolder), vec![Action::Extract { here: false }]);
+                    add("Selection", "Extract to\u{2026} (choose where)".into(), k(C::ExtractTo), vec![Action::ExtractDialog]);
                 }
                 if self.split {
                     add("Selection", "Copy to other pane".into(), k(C::CopyToOther), vec![Action::CopyToOther { mv: false }]);
@@ -6255,6 +6331,12 @@ impl App {
                 );
                 if std::mem::take(&mut b.focus) {
                     te.request_focus();
+                    // After a chip click, type after what is there.
+                    let qid = Id::unique("global_query");
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), qid).unwrap_or_default();
+                    let end = b.query.chars().count();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(end))));
+                    state.store(ui.ctx(), qid);
                 }
                 if te.changed() {
                     b.changed = Some(std::time::Instant::now());
@@ -6267,6 +6349,17 @@ impl App {
                         let on = b.query.split_whitespace().any(|w| w.eq_ignore_ascii_case(token));
                         if chip(ui, &pal, label, on).on_hover_text(token).clicked() {
                             b.query = toggle_token(&b.query, token);
+                            // Folders and Files exclude each other.
+                            let other = match token {
+                                "type:folder" => Some("type:file"),
+                                "type:file" => Some("type:folder"),
+                                _ => None,
+                            };
+                            if let Some(o) = other.filter(|_| !on) {
+                                if b.query.split_whitespace().any(|w| w.eq_ignore_ascii_case(o)) {
+                                    b.query = toggle_token(&b.query, o);
+                                }
+                            }
                             b.changed = Some(std::time::Instant::now());
                             b.focus = true;
                         }
@@ -8880,6 +8973,10 @@ impl App {
                     self.actions.push(Action::Extract { here: false });
                     ui.close();
                 }
+                if self.menu_item(ui, "Extract to\u{2026}", keymap::Command::ExtractTo).clicked() {
+                    self.actions.push(Action::ExtractDialog);
+                    ui.close();
+                }
             }
             ui.separator();
         }
@@ -9575,6 +9672,7 @@ impl App {
         let mut view_saved: Option<(String, bool, bool)> = None;
         let mut view_renamed: Option<(usize, String)> = None;
         let mut act: Option<Action> = None;
+        let mut extract_go: Option<(Vec<Op>, Option<PathBuf>)> = None;
         egui::Modal::new(Id::unique("dialog"))
             .frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
             .show(ctx, |ui| {
@@ -9791,6 +9889,9 @@ impl App {
                 Dialog::Properties(pr) => {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
+                Dialog::Extract(d) => {
+                    extract_go = extract_ui::extract_ui(ui, d, &mut close);
+                }
                 Dialog::ConfirmDelete { paths, no_trash } => {
                     ui.heading("Delete permanently?");
                     ui.add_space(theme::SP_S);
@@ -9836,6 +9937,16 @@ impl App {
         }
         if let Some(a) = act {
             self.actions.push(a);
+        }
+        if let Some((ops, show)) = extract_go {
+            for op in ops {
+                self.ops.submit(op);
+            }
+            if let Some(dir) = show.filter(|d| *d != self.current_dir()) {
+                std::fs::create_dir_all(&dir).ok();
+                self.search = None;
+                self.navigate(&dir, true);
+            }
         }
         if let Some((name, with_folder, startup)) = view_saved {
             let v = self.capture_view(name.clone(), with_folder);
@@ -10850,6 +10961,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         if self.hwnd.is_none() {
             self.hwnd = native_hwnd(frame);
+            if let Some(h) = self.hwnd {
+                crate::elevate::set_owner_window(h);
+            }
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| crate::crash::log("first frame"));
         }
@@ -11241,6 +11355,28 @@ impl eframe::App for App {
             }
             return;
         }
+        // Tab opens a folder in the Extract window's picker.
+        if let Some(Dialog::Extract(d)) = self.dialog.as_mut()
+            && d.field_focused
+        {
+            raw.events.retain(|e| match e {
+                egui::Event::Key { key: Key::Tab, modifiers, pressed, .. } if modifiers.is_none() => {
+                    if *pressed {
+                        d.tab = true;
+                    }
+                    false
+                }
+                // Up/Down would move the focus out of the path box.
+                egui::Event::Key { key: k @ (Key::ArrowDown | Key::ArrowUp), modifiers, pressed, .. } if modifiers.is_none() => {
+                    if *pressed {
+                        d.step += if *k == Key::ArrowDown { 1 } else { -1 };
+                    }
+                    false
+                }
+                _ => true,
+            });
+            return;
+        }
         // Tab completes in the address bar instead of moving the focus.
         if self.path_edit.is_some() {
             raw.events.retain(|e| match e {
@@ -11432,4 +11568,15 @@ fn result_row(ui: &mut Ui, pal: &Palette, e: &Entry, root: &Path, on: bool) -> e
 fn ctx_spin(ui: &mut Ui, r: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
     child.add(egui::Spinner::new().size(r.width()));
+}
+
+/// Text typed in the omnibox that is a path rather than a search: `/`, `\\`,
+/// `~`, `smb:` or a drive letter like `C:`.
+fn looks_like_path(t: &str) -> bool {
+    let b = t.as_bytes();
+    t.starts_with('/')
+        || t.starts_with('\\')
+        || t.starts_with('~')
+        || t.to_lowercase().starts_with("smb:")
+        || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
 }

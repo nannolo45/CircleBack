@@ -7,6 +7,7 @@ mod batch;
 mod clipboard;
 mod crash;
 mod default_fm;
+mod elevate;
 mod filter;
 mod fs;
 mod git;
@@ -53,6 +54,15 @@ fn main() -> eframe::Result {
     }
     crash::install();
     fs::quiet_drive_errors();
+    // Started elevated (after the UAC prompt) to do file steps that Windows
+    // refused to CircleBack, such as copying into Program Files. No window.
+    if std::env::args().nth(1).as_deref() == Some("--admin-helper") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        elevate::helper_main(&args);
+        return Ok(());
+    }
+    // An older CircleBack.exe set aside when this one replaced it.
+    std::thread::spawn(elevate::clean_set_aside);
     // `CircleBack.exe --restore-explorer`: give folders back to File
     // Explorer without opening the window (a way out if CircleBack can't
     // start, or was moved while it was the default file manager).

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::elevate::{self, Cmd};
 use crate::fs;
 
 pub enum Op {
@@ -206,6 +207,8 @@ impl Ops {
                         let mut w = Worker {
                             ctrl: &ctrl,
                             ctx: &ctx,
+                            admin: Admin::NotAsked,
+                            replaced_running: false,
                         };
                         if let Ok(mut p) = ctrl.progress.lock() {
                             p.started = Some(Instant::now());
@@ -306,6 +309,74 @@ const CANCELLED: &str = "cancelled";
 struct Worker<'a> {
     ctrl: &'a Ctrl,
     ctx: &'a egui::Context,
+    /// Administrator rights for this job, asked for at the first refusal.
+    admin: Admin,
+    /// CircleBack's own running exe was replaced (it was moved aside).
+    replaced_running: bool,
+}
+
+enum Admin {
+    NotAsked,
+    Granted(elevate::Helper),
+    /// Said No at the UAC prompt, or the helper could not start (why).
+    Refused(Option<String>),
+}
+
+/// Whether `p` is the exe of this running CircleBack.
+fn is_own_exe(p: &Path) -> bool {
+    std::env::current_exe().is_ok_and(|me| same_ignoring_case(&me, p) || same_place(&me, p))
+}
+
+fn is_sharing(e: &std::io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
+}
+
+/// "Open in Notepad, Word": a program holds the file, so neither retrying
+/// nor administrator rights will help until it is closed there.
+fn in_use_error(apps: &[String]) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::ResourceBusy,
+        format!("it is open in {}. Close it there, then try again", apps.join(", ")),
+    )
+}
+
+/// The same error, saying which program holds `p` when one does.
+fn explain_in_use(p: &Path, e: std::io::Error) -> std::io::Error {
+    if is_sharing(&e) || elevate::is_denied(&e) {
+        let apps = elevate::in_use_by(p);
+        if !apps.is_empty() {
+            return in_use_error(&apps);
+        }
+    }
+    e
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: pretend that Windows refuses changes under this folder.
+    static DENY_UNDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: the refusal `DENY_UNDER` stands for, when `cmd` writes there.
+fn test_refusal(cmd: &Cmd) -> Option<std::io::Error> {
+    #[cfg(test)]
+    {
+        let written: Vec<&Path> = match *cmd {
+            Cmd::Copy(_, b) | Cmd::Rename(_, b) => vec![b],
+            Cmd::MakeDir(a) | Cmd::MakeFile(a) | Cmd::Remove(a) | Cmd::Trash(a) | Cmd::DeleteAtReboot(a) => vec![a],
+        };
+        let mut written = written;
+        if let Cmd::Rename(a, _) = *cmd {
+            written.push(a);
+        }
+        let denied = DENY_UNDER.with(|d| d.borrow().as_ref().is_some_and(|root| written.iter().any(|w| w.starts_with(root))));
+        if denied {
+            return Some(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+    }
+    let _ = cmd;
+    None
 }
 
 impl Worker<'_> {
@@ -338,6 +409,64 @@ impl Worker<'_> {
         }
     }
 
+    /// Do `local`. When Windows refuses it for lack of rights (Program
+    /// Files, other users' folders...), do `cmd` as administrator instead.
+    fn guarded(&mut self, cmd: Cmd, local: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+        let r = match test_refusal(&cmd) {
+            Some(e) => Err(e),
+            None => local(),
+        };
+        match r {
+            Err(e) if elevate::is_denied(&e) || is_sharing(&e) => self.elevated(cmd, e),
+            r => r,
+        }
+    }
+
+    /// `cmd` was refused with `e`: say which program holds the file, or
+    /// ask for administrator rights (once per job, like Explorer's
+    /// "You'll need to provide administrator permission") and do it so.
+    fn elevated(&mut self, cmd: Cmd, e: std::io::Error) -> std::io::Result<()> {
+        let held = match cmd {
+            Cmd::Copy(a, _) | Cmd::Rename(a, _) | Cmd::Remove(a) | Cmd::Trash(a) => Some(a),
+            Cmd::MakeDir(_) | Cmd::MakeFile(_) | Cmd::DeleteAtReboot(_) => None,
+        };
+        if let Some(p) = held.filter(|p| !is_own_exe(p)) {
+            let apps = elevate::in_use_by(p);
+            if !apps.is_empty() {
+                return Err(in_use_error(&apps));
+            }
+        }
+        if is_sharing(&e) || !(cfg!(windows) || cfg!(test)) {
+            return Err(e);
+        }
+        if let Admin::NotAsked = self.admin {
+            let before = self.ctrl.progress.lock().map(|p| p.current.clone()).unwrap_or_default();
+            self.update(|p| p.current = "Waiting for administrator permission\u{2026}".into());
+            self.ctx.request_repaint();
+            self.admin = match elevate::Helper::start() {
+                Ok(h) => Admin::Granted(h),
+                Err(err) if elevate::is_declined(&err) => Admin::Refused(None),
+                Err(err) => Admin::Refused(Some(err.to_string())),
+            };
+            self.update(|p| p.current = before);
+        }
+        match &mut self.admin {
+            Admin::Granted(h) => h.call(cmd).map_err(|err| match held {
+                Some(p) => explain_in_use(p, err),
+                None => err,
+            }),
+            Admin::Refused(None) => Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "access is denied (it needs administrator permission, which was not given)",
+            )),
+            Admin::Refused(Some(why)) => Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("access is denied, and asking for administrator permission failed: {why}"),
+            )),
+            Admin::NotAsked => Err(e),
+        }
+    }
+
     /// Unpack into a hidden work folder next to the result, then move the
     /// contents into place, so a failed or cancelled job leaves nothing
     /// half-written behind. Returns what was created.
@@ -347,6 +476,7 @@ impl Worker<'_> {
             p.total_bytes = total;
             p.current = fs::display_name(archive);
         });
+        std::fs::create_dir_all(parent)?;
         let work = fs::unique_dest(parent, &format!(".circleback-extract-{}", std::process::id()));
         std::fs::create_dir(&work)?;
         let mut last = Instant::now();
@@ -487,8 +617,16 @@ impl Worker<'_> {
                         // one, and keep those that can't be trashed apart.
                         Err(_) => {
                             for p in chunk {
-                                match trash::delete(p) {
+                                match self.guarded(Cmd::Trash(p), || trash::delete(p).map_err(elevate::trash_error)) {
                                     Ok(()) => steps.push(UndoStep::Restore(p.clone())),
+                                    // Refused or in use: permanent delete wouldn't do better.
+                                    Err(e) if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                                    ) || elevate::is_denied(&e) || is_sharing(&e) =>
+                                    {
+                                        errors.push(format!("{}: {e}", fs::display_name(p)))
+                                    }
                                     Err(_) if p.symlink_metadata().is_ok() => no_trash.push(p.clone()),
                                     Err(e) => errors.push(e.to_string()),
                                 }
@@ -507,11 +645,13 @@ impl Worker<'_> {
                         break;
                     }
                     self.update(|pr| pr.current = fs::display_name(&p));
-                    let r = if p.is_dir() {
-                        std::fs::remove_dir_all(&p)
-                    } else {
-                        std::fs::remove_file(&p)
-                    };
+                    let r = self.guarded(Cmd::Remove(&p), || {
+                        if p.is_dir() {
+                            std::fs::remove_dir_all(&p)
+                        } else {
+                            std::fs::remove_file(&p)
+                        }
+                    });
                     if let Err(e) = r {
                         errors.push(format!("{}: {e}", p.display()));
                     }
@@ -523,7 +663,7 @@ impl Worker<'_> {
                 if to.exists() && !same_ignoring_case(&from, &to) {
                     errors.push(format!("{} already exists", to.display()));
                 } else {
-                    match std::fs::rename(&from, &to) {
+                    match self.guarded(Cmd::Rename(&from, &to), || std::fs::rename(&from, &to)) {
                         Ok(()) => {
                             steps.push(UndoStep::MoveBack { now: to.clone(), was: from });
                             select = Some(to);
@@ -546,7 +686,7 @@ impl Worker<'_> {
             }
             Op::NewFolder { path } => {
                 undo_label = format!("new folder {}", fs::display_name(&path));
-                match std::fs::create_dir(&path) {
+                match self.guarded(Cmd::MakeDir(&path), || std::fs::create_dir(&path)) {
                     Ok(()) => {
                         steps.push(UndoStep::Remove(path.clone()));
                         select = Some(path);
@@ -556,12 +696,11 @@ impl Worker<'_> {
             }
             Op::NewFile { path } => {
                 undo_label = format!("new file {}", fs::display_name(&path));
-                match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                {
-                    Ok(_) => {
+                let made = self.guarded(Cmd::MakeFile(&path), || {
+                    std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(drop)
+                });
+                match made {
+                    Ok(()) => {
                         steps.push(UndoStep::Remove(path.clone()));
                         select = Some(path);
                     }
@@ -592,12 +731,7 @@ impl Worker<'_> {
             Op::Undo(entry) => {
                 undoable = false;
                 self.update(|p| p.total_items = entry.steps.len() as u64);
-                if let Err(e) = undo_steps(&entry.steps, |s| {
-                    self.update(|p| {
-                        p.current = s;
-                        p.done_items += 1;
-                    })
-                }) {
+                if let Err(e) = self.undo_steps(&entry.steps) {
                     errors.push(e);
                 }
             }
@@ -627,7 +761,11 @@ impl Worker<'_> {
         }
         if errors.is_empty() {
             OpResult {
-                message: format!("{summary}: done"),
+                message: if self.replaced_running {
+                    format!("{summary}: done. Restart CircleBack to use the new version")
+                } else {
+                    format!("{summary}: done")
+                },
                 is_error: false,
                 select,
                 undo,
@@ -722,8 +860,28 @@ impl Worker<'_> {
                         continue;
                     }
                     Some(Choice::KeepBoth) => dst = fs::unique_dest(dest_dir, &name),
+                    Some(Choice::Replace) if is_own_exe(&dst) => {
+                        // This very CircleBack is running from it, so Windows
+                        // won't delete it; it can be renamed though. Set it
+                        // aside and remove it later (at the next start, or
+                        // when Windows restarts if that needs administrator).
+                        let aside = elevate::aside_name(&dst);
+                        if let Err(e) = self.guarded(Cmd::Rename(&dst, &aside), || std::fs::rename(&dst, &aside)) {
+                            errors.push(format!("{name}: could not replace the running CircleBack: {e}"));
+                            continue;
+                        }
+                        if let Admin::Granted(h) = &mut self.admin {
+                            let _ = h.call(Cmd::DeleteAtReboot(&aside));
+                        }
+                        steps.push(UndoStep::MoveBack {
+                            now: aside,
+                            was: dst.clone(),
+                        });
+                        self.replaced_running = true;
+                    }
                     Some(Choice::Replace) => {
-                        if let Err(e) = trash::delete(&dst) {
+                        let r = self.guarded(Cmd::Trash(&dst), || trash::delete(&dst).map_err(elevate::trash_error));
+                        if let Err(e) = r {
                             errors.push(format!("{name}: could not replace: {e}"));
                             continue;
                         }
@@ -763,7 +921,15 @@ impl Worker<'_> {
 
     fn move_one(&mut self, src: &Path, dst: &Path) -> std::io::Result<()> {
         self.update(|p| p.current = fs::display_name(src));
-        match std::fs::rename(src, dst) {
+        let renamed = match test_refusal(&Cmd::Rename(src, dst)) {
+            Some(e) => Err(e),
+            None => std::fs::rename(src, dst),
+        };
+        let renamed = match renamed {
+            Err(e) if elevate::is_denied(&e) || is_sharing(&e) => self.elevated(Cmd::Rename(src, dst), e),
+            r => r,
+        };
+        match renamed {
             Ok(()) => {
                 let (i, b) = measure(dst);
                 self.update(|p| {
@@ -772,10 +938,12 @@ impl Worker<'_> {
                 });
                 Ok(())
             }
+            // Refused, even as administrator, or held open by a program.
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy) => Err(e),
             Err(_) => {
                 // Another drive: copy, then remove the original.
                 self.copy_tree(src, dst)?;
-                remove_any(src)
+                self.guarded(Cmd::Remove(src), || remove_any(src))
             }
         }
     }
@@ -784,7 +952,7 @@ impl Worker<'_> {
         self.checkpoint()?;
         let meta = std::fs::symlink_metadata(src)?;
         if meta.is_dir() {
-            std::fs::create_dir(dst)?;
+            self.guarded(Cmd::MakeDir(dst), || std::fs::create_dir(dst))?;
             self.update(|p| p.done_items += 1);
             for de in std::fs::read_dir(src)? {
                 let de = de?;
@@ -798,11 +966,25 @@ impl Worker<'_> {
 
     fn copy_file(&mut self, src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
         self.update(|p| p.current = fs::display_name(src));
-        let mut from = std::fs::File::open(src)?;
-        let mut to = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dst)?;
+        let mut from = std::fs::File::open(src).map_err(|e| explain_in_use(src, e))?;
+        let opened = match test_refusal(&Cmd::Copy(src, dst)) {
+            Some(e) => Err(e),
+            None => std::fs::OpenOptions::new().write(true).create_new(true).open(dst),
+        };
+        let mut to = match opened {
+            Ok(f) => f,
+            Err(e) if elevate::is_denied(&e) => {
+                // The whole file in one go, as administrator.
+                drop(from);
+                self.elevated(Cmd::Copy(src, dst), e)?;
+                self.update(|p| {
+                    p.done_bytes += meta.len();
+                    p.done_items += 1;
+                });
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         let mut buf = vec![0u8; 1 << 20];
         loop {
             if let Err(e) = self.checkpoint() {
@@ -901,8 +1083,15 @@ fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
+impl Worker<'_> {
 /// Reverse `steps` (last first).
-fn undo_steps(steps: &[UndoStep], mut tick: impl FnMut(String)) -> Result<(), String> {
+fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
+    let tick = |w: &Self, s: String| {
+        w.update(|p| {
+            p.current = s;
+            p.done_items += 1;
+        })
+    };
     let mut errors = Vec::new();
     // Undo renames as one batch so swapped names work.
     let moves: Vec<(PathBuf, PathBuf)> = steps
@@ -927,15 +1116,15 @@ fn undo_steps(steps: &[UndoStep], mut tick: impl FnMut(String)) -> Result<(), St
     for s in steps.iter().rev() {
         match s {
             UndoStep::Remove(p) if replaced.contains(p) => {
-                tick(fs::display_name(p));
-                if let Err(e) = remove_any(p) {
+                tick(self, fs::display_name(p));
+                if let Err(e) = self.guarded(Cmd::Remove(p), || remove_any(p)) {
                     errors.push(format!("{}: {e}", p.display()));
                 }
             }
             UndoStep::Remove(p) => {
-                tick(fs::display_name(p));
+                tick(self, fs::display_name(p));
                 if p.exists() {
-                    if let Err(e) = trash::delete(p) {
+                    if let Err(e) = self.guarded(Cmd::Trash(p), || trash::delete(p).map_err(elevate::trash_error)) {
                         errors.push(format!("{}: {e}", p.display()));
                     }
                 }
@@ -948,8 +1137,8 @@ fn undo_steps(steps: &[UndoStep], mut tick: impl FnMut(String)) -> Result<(), St
         // A move to another drive can't be a plain rename: fall back per item.
         if rename_many(&moves).is_err() {
             for (now, was) in &moves {
-                tick(fs::display_name(was));
-                if let Err(e) = fs::move_path(now, was) {
+                tick(self, fs::display_name(was));
+                if let Err(e) = self.guarded(Cmd::Rename(now, was), || fs::move_path(now, was)) {
                     errors.push(format!("{}: {e}", was.display()));
                 }
             }
@@ -961,6 +1150,7 @@ fn undo_steps(steps: &[UndoStep], mut tick: impl FnMut(String)) -> Result<(), St
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
 }
 
 /// Whether two paths name the same place, even when one is spelled
@@ -1188,7 +1378,63 @@ mod tests {
             last_repaint: AtomicU64::new(0),
         };
         let ctx = egui::Context::default();
-        Worker { ctrl: &ctrl, ctx: &ctx }.run(op)
+        Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(op)
+    }
+
+    /// Steps refused under a folder go through the administrator helper;
+    /// what wasn't refused is done directly; Declined gives a clear error.
+    #[cfg(unix)]
+    #[test]
+    fn refused_steps_go_through_the_admin_helper() {
+        let dir = std::env::temp_dir().join(format!("cb-admin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("prot")).unwrap();
+        std::fs::write(dir.join("src/app.exe"), "new").unwrap();
+        std::fs::write(dir.join("src/sub/x.dll"), "x").unwrap();
+        DENY_UNDER.with(|d| *d.borrow_mut() = Some(dir.join("prot")));
+        let ctrl = Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        };
+        let ctx = egui::Context::default();
+        let mut w = Worker {
+            ctrl: &ctrl,
+            ctx: &ctx,
+            admin: Admin::Granted(elevate::Helper::in_process()),
+            replaced_running: false,
+        };
+        let r = w.run(Op::Copy {
+            sources: vec![dir.join("src/app.exe"), dir.join("src/sub")],
+            dest_dir: dir.join("prot"),
+        });
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(std::fs::read_to_string(dir.join("prot/app.exe")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(dir.join("prot/sub/x.dll")).unwrap(), "x");
+        // Undo goes through the helper too.
+        let r = w.run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert!(!dir.join("prot/sub").exists());
+        // Rename, new folder and permanent delete in the refused folder.
+        std::fs::write(dir.join("prot/a.txt"), "a").unwrap();
+        let r = w.run(Op::Rename { from: dir.join("prot/a.txt"), to: dir.join("prot/b.txt") });
+        assert!(!r.is_error, "{}", r.message);
+        let r = w.run(Op::NewFolder { path: dir.join("prot/new") });
+        assert!(!r.is_error && dir.join("prot/new").is_dir(), "{}", r.message);
+        let r = w.run(Op::DeletePermanently { paths: vec![dir.join("prot/b.txt"), dir.join("prot/new")] });
+        assert!(!r.is_error, "{}", r.message);
+        assert!(!dir.join("prot/b.txt").exists() && !dir.join("prot/new").exists());
+        // Said No at the prompt: a plain error, nothing changed.
+        w.admin = Admin::Refused(None);
+        let r = w.run(Op::NewFolder { path: dir.join("prot/nope") });
+        assert!(r.is_error && r.message.contains("administrator"), "{}", r.message);
+        assert!(!dir.join("prot/nope").exists());
+        DENY_UNDER.with(|d| *d.borrow_mut() = None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1259,7 +1505,7 @@ mod tests {
             asked
         });
         let ctx = egui::Context::default();
-        let r = Worker { ctrl: &ctrl, ctx: &ctx }.run(Op::Copy {
+        let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(Op::Copy {
             sources: vec![dir.join("a/p.txt"), dir.join("a/q.txt")],
             dest_dir: dir.join("b"),
         });
