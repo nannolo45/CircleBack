@@ -4758,8 +4758,27 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(28.0);
             ui.spacing_mut().item_spacing.x = 2.0;
+            let starred = n == 1 && self.starred.contains(&sel[0]);
+            let star = if starred { "Unstar" } else { "Star" };
+            let picked = if n == 1 { "1 selected".to_owned() } else { format!("{n} selected") };
+            // Too narrow for all the words: only the icons then, with the word in the tip.
+            let mut words = vec!["New folder"];
+            if n > 0 {
+                words.extend(["Cut", "Copy", "Rename", "Delete", star, "Send"]);
+            }
+            if can_paste {
+                words.push("Paste");
+            }
+            let mut need: f32 = words.iter().map(|w| label_button_width(ui, w) + 2.0).sum();
+            if n > 0 {
+                need += ui.fonts_mut(|f| f.layout_no_wrap(picked.clone(), FontId::proportional(theme::TEXT_S), pal.accent).size().x) + theme::SP_S + 4.0;
+            }
+            if n > 0 || can_paste {
+                need += TOOLBAR_SEP_W + 2.0;
+            }
+            let icons_only = need > ui.available_width();
             let item = |this: &mut Self, ui: &mut Ui, g: Glyph, text: &str, tip: String, enabled: bool, act: Action| {
-                let r = label_button(ui, &pal, g, text, enabled).on_hover_text(tip);
+                let r = label_button(ui, &pal, g, if icons_only { "" } else { text }, enabled).on_hover_text(tip);
                 if enabled {
                     this.ring_reg(Zone::Top, r.rect, act.clone());
                 }
@@ -4772,7 +4791,7 @@ impl App {
                 toolbar_sep(ui, &pal);
             }
             if n > 0 {
-                ui.label(RichText::new(if n == 1 { "1 selected".to_owned() } else { format!("{n} selected") }).size(theme::TEXT_S).color(pal.accent).strong());
+                ui.label(RichText::new(picked).size(theme::TEXT_S).color(pal.accent).strong());
                 ui.add_space(theme::SP_S);
                 item(self, ui, Glyph::Cut, "Cut", "Cut (Ctrl+X)".into(), true, Action::Cut);
                 item(self, ui, Glyph::Copy, "Copy", "Copy (Ctrl+C)".into(), true, Action::Copy);
@@ -4783,8 +4802,7 @@ impl App {
             if n > 0 {
                 item(self, ui, Glyph::Rename, "Rename", format!("Rename ({})", km.label(keymap::Command::Rename)), true, Action::Rename);
                 item(self, ui, Glyph::Delete, "Delete", format!("Delete ({})", km.label(keymap::Command::Delete)), true, Action::Delete { permanent: false });
-                let starred = n == 1 && self.starred.contains(&sel[0]);
-                item(self, ui, if starred { Glyph::StarFilled } else { Glyph::Star }, if starred { "Unstar" } else { "Star" }, format!("Star ({})", km.label(keymap::Command::ToggleStar)), true, Action::ToggleStar);
+                item(self, ui, if starred { Glyph::StarFilled } else { Glyph::Star }, star, format!("Star ({})", km.label(keymap::Command::ToggleStar)), true, Action::ToggleStar);
                 item(self, ui, Glyph::Send, "Send", format!("Send to a nearby computer or phone ({})", km.label(keymap::Command::SendNearby)), true, Action::SendNearby);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -6327,16 +6345,18 @@ impl App {
                         ui.painter().rect_filled(r, 5.0, pal.hover);
                     }
                     let text_c = if sel { pal.sel_text } else { pal.text };
+                    // The accent can't be read on the selected line's own accent fill.
+                    let mark_c = if sel { pal.sel_text } else { pal.accent };
                     let key = c.to_uppercase().to_string();
-                    ui.painter().text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, key, FontId::monospace(12.0), pal.accent);
+                    ui.painter().text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, key, FontId::monospace(12.0), mark_c);
                     if *active {
                         // The current main order: a check and its direction.
                         let cr = Rect::from_center_size(r.left_center() + vec2(40.0, 0.0), vec2(12.0, 12.0));
-                        paint_glyph(ui.painter(), cr, Glyph::Check, pal.accent);
-                        paint_arrow(ui.painter(), Rect::from_center_size(r.right_center() - vec2(16.0, 0.0), vec2(10.0, 12.0)), cur.ascending, pal.accent);
+                        paint_glyph(ui.painter(), cr, Glyph::Check, mark_c);
+                        paint_arrow(ui.painter(), Rect::from_center_size(r.right_center() - vec2(16.0, 0.0), vec2(10.0, 12.0)), cur.ascending, mark_c);
                     }
                     let font = if *active { FontId::new(13.0, egui::FontFamily::Proportional) } else { FontId::proportional(theme::TEXT_M) };
-                    let g = ui.painter().layout_no_wrap(label.clone(), font, if *active { pal.accent } else { text_c });
+                    let g = ui.painter().layout_no_wrap(label.clone(), font, if *active { mark_c } else { text_c });
                     let lw = g.size().x;
                     ui.painter().galley(r.left_center() + vec2(56.0, -g.size().y / 2.0), g, text_c);
                     if !note.is_empty() {
@@ -7158,10 +7178,10 @@ impl App {
                     };
                     ui.add(egui::Label::new(RichText::new(format!("{title}{pct}")).size(theme::TEXT_S).color(pal.muted)).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Cancel  Esc").on_hover_text("Stop this operation").clicked() {
+                        if mini_button(ui, "Cancel  Esc").on_hover_text("Stop this operation").clicked() {
                             act = Some(Action::CancelOp(id));
                         }
-                        if ui.small_button("Later").on_hover_text("Hide this question; the job waits. Answer it from the Operations panel.").clicked() {
+                        if mini_button(ui, "Later").on_hover_text("Hide this question; the job waits. Answer it from the Operations panel.").clicked() {
                             later = true;
                         }
                     });
@@ -7190,7 +7210,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if n > 1 {
-                    let r = ui.small_button("Cancel all");
+                    let r = mini_button(ui, "Cancel all");
                     regs.push((r.rect, Action::CancelAllOps));
                     if r.clicked() {
                         acts.push(Action::CancelAllOps);
@@ -7257,14 +7277,14 @@ impl App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let r = ui.small_button("Cancel").on_hover_text("Stop this operation");
+                    let r = mini_button(ui, "Cancel").on_hover_text("Stop this operation");
                     regs.push((r.rect, Action::CancelOp(id)));
                     if r.clicked() {
                         acts.push(Action::CancelOp(id));
                     }
                     if p.started.is_some() {
                         let label = if paused { "Resume" } else { "Pause" };
-                        let r = ui.small_button(label);
+                        let r = mini_button(ui, label);
                         regs.push((r.rect, Action::PauseOp(id, !paused)));
                         if r.clicked() {
                             acts.push(Action::PauseOp(id, !paused));
@@ -7289,7 +7309,7 @@ impl App {
                 let name = c.dst.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 ui.horizontal(|ui| {
                     ui.label(small(format!("\u{201c}{name}\u{201d} already exists"), pal.text));
-                    let r = ui.small_button("Answer…");
+                    let r = mini_button(ui, "Answer…");
                     regs.push((r.rect, Action::ShowConflict));
                     if r.clicked() {
                         acts.push(Action::ShowConflict);
@@ -7325,10 +7345,10 @@ impl App {
         let mut restart = false;
         let mut close = false;
         h.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Hide").on_hover_text(format!("Hide the terminal ({})", self.keymap.label(keymap::Command::Terminal))).clicked() {
+            if mini_button(ui, "Hide").on_hover_text(format!("Hide the terminal ({})", self.keymap.label(keymap::Command::Terminal))).clicked() {
                 close = true;
             }
-            if ui.small_button("Restart").clicked() {
+            if mini_button(ui, "Restart").clicked() {
                 restart = true;
             }
             ui.checkbox(&mut self.term_follow, RichText::new("Follow folder").size(theme::TEXT_S));
@@ -7753,14 +7773,11 @@ impl App {
                         (SettingsPage::Keys, "Shortcuts"),
                         (SettingsPage::Help, "Help and guide"),
                     ] {
-                        if ui.selectable_label(st.page == p, label).clicked() {
+                        if ui.selectable_label(st.page == p, label).on_hover_text("Ctrl+Tab switches pages").clicked() {
                             st.page = p;
                             st.capture = None;
                         }
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("Ctrl+Tab switches pages").size(theme::TEXT_S).color(pal.muted));
-                    });
                 });
                 if st.capture.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                     st.page = match st.page {
@@ -7908,13 +7925,13 @@ impl App {
                                                 RichText::new("Press a key…  (Esc cancels)")
                                                     .color(pal.accent),
                                             );
-                                        } else if ui.small_button("+").on_hover_text("Add a key").clicked() {
+                                        } else if mini_button(ui, "+").on_hover_text("Add a key").clicked() {
                                             st.capture = Some(c);
                                         }
                                     });
                                     if self.keymap.is_default(c) {
                                         ui.label("");
-                                    } else if ui.small_button("Reset").clicked() {
+                                    } else if mini_button(ui, "Reset").clicked() {
                                         acts.push(Box::new(move |m: &mut Keymap| m.reset(c)));
                                     }
                                     ui.end_row();
@@ -11111,11 +11128,19 @@ fn paint_arrow(p: &egui::Painter, r: Rect, ascending: bool, color: Color32) {
     paint_glyph(p, r, if ascending { Glyph::ArrowUp } else { Glyph::ArrowDown }, color);
 }
 
+/// How wide `label_button` is with this word; without one there is only the icon.
+fn label_button_width(ui: &Ui, text: &str) -> f32 {
+    if text.is_empty() {
+        return 30.0;
+    }
+    34.0 + ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(theme::TEXT_M), Color32::WHITE).size().x)
+}
+
 /// A flat button with an icon and a word.
 fn label_button(ui: &mut Ui, pal: &Palette, g: Glyph, text: &str, enabled: bool) -> egui::Response {
     let font = FontId::proportional(theme::TEXT_M);
-    let tw = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), pal.text).size().x);
-    let (r, resp) = ui.allocate_exact_size(vec2(tw + 34.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let w = label_button_width(ui, text);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && resp.hovered() {
         ui.painter().rect_filled(r, pal.pill(6.0, r.height()), if pal.glass() { pal.hover } else { pal.hover_solid() });
     }
@@ -11141,8 +11166,10 @@ fn small_toggle(ui: &mut Ui, pal: &Palette, g: Glyph, on: bool) -> egui::Respons
     resp
 }
 
+const TOOLBAR_SEP_W: f32 = 12.0;
+
 fn toolbar_sep(ui: &mut Ui, pal: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 30.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(TOOLBAR_SEP_W, 30.0), Sense::hover());
     ui.painter().vline(
         rect.center().x,
         (rect.top() + 6.0)..=(rect.bottom() - 6.0),
@@ -11439,6 +11466,18 @@ fn sort_label(key: SortKey) -> String {
     format!("Sort: {name}")
 }
 
+/// A compact button for rows and headings: small text, but always with room
+/// around it (egui's own small button has none above and below, so tall fonts
+/// touch its edges). A long text is cut to the space left in the row.
+pub fn mini_button(ui: &mut Ui, text: impl Into<String>) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(theme::SP_S + 1.0, 3.0);
+        ui.spacing_mut().interact_size.y = 22.0;
+        ui.add(egui::Button::new(RichText::new(text).size(theme::TEXT_S)).truncate())
+    })
+    .inner
+}
+
 /// Strength of the accent under the pointer in Glass menus.
 const MENU_GLOW: f32 = 0.38;
 
@@ -11448,7 +11487,7 @@ fn menu_look(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.0;
     ui.spacing_mut().item_spacing.y = 1.0;
     // Glass menus light up in the accent color.
-    if ui.visuals().window_fill.a() < 255 {
+    if ui.visuals().popup_shadow == egui::Shadow::NONE {
         let v = ui.visuals_mut();
         let c = v.hyperlink_color.gamma_multiply(MENU_GLOW);
         v.widgets.hovered.weak_bg_fill = c;
@@ -11804,8 +11843,8 @@ impl eframe::App for App {
             }
         }
         self.ring_paint(&ctx);
-        if glass {
-            crate::blur::frost_menus(&ctx, pal.menu(), pal.menu_radius().into(), pal.rim);
+        if pal.glass_menus() {
+            crate::blur::frost_menus(&ctx, pal.chrome, pal.menu_radius().into(), pal.rim);
         }
         if self.custom_titlebar {
             // No system frame: draw a hairline border so the window has an edge.

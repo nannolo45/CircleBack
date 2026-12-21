@@ -316,7 +316,7 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
                     }
                     ui.label(RichText::new(fs::display_name(&b.dir)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Close").clicked() {
+                        if super::mini_button(ui, "Close").clicked() {
                             close_browser = true;
                         }
                     });

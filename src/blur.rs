@@ -30,12 +30,14 @@ pub fn init(gl: &glow::Context) {
     }
 }
 
-/// Put the blur under every menu and tooltip of this frame. They are found by
-/// their frame: the first shape with the menus' see-through fill and corners.
+/// How solid a menu is over the blur, of 1.
+const MENU_FILL: f32 = 0.68;
+
+/// Turn every menu and tooltip of this frame into glass: blur, shadow and a
+/// see-through fill, always together, so nothing sharp ever shows through.
+/// They are found by their frame, a bare rectangle in the solid menu fill that
+/// starts their layer. Windows and dialogs have a shadow there and are left alone.
 pub fn frost_menus(ctx: &egui::Context, fill: Color32, radius: CornerRadius, light_edge: Color32) {
-    if !ready() {
-        return;
-    }
     let layers: Vec<_> = ctx
         .memory(|m| m.areas().visible_layer_ids())
         .into_iter()
@@ -44,28 +46,28 @@ pub fn frost_menus(ctx: &egui::Context, fill: Color32, radius: CornerRadius, lig
     for layer in layers {
         ctx.graphics_mut(|g| {
             let Some(list) = g.get_mut(layer) else { return };
-            // Menus fade in, which scales the fill: compare it at that opacity.
-            let is_menu = |s: &Shape| match s {
-                Shape::Rect(r) => r.corner_radius == radius && r.fill.a() > 0 && same_hue(r.fill, fill),
-                _ => false,
-            };
-            let found = list.all_entries().enumerate().find_map(|(k, c)| match &c.shape {
-                s if is_menu(s) => Some((k, s.clone(), c.clip_rect)),
-                Shape::Vec(v) => v.iter().find(|s| is_menu(s)).map(|s| (k, s.clone(), c.clip_rect)),
-                _ => None,
-            });
-            if let Some((k, Shape::Rect(r), clip)) = found {
-                let opacity = (r.fill.a() as f32 / fill.a() as f32).min(1.0);
+            let found = list
+                .all_entries()
+                .enumerate()
+                .find(|(_, c)| !matches!(c.shape, Shape::Noop))
+                .and_then(|(k, c)| Some((k, menu_frame(&c.shape, fill, radius)?, c.clip_rect)));
+            if let Some((k, mut r, clip)) = found {
+                let opacity = r.fill.a() as f32 / 255.0;
+                r.fill = r.fill.gamma_multiply(MENU_FILL);
                 list.set(egui::layers::ShapeIdx(k), clip, frosted(r, opacity, light_edge));
             }
         });
     }
 }
 
-fn same_hue(a: Color32, b: Color32) -> bool {
-    let k = a.a() as f32 / b.a() as f32;
+/// The frame of a menu or tooltip. Menus fade in, which scales the fill:
+/// compare it at that opacity.
+fn menu_frame(s: &Shape, fill: Color32, radius: CornerRadius) -> Option<RectShape> {
+    let Shape::Rect(r) = s else { return None };
+    let k = r.fill.a() as f32 / 255.0;
     let near = |x: u8, y: u8| (x as f32 - y as f32 * k).abs() <= 2.5;
-    k <= 1.01 && near(a.r(), b.r()) && near(a.g(), b.g()) && near(a.b(), b.b())
+    let same = near(r.fill.r(), fill.r()) && near(r.fill.g(), fill.g()) && near(r.fill.b(), fill.b());
+    (r.corner_radius == radius && k > 0.0 && same).then(|| r.clone())
 }
 
 /// Shadow, blur, then the menu's own see-through frame with a lit top edge.
@@ -291,5 +293,30 @@ impl Blur {
                 crate::crash::log(&format!("glass menus turned solid: OpenGL error {err:#x}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Frame, Rect, pos2};
+
+    #[test]
+    fn only_menus_become_see_through() {
+        let fill = Color32::from_rgb(0x1f, 0x29, 0x37);
+        let mut style = egui::Style::default();
+        style.visuals.window_fill = fill;
+        style.visuals.menu_corner_radius = 13.into();
+        style.visuals.window_corner_radius = 13.into();
+        style.visuals.popup_shadow = egui::Shadow::NONE;
+        let r = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 100.0));
+        let glass = |f: Frame| menu_frame(&f.paint(r), fill, 13.into()).is_some();
+        assert!(glass(Frame::menu(&style)));
+        assert!(glass(Frame::popup(&style)));
+        // Halfway through its fade-in.
+        assert!(glass(Frame::menu(&style).fill(fill.gamma_multiply(0.5))));
+        // A plain window frame, as any new dialog would use it.
+        assert!(!glass(Frame::window(&style)));
+        assert_eq!(style.visuals.window_fill.a(), 255);
     }
 }

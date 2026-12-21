@@ -177,10 +177,10 @@ impl QuickLook {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(hint).small().color(pal.muted));
                 if matches!(self.body, Body::Pdf { .. } | Body::Image(_)) {
-                    if ui.small_button("+").on_hover_text("Zoom in (Ctrl+wheel)").clicked() {
+                    if crate::app::mini_button(ui, "+").on_hover_text("Zoom in (Ctrl+wheel)").clicked() {
                         self.zoom = (self.zoom * 1.25).min(5.0);
                     }
-                    if ui.small_button("-").on_hover_text("Zoom out").clicked() {
+                    if crate::app::mini_button(ui, "-").on_hover_text("Zoom out").clicked() {
                         self.zoom = (self.zoom / 1.25).max(0.2);
                     }
                 }
