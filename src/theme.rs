@@ -841,6 +841,8 @@ pub enum Glyph {
     Terminal,
     Info,
     Eye,
+    Phone,
+    Send,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -861,6 +863,14 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
         );
     };
     match g {
+        Glyph::Phone => {
+            rect_at(4.5, 1.5, 11.5, 14.5, 1.5);
+            line(&[(7.0, 12.3), (9.0, 12.3)]);
+        }
+        Glyph::Send => {
+            line(&[(14.0, 2.0), (2.0, 7.0), (6.8, 9.2), (9.0, 14.0), (14.0, 2.0)]);
+            line(&[(14.0, 2.0), (6.8, 9.2)]);
+        }
         Glyph::Back => line(&[(10.0, 3.0), (5.0, 8.0), (10.0, 13.0)]),
         Glyph::Forward => line(&[(6.0, 3.0), (11.0, 8.0), (6.0, 13.0)]),
         Glyph::Up => line(&[(3.0, 10.5), (8.0, 5.5), (13.0, 10.5)]),

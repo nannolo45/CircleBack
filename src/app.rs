@@ -31,6 +31,7 @@ use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_gly
 mod linux_ui;
 mod extract_ui;
 mod rules_ui;
+mod nearby_ui;
 
 /// Accept file:// URIs on the command line too (some launchers pass them).
 fn cli_uri_to_path(p: PathBuf) -> PathBuf {
@@ -845,6 +846,12 @@ enum Action {
     /// Preview, then sort the Downloads folder by the folder rules.
     SortByRules,
     UndoAutoSort,
+    /// The Nearby window; `SendNearby` offers the selection there.
+    Nearby,
+    CloseNearby,
+    SendNearby,
+    /// Go to a file's folder with it selected.
+    ShowFile(PathBuf),
     NewTextFile(PathBuf),
     /// Color the selected folders (None clears).
     FolderColor(Option<u8>),
@@ -1120,6 +1127,8 @@ pub struct App {
     /// What the rules did by themselves: undone on its own, not by Ctrl+Z.
     auto_undo: Vec<crate::ops::UndoEntry>,
     auto_note: Option<(String, std::time::Instant)>,
+    /// Sending to and receiving from devices on the network.
+    nearby: nearby_ui::Nearby,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1640,8 +1649,10 @@ impl App {
             conflict_later: None,
             task_state: crate::taskbar::State::default(),
             updater: crate::update::Updater::new(persisted.update_check, persisted.update_background, persisted.update_last),
+            nearby: nearby_ui::Nearby::default(),
         };
         app.organizer.set(&app.rules);
+        app.nearby_startup();
         app.set_chain(&start);
         let last_tabs: Vec<PathBuf> = persisted
             .last_tabs
@@ -2348,6 +2359,20 @@ impl App {
                 };
                 let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
                 self.ops.submit(Op::Compress { sources, dest });
+            }
+            Action::Nearby => self.nearby_open(Vec::new()),
+            Action::CloseNearby => self.nearby_close(),
+            Action::SendNearby => {
+                let dir = self.current_dir();
+                let sel = if fs::is_root(&dir) && cfg!(windows) { Vec::new() } else { self.selection() };
+                self.nearby_open(sel);
+            }
+            Action::ShowFile(p) => {
+                if let Some(dir) = p.parent() {
+                    self.search = None;
+                    self.navigate(dir, true);
+                    self.pending_select = Some(p);
+                }
             }
             Action::ExtractDialog => {
                 let sel = self.selection();
@@ -4144,7 +4169,7 @@ impl App {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut text_focused = text_has_focus(ctx);
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.nearby_keys(ctx) {
             return;
         }
         // A button or other non-text widget can end up with keyboard focus
@@ -4277,6 +4302,7 @@ impl App {
                     C::ExtractToFolder => Action::Extract { here: false },
                     C::ExtractTo => Action::ExtractDialog,
                     C::SortByRules => Action::SortByRules,
+                    C::SendNearby => Action::SendNearby,
                     C::Undo => Action::Undo,
                     C::Back => Action::Back,
                     C::Forward => Action::Forward,
@@ -4750,6 +4776,7 @@ impl App {
                 item(self, ui, Glyph::Delete, "Delete", format!("Delete ({})", km.label(keymap::Command::Delete)), true, Action::Delete { permanent: false });
                 let starred = n == 1 && self.starred.contains(&sel[0]);
                 item(self, ui, if starred { Glyph::StarFilled } else { Glyph::Star }, if starred { "Unstar" } else { "Star" }, format!("Star ({})", km.label(keymap::Command::ToggleStar)), true, Action::ToggleStar);
+                item(self, ui, Glyph::Send, "Send", format!("Send to a nearby computer or phone ({})", km.label(keymap::Command::SendNearby)), true, Action::SendNearby);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.selection_mode {
@@ -5474,6 +5501,13 @@ impl App {
             .frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 2 }))
             .show_separator_line(true)
             .show(ui, |ui| {
+                let meta = if self.nearby_always() { "receiving" } else { "" };
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Send), "Nearby", meta, self.nearby_is_open())
+                    .on_hover_text("Send files to and from other computers and phones");
+                self.ring_reg(Zone::Bottom, r.rect, Action::Nearby);
+                if r.clicked() {
+                    self.actions.push(if self.nearby_is_open() { Action::CloseNearby } else { Action::Nearby });
+                }
                 let label = format!("Settings   {}", self.keymap.label(keymap::Command::Settings));
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Gear), "Settings", &self.keymap.label(keymap::Command::Settings), self.settings.is_some());
                 let r = r.on_hover_text(label);
@@ -5703,6 +5737,7 @@ impl App {
                 add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
                 add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
                 add("Selection", "Compress to ZIP file".into(), k(C::Compress), vec![Action::Compress]);
+                add("Selection", "Send to a nearby device\u{2026}".into(), k(C::SendNearby), vec![Action::SendNearby]);
                 if self.selection().iter().any(|p| !p.is_dir() && crate::archive::is_archive(p)) {
                     let to = format!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(&p));
                     let to = if nsel > 1 { "Extract each to its own folder".to_owned() } else { to };
@@ -5883,6 +5918,7 @@ impl App {
         add("Tabs", "Next tab".into(), k(C::NextTab), vec![Action::SwitchTab((self.tab + 1) % n)]);
         add("Tabs", "Previous tab".into(), k(C::PrevTab), vec![Action::SwitchTab((self.tab + n - 1) % n)]);
         add("App", "Settings and keyboard shortcuts".into(), k(C::Settings), vec![Action::OpenSettings]);
+        add("App", "Nearby devices (send and receive files)".into(), String::new(), vec![Action::Nearby]);
         add("App", "User guide".into(), String::new(), vec![Action::OpenGuide]);
         add("App", "Check for updates".into(), String::new(), vec![Action::CheckUpdates]);
         v
@@ -9164,6 +9200,10 @@ impl App {
                 self.actions.push(Action::Compress);
                 ui.close();
             }
+            if self.menu_item(ui, "Send to a nearby device\u{2026}", keymap::Command::SendNearby).clicked() {
+                self.actions.push(Action::SendNearby);
+                ui.close();
+            }
             if !is_dir && crate::archive::is_archive(path) {
                 if self.menu_item(ui, "Extract here", keymap::Command::ExtractHere).clicked() {
                     self.actions.push(Action::Extract { here: true });
@@ -11363,6 +11403,7 @@ impl eframe::App for App {
         self.counts.poll();
         self.git.poll();
         self.updater.poll(&ctx);
+        self.nearby_poll();
         if let Some(t) = self.search_restart {
             if t.elapsed() > std::time::Duration::from_millis(180) {
                 self.apply(Action::StartSearch);
@@ -11482,6 +11523,12 @@ impl eframe::App for App {
                 .frame(bar(pal.chrome, 12, 6))
                 .show_separator_line(seps)
                 .show(ui, |ui| self.ops_panel(ui));
+        }
+        if self.nearby_panel_shown() {
+            egui::Panel::bottom("nearby")
+                .frame(bar(pal.chrome, 12, 6))
+                .show_separator_line(seps)
+                .show(ui, |ui| self.nearby_panel(ui));
         }
         if self.split {
             egui::Panel::bottom("fkeys")
@@ -11619,6 +11666,7 @@ impl eframe::App for App {
         self.palette_window(&ctx);
         self.global_bar_window(&ctx);
         self.sort_picker_window(&ctx);
+        self.nearby_windows(&ctx);
         self.ring_items = std::mem::take(&mut self.ring_items_next);
         if let Some((z, k)) = self.ring {
             if self.ring_items.get(k).is_none_or(|i| i.0 != z) {

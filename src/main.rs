@@ -35,6 +35,7 @@ mod preview;
 mod quicklook;
 mod rules;
 mod search;
+mod share;
 mod shell;
 mod taskbar;
 mod terminal;

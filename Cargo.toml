@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.17.27"
+version = "0.17.28"
 description = "A fast, lightweight file manager for Windows and Linux with Miller columns"
 edition = "2024"
 
@@ -22,6 +22,14 @@ pulldown-cmark = { version = "0.13.6", default-features = false, features = ["ht
 raw-window-handle = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+# Nearby transfer (src/share): TLS, certificates, HTTP heads, multicast.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+ring = "0.17"
+httparse = "1"
+if-addrs = "0.15"
+socket2 = { version = "0.6", features = ["all"] }
+unicode-normalization = "0.1"
 sha2 = "0.11"
 trash = "5.4.0"
 vt100 = "0.18.1"

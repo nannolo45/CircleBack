@@ -58,6 +58,7 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | F2 | Rename (several selected: batch rename with find/replace, numbering, templates) |
 | Ctrl+Z | Undo the last copy, move, rename or delete |
 | Ctrl+Shift+D | Sort Downloads by your folder rules, with a preview |
+| Alt+S | Send the selection to a nearby computer (CircleBack) or phone (LocalSend app) |
 | Ctrl+Space / Insert | Mark item / mark and move down |
 | Ctrl+M | Selection mode: Space marks, arrows move, Esc ends |
 | Ctrl+S / Ctrl+Shift+I | Select by pattern (`*.jpg *.png`) / invert selection |
