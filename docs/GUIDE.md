@@ -26,6 +26,7 @@ Contents
     - [Protected folders and files in use (Windows)](#protected-folders-and-files-in-use-windows)
     - [Selecting without the mouse](#selecting-without-the-mouse)
     - [Renaming many files at once](#renaming-many-files-at-once)
+    - [Folder rules: sorting Downloads](#folder-rules-sorting-downloads)
     - [Recent, Starred, git, info and terminal](#10b-recent-starred-git-info-and-terminal)
 11. [Settings and keyboard shortcuts](#11-settings-and-keyboard-shortcuts)
 12. [All default shortcuts](#12-all-default-shortcuts)
@@ -561,6 +562,40 @@ The list shows every old and new name before anything happens, with problems in 
 (a name used twice, an empty name, a character Windows doesn't allow). Enter
 renames; names can be swapped safely, and Ctrl+Z puts them all back.
 
+### Folder rules: sorting Downloads
+
+Rules move files out of your Downloads folder by name, type, extension, size or age,
+into folders you choose or to the Recycle Bin. Set them up in **Settings (F1) → Folder
+rules**. **Add the usual rules** makes one per type: Images, Videos, Music, Documents,
+Archives and Programs, each into its own folder inside Downloads.
+
+![Settings: folder rules](img/28-folder-rules.png)
+
+- **The first rule in the list that fits a file decides.** A new rule goes on top; Up
+  and Down change the order.
+- A rule can have several conditions, and need all of them or any of them.
+- The folder can be a plain name (inside Downloads) or a full path. `{year}`,
+  `{month}`, `{day}`, `{kind}` and `{ext}` are filled in from the file, so
+  `Images/{year}` gives `Images/2026`. The date is the file's modified date.
+- **Folder to sort** can be another folder than Downloads.
+
+**Ctrl+Shift+D** (or right-click the empty part of the folder, or Ctrl+K) shows what the
+rules would do. Untick a file to leave it, then press Enter to sort. **Ctrl+Z** puts
+everything back.
+
+![Preview before sorting](img/29-sort-preview.png)
+
+**Sort new files by themselves** is off until you tick it. While CircleBack is open, a
+new file is then sorted a few seconds after its download is complete. Files that were
+already there are not touched, not even when you edit or rename them, and files that
+arrive while CircleBack is closed wait until you sort. The status bar says what was
+sorted and has its own **Undo**; Ctrl+Z stays with what you did yourself. Rules with
+"older than" only run when you sort, because files out of a ZIP arrive with old dates.
+
+Rules never replace a file (a taken name gets a number, like "photo (2).jpg"), never
+delete permanently, and leave folders, hidden files, unfinished downloads and files in
+use alone.
+
 ## 10b. Recent, Starred, git, info and terminal
 
 **Recent** (in the sidebar under Home) lists the files you opened from CircleBack and
@@ -621,6 +656,8 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
   right or below the files, top bar at the top or the bottom. **Reset to defaults**
   puts one design back as it ships. The **⋯ → Design** menu and the command palette
   (type "design") switch designs too.
+- **Folder rules:** rules that sort your Downloads folder, see
+  [Folder rules](#folder-rules-sorting-downloads).
 - **Top bar:** choose what the top bar shows and in what order. Tick or untick
   each item (Back/Forward/Parent, path, file buttons, layouts, Sort, Split, Preview,
   and extras such as Info panel, Terminal, Star, Hidden files and Settings). Drag a
@@ -723,6 +760,7 @@ and maximize buttons on the left or the right.
 | Copy path | Ctrl+Shift+C |
 | Properties | Alt+Enter, Ctrl+I |
 | Extract to a folder / extract here / Extract window | Ctrl+E / Alt+E / Ctrl+Shift+X |
+| Sort Downloads by your folder rules (preview first) | Ctrl+Shift+D |
 | Compress to ZIP file | Alt+Z |
 | Undo last file operation | Ctrl+Z |
 | Mark item / mark and move down | Ctrl+Space / Insert |

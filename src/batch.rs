@@ -155,6 +155,12 @@ pub fn glob_match(patterns: &str, name: &str) -> bool {
         })
 }
 
+/// The whole name against one pattern, which may contain spaces.
+pub fn glob_whole(pattern: &str, name: &str) -> bool {
+    let low = |s: &str| s.to_lowercase().chars().collect::<Vec<char>>();
+    wild(&low(pattern), &low(name))
+}
+
 fn wild(p: &[char], s: &[char]) -> bool {
     let (mut pi, mut si) = (0, 0);
     let (mut star, mut mark) = (None, 0);

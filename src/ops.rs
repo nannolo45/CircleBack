@@ -58,6 +58,11 @@ pub enum Op {
         parent: PathBuf,
         here: bool,
     },
+    /// Sort files as the folder rules say. `auto`: new files, by themselves.
+    Organize {
+        steps: Vec<crate::rules::Step>,
+        auto: bool,
+    },
     /// Reverse an earlier operation.
     Undo(UndoEntry),
 }
@@ -80,6 +85,7 @@ impl Op {
             Op::NewFile { .. } => "Creating file".to_owned(),
             Op::Compress { sources, .. } => format!("Compressing {}", n(sources.len())),
             Op::Extract { archive, .. } => format!("Extracting {}", crate::archive::whole_name(archive)),
+            Op::Organize { steps, .. } => format!("Sorting {}", n(steps.len())),
             Op::Undo(u) => format!("Undoing: {}", u.label),
         }
     }
@@ -94,6 +100,9 @@ pub enum UndoStep {
     Remove(PathBuf),
     /// Something at this path went to the Recycle Bin: bring it back.
     Restore(PathBuf),
+    /// A folder was made to hold what was moved: remove it if it is empty
+    /// again at the end.
+    RemoveEmptyDir(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -112,6 +121,8 @@ pub struct OpResult {
     /// Items that could not go to the Trash (the drive has none, or it can't
     /// be created there). The app offers to delete them permanently.
     pub no_trash: Vec<PathBuf>,
+    /// Done by the folder rules by themselves, not asked for just now.
+    pub auto: bool,
 }
 
 /// What the Trash is called on this platform.
@@ -177,12 +188,37 @@ impl Job {
     }
 }
 
-pub struct Ops {
+/// Hands jobs to the worker, from any thread. The jobs show up in the
+/// operations panel at the next [`Ops::poll`].
+#[derive(Clone)]
+pub struct Submitter {
     tx: Sender<(u64, Op, Arc<Ctrl>)>,
+    jobs: Sender<Job>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl Submitter {
+    pub fn submit(&self, op: Op) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let ctrl = Arc::new(Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        });
+        let _ = self.jobs.send(Job { id, title: op.describe(), ctrl: ctrl.clone() });
+        let _ = self.tx.send((id, op, ctrl));
+    }
+}
+
+pub struct Ops {
+    submitter: Submitter,
+    submitted: Receiver<Job>,
     rx: Receiver<(u64, OpResult)>,
     /// Running and waiting jobs, oldest first.
     pub jobs: Vec<Job>,
-    next_id: u64,
     /// Short description of the running job (for the status bar).
     pub running: Option<String>,
 }
@@ -202,6 +238,7 @@ impl Ops {
                             select: None,
                             undo: None,
                             no_trash: Vec::new(),
+                            auto: false,
                         }
                     } else {
                         let mut w = Worker {
@@ -221,43 +258,39 @@ impl Ops {
                 }
             })
             .expect("spawn ops thread");
+        let (jobs_tx, submitted) = unbounded();
         Self {
-            tx,
+            submitter: Submitter { tx, jobs: jobs_tx, next_id: Arc::new(AtomicU64::new(1)) },
+            submitted,
             rx,
             jobs: Vec::new(),
-            next_id: 1,
             running: None,
         }
     }
 
+    pub fn submitter(&self) -> Submitter {
+        self.submitter.clone()
+    }
+
     pub fn submit(&mut self, op: Op) {
-        let id = self.next_id;
-        self.next_id += 1;
-        let ctrl = Arc::new(Ctrl {
-            paused: AtomicBool::new(false),
-            cancel: AtomicBool::new(false),
-            answer: Mutex::new(None),
-            cv: Condvar::new(),
-            progress: Mutex::new(Progress::default()),
-            last_repaint: AtomicU64::new(0),
-        });
-        let title = op.describe();
-        self.jobs.push(Job {
-            id,
-            title: title.clone(),
-            ctrl: ctrl.clone(),
-        });
-        self.running = Some(title);
-        let _ = self.tx.send((id, op, ctrl));
+        self.submitter.submit(op);
+        self.take_submitted();
+    }
+
+    fn take_submitted(&mut self) {
+        self.jobs.extend(self.submitted.try_iter());
+        self.running = self.jobs.first().map(|j| j.title.clone());
     }
 
     pub fn poll(&mut self) -> Vec<OpResult> {
         let mut out = Vec::new();
         while let Ok((id, r)) = self.rx.try_recv() {
+            // A job is announced before it starts, so it is in the list by now.
+            self.take_submitted();
             self.jobs.retain(|j| j.id != id);
             out.push(r);
         }
-        self.running = self.jobs.first().map(|j| j.title.clone());
+        self.take_submitted();
         out
     }
 
@@ -728,6 +761,7 @@ impl Worker<'_> {
                     Err(e) => errors.push(e.to_string()),
                 }
             }
+            Op::Organize { steps, auto } => return self.organize(steps, auto),
             Op::Undo(entry) => {
                 undoable = false;
                 self.update(|p| p.total_items = entry.steps.len() as u64);
@@ -757,6 +791,7 @@ impl Worker<'_> {
                 select,
                 undo,
                 no_trash,
+                auto: false,
             };
         }
         if errors.is_empty() {
@@ -770,6 +805,7 @@ impl Worker<'_> {
                 select,
                 undo,
                 no_trash,
+                auto: false,
             }
         } else if cancelled && errors.len() == 1 {
             OpResult {
@@ -782,6 +818,7 @@ impl Worker<'_> {
                 select,
                 undo,
                 no_trash,
+                auto: false,
             }
         } else {
             OpResult {
@@ -790,8 +827,88 @@ impl Worker<'_> {
                 select,
                 undo,
                 no_trash,
+                auto: false,
             }
         }
+    }
+
+    /// Carry out what the folder rules decided. Never asks, never replaces a
+    /// file, never deletes for good; files that changed since are left alone.
+    fn organize(&mut self, steps: Vec<crate::rules::Step>, auto: bool) -> OpResult {
+        // A rule must not bring up an administrator prompt out of nowhere.
+        self.admin = Admin::Refused(None);
+        self.update(|p| {
+            p.total_items = steps.len() as u64;
+            p.total_bytes = steps.iter().filter(|s| s.to.is_some()).map(|s| s.size).sum();
+        });
+        let (mut undo, mut errors) = (Vec::new(), Vec::new());
+        let (mut sorted, mut left, mut cancelled) = (0usize, 0usize, false);
+        for s in &steps {
+            if self.checkpoint().is_err() {
+                cancelled = true;
+                break;
+            }
+            self.update(|p| p.current = fs::display_name(&s.src));
+            // Gone, still being written, or open: not now.
+            if !s.unchanged() || crate::rules::in_use(&s.src) {
+                left += 1;
+                self.update(|p| p.done_items += 1);
+                continue;
+            }
+            let r = match &s.to {
+                None => trash::delete(&s.src).map_err(elevate::trash_error).map(|()| {
+                    undo.push(UndoStep::Restore(s.src.clone()));
+                    self.update(|p| p.done_items += 1);
+                }),
+                Some(dir) => self.organize_move(s, dir, &mut undo),
+            };
+            match r {
+                Ok(()) => sorted += 1,
+                Err(e) if e.to_string() == CANCELLED => {
+                    cancelled = true;
+                    break;
+                }
+                Err(e) => errors.push(format!("{}: {e}", fs::display_name(&s.src))),
+            }
+        }
+        let new = if auto { "new " } else { "" };
+        let files = |n: usize| format!("{n} {new}file{}", if n == 1 { "" } else { "s" });
+        let mut message = format!("Sorted {}", files(sorted));
+        if cancelled {
+            message.push_str(", then cancelled");
+        }
+        if left > 0 {
+            message.push_str(&format!("; {left} in use or changed, left alone"));
+        }
+        if !errors.is_empty() {
+            message.push_str(&format!("; {} failed: {}", errors.len(), errors.join("; ")));
+        }
+        OpResult {
+            message,
+            is_error: !errors.is_empty(),
+            select: None,
+            undo: (sorted > 0).then(|| UndoEntry { label: format!("sorting of {}", files(sorted)), steps: undo }),
+            no_trash: Vec::new(),
+            auto,
+        }
+    }
+
+    fn organize_move(&mut self, s: &crate::rules::Step, dir: &Path, undo: &mut Vec<UndoStep>) -> std::io::Result<()> {
+        let missing: Vec<PathBuf> = dir.ancestors().take_while(|d| !d.exists()).map(Path::to_path_buf).collect();
+        std::fs::create_dir_all(dir)?;
+        let name = s.src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let dst = crate::rules::free_name(dir, &name);
+        let r = self.move_one(&s.src, &dst);
+        if r.is_err() && s.src.exists() {
+            // Another drive, and the copy didn't work out: the name was
+            // free, so what is there now is our unfinished copy.
+            let _ = std::fs::remove_file(&dst);
+        }
+        // Outermost first: undo runs backwards.
+        undo.extend(missing.into_iter().rev().map(UndoStep::RemoveEmptyDir));
+        r?;
+        undo.push(UndoStep::MoveBack { now: dst, was: s.src.clone() });
+        Ok(())
     }
 
     /// Copy or move `sources` into `dest_dir`, asking about name clashes.
@@ -1130,7 +1247,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
                 }
             }
             UndoStep::Restore(p) => restores.push(p.clone()),
-            UndoStep::MoveBack { .. } => {}
+            UndoStep::MoveBack { .. } | UndoStep::RemoveEmptyDir(_) => {}
         }
     }
     if !moves.is_empty() {
@@ -1138,6 +1255,11 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
         if rename_many(&moves).is_err() {
             for (now, was) in &moves {
                 tick(self, fs::display_name(was));
+                // Something else took the old name meanwhile: keep it.
+                if was.symlink_metadata().is_ok() && !same_ignoring_case(now, was) {
+                    errors.push(format!("{} already exists", was.display()));
+                    continue;
+                }
                 if let Err(e) = self.guarded(Cmd::Rename(now, was), || fs::move_path(now, was)) {
                     errors.push(format!("{}: {e}", was.display()));
                 }
@@ -1147,6 +1269,12 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
     if !restores.is_empty() {
         if let Err(e) = restore_from_trash(&restores) {
             errors.push(e);
+        }
+    }
+    for s in steps.iter().rev() {
+        if let UndoStep::RemoveEmptyDir(d) = s {
+            // Fails when there is something in it, as it should.
+            let _ = std::fs::remove_dir(d);
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -1467,6 +1595,44 @@ mod tests {
         let r = run(Op::Undo(r.undo.unwrap()));
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("a/x")).unwrap(), "x");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn organize_never_replaces_and_undoes() {
+        let dir = std::env::temp_dir().join(format!("cb-org-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Docs")).unwrap();
+        std::fs::write(dir.join("Docs/a.pdf"), "old").unwrap();
+        for n in ["a.pdf", "b.jpg", "c.jpg"] {
+            std::fs::write(dir.join(n), n).unwrap();
+        }
+        let step = |n: &str, to: &str| {
+            let m = std::fs::metadata(dir.join(n)).unwrap();
+            crate::rules::Step {
+                src: dir.join(n),
+                to: Some(dir.join(to)),
+                rule: String::new(),
+                size: m.len(),
+                modified: m.modified().ok(),
+                taken: false,
+            }
+        };
+        let steps = vec![step("a.pdf", "Docs"), step("b.jpg", "Pics/2026"), step("c.jpg", "Pics")];
+        // Changed since the preview: left alone.
+        std::fs::write(dir.join("c.jpg"), "something else").unwrap();
+        let r = run(Op::Organize { steps, auto: false });
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(r.message, "Sorted 2 files; 1 in use or changed, left alone");
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+        assert_eq!((read("Docs/a.pdf"), read("Docs/a (2).pdf")), ("old".into(), "a.pdf".into()));
+        assert!(dir.join("Pics/2026/b.jpg").exists() && dir.join("c.jpg").exists());
+        // Another a.pdf arrived meanwhile: undo must not replace it.
+        std::fs::write(dir.join("a.pdf"), "newer").unwrap();
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(r.is_error, "{}", r.message);
+        assert_eq!((read("a.pdf"), read("Docs/a (2).pdf")), ("newer".into(), "a.pdf".into()));
+        assert!(dir.join("b.jpg").exists() && !dir.join("Pics").exists(), "folders made for it are gone");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

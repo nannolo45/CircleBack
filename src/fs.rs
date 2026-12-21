@@ -463,7 +463,7 @@ pub fn kind_label(e: &Entry) -> String {
 /// "name - Copy.ext", "name - Copy (2).ext", ...
 /// Splits a name where a copy's suffix goes: before the extension, which
 /// for "x.tar.gz" is ".tar.gz". Folders and dotfiles keep their whole name.
-fn split_ext(name: &str, is_dir: bool) -> (&str, &str) {
+pub fn split_ext(name: &str, is_dir: bool) -> (&str, &str) {
     if is_dir {
         return (name, "");
     }

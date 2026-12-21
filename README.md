@@ -57,6 +57,7 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (works with Windows Explorer) |
 | F2 | Rename (several selected: batch rename with find/replace, numbering, templates) |
 | Ctrl+Z | Undo the last copy, move, rename or delete |
+| Ctrl+Shift+D | Sort Downloads by your folder rules, with a preview |
 | Ctrl+Space / Insert | Mark item / mark and move down |
 | Ctrl+M | Selection mode: Space marks, arrows move, Esc ends |
 | Ctrl+S / Ctrl+Shift+I | Select by pattern (`*.jpg *.png`) / invert selection |
@@ -112,6 +113,10 @@ of eight colors.
 When a name exists it asks once, over the whole window: Replace, Keep both or Skip,
 with "Apply to all" (keys R, K, S; Shift for all). Progress and a waiting question show
 on the taskbar button.
+
+**Folder rules:** sort Downloads by name, type, size or age (Settings → Folder rules):
+first matching rule wins, preview before a run, one undo per run, nothing replaced.
+Sorting new files by themselves is optional and off by default.
 
 **Drag and drop:** drag files onto a folder or a column to move them (copy when the
 target is on another drive; hold Ctrl to copy, Shift to move). On Windows you can also
