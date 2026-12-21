@@ -30,6 +30,7 @@ mod places;
 mod props;
 mod preview;
 mod quicklook;
+mod rules;
 mod search;
 mod shell;
 mod taskbar;
