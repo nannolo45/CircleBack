@@ -382,11 +382,32 @@ fn enters(flags: u8) -> bool {
 pub struct Live {
     pub index: RwLock<Index>,
     pub done: AtomicBool,
+    /// While it grows: names so far, about how many there will be (0: no
+    /// idea), and how far it is in thousandths.
+    names: AtomicUsize,
+    expected: AtomicUsize,
+    progress: AtomicUsize,
 }
 
 impl Live {
     pub fn new(root: PathBuf) -> Arc<Self> {
-        Arc::new(Self { index: RwLock::new(Index::new(root)), done: AtomicBool::new(false) })
+        Arc::new(Self {
+            index: RwLock::new(Index::new(root)),
+            done: AtomicBool::new(false),
+            names: AtomicUsize::new(0),
+            expected: AtomicUsize::new(0),
+            progress: AtomicUsize::new(0),
+        })
+    }
+
+    fn finished(index: Index) -> Arc<Self> {
+        Arc::new(Self {
+            names: AtomicUsize::new(index.len()),
+            index: RwLock::new(index),
+            done: AtomicBool::new(true),
+            expected: AtomicUsize::new(0),
+            progress: AtomicUsize::new(1000),
+        })
     }
 
     /// Read everything under the root, once.
@@ -522,6 +543,7 @@ fn crawl(live: &Live, jobs: Vec<(u32, PathBuf)>, kids: HashMap<u32, Vec<u32>>, s
         }
         drop(tx);
         let mut waiting = jobs.len();
+        let mut listed = 0;
         for j in jobs {
             let _ = job_tx.send(j);
         }
@@ -534,15 +556,30 @@ fn crawl(live: &Live, jobs: Vec<(u32, PathBuf)>, kids: HashMap<u32, Vec<u32>>, s
             let mut ix = live.index.write().unwrap();
             for l in std::iter::once(first).chain(rx.try_iter().take(255)) {
                 waiting -= 1;
+                listed += 1;
                 let known = kids.get(&l.node).map_or(&[][..], |v| v);
                 apply(&mut ix, l, known, skip, |job| {
                     waiting += 1;
                     let _ = job_tx.send(job);
                 });
             }
+            live.names.store(ix.len(), Ordering::Relaxed);
+            live.progress.fetch_max(how_far(ix.len(), live.expected.load(Ordering::Relaxed), listed, waiting), Ordering::Relaxed);
         }
         drop(job_tx);
     });
+}
+
+/// How far a list is, in thousandths: an estimate that stays below the end.
+fn how_far(names: usize, expected: usize, listed: usize, waiting: usize) -> usize {
+    let part = if expected > 0 {
+        names * 1000 / expected
+    } else {
+        // Folders are read level by level, so for long about as many are
+        // waiting as were read; only then does the pile shrink.
+        listed.saturating_sub(waiting) * 1000 / (listed + waiting).max(1)
+    };
+    part.min(990)
 }
 
 /// Bring one folder in line with what was found on the disk.
@@ -696,6 +733,49 @@ pub struct Slot {
     checked: Mutex<Option<(u32, bool, Instant)>>,
     dirty: AtomicBool,
     saved: Mutex<Instant>,
+    /// Whether the drive was there when last looked.
+    present: AtomicBool,
+    /// Checks and saves going on now, and when a check last ended.
+    checking: AtomicUsize,
+    saving: AtomicUsize,
+    last_check: Mutex<Option<SystemTime>>,
+}
+
+/// Counts something as going on for as long as it lives.
+struct Busy<'a>(&'a AtomicUsize);
+
+impl<'a> Busy<'a> {
+    fn new(n: &'a AtomicUsize) -> Self {
+        n.fetch_add(1, Ordering::Relaxed);
+        Self(n)
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What is going on with the list of one drive, for Settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Doing {
+    /// About to be made.
+    Waiting,
+    /// Being made: how far (0 to 1).
+    Making(f32),
+    Checking,
+    Saving,
+    Ready,
+}
+
+#[derive(Clone, Debug)]
+pub struct Status {
+    pub root: PathBuf,
+    pub doing: Doing,
+    pub names: usize,
+    /// When the list was last compared with the disk.
+    pub checked: Option<SystemTime>,
 }
 
 /// The list can't be brought up to date; a new one is needed.
@@ -714,7 +794,31 @@ impl Slot {
             checked: Mutex::new(None),
             dirty: AtomicBool::new(false),
             saved: Mutex::new(Instant::now()),
+            present: AtomicBool::new(true),
+            checking: AtomicUsize::new(0),
+            saving: AtomicUsize::new(0),
+            last_check: Mutex::new(None),
         })
+    }
+
+    pub fn status(&self) -> Status {
+        let making = self.next.lock().unwrap().clone();
+        let live = making.clone().or_else(|| self.current());
+        let on = |n: &AtomicUsize| n.load(Ordering::Relaxed) > 0;
+        let doing = match (&making, &live) {
+            (Some(l), _) => Doing::Making(l.progress.load(Ordering::Relaxed) as f32 / 1000.0),
+            (None, None) => Doing::Waiting,
+            _ if on(&self.checking) => Doing::Checking,
+            _ if on(&self.saving) => Doing::Saving,
+            _ => Doing::Ready,
+        };
+        Status {
+            root: self.root.clone(),
+            doing,
+            // The first node is the drive itself.
+            names: live.map_or(0, |l| l.names.load(Ordering::Relaxed).saturating_sub(1)),
+            checked: *self.last_check.lock().unwrap(),
+        }
     }
 
     pub fn current(&self) -> Option<Arc<Live>> {
@@ -728,6 +832,10 @@ impl Slot {
             return l.clone();
         }
         let live = Live::new(self.root.clone());
+        let before = self.current().map(|l| l.names.load(Ordering::Relaxed));
+        #[cfg(windows)]
+        let before = before.or_else(|| journal::file_count(&self.root));
+        live.expected.store(before.unwrap_or(0), Ordering::Relaxed);
         #[cfg(windows)]
         {
             // From before the first folder is read, so nothing falls between.
@@ -739,6 +847,8 @@ impl Slot {
             let jobs = vec![(0, slot.root.clone())];
             crawl(&l, jobs, HashMap::new(), &Skip::whole_disk(), &AtomicBool::new(false), true);
             *slot.current.lock().unwrap() = Some(l.clone());
+            l.progress.store(1000, Ordering::Relaxed);
+            *slot.last_check.lock().unwrap() = Some(SystemTime::now());
             *slot.next.lock().unwrap() = None;
             l.done.store(true, Ordering::Release);
             slot.save();
@@ -778,6 +888,7 @@ impl Slot {
         if self.checked.lock().unwrap().as_ref().is_some_and(recent) {
             return Ok(());
         }
+        let _busy = Busy::new(&self.checking);
         #[cfg(windows)]
         let position = {
             let at = live.index.read().unwrap().journal.ok_or(Lost)?;
@@ -803,12 +914,12 @@ impl Slot {
             if ix.len() > 50_000 && ix.len() / 4096 != before / 4096 {
                 let alive = ix.alive().iter().filter(|a| **a).count();
                 if alive < ix.len() / 4 * 3 {
-                    let tidy = Live { index: RwLock::new(ix.compact()), done: AtomicBool::new(true) };
+                    let tidy = Live::finished(ix.compact());
                     #[cfg(windows)]
                     if !cancel.load(Ordering::Relaxed) {
                         tidy.index.write().unwrap().journal = Some(position);
                     }
-                    *self.current.lock().unwrap() = Some(Arc::new(tidy));
+                    *self.current.lock().unwrap() = Some(tidy);
                     return Ok(());
                 }
             }
@@ -819,12 +930,14 @@ impl Slot {
                 live.index.write().unwrap().journal = Some(position);
             }
             *self.checked.lock().unwrap() = Some((under, hidden, Instant::now()));
+            *self.last_check.lock().unwrap() = Some(SystemTime::now());
         }
         Ok(())
     }
 
     fn save(&self) {
         let Some(live) = self.current() else { return };
+        let _busy = Busy::new(&self.saving);
         self.dirty.store(false, Ordering::Relaxed);
         *self.saved.lock().unwrap() = Instant::now();
         let tidy = live.index.read().unwrap().compact();
@@ -931,6 +1044,8 @@ fn kids_of(ix: &Index, dirs: &[(u32, PathBuf)]) -> HashMap<u32, Vec<u32>> {
 struct Service {
     dir: PathBuf,
     slots: Mutex<Vec<Arc<Slot>>>,
+    /// The drives were looked for at least once.
+    looked: AtomicBool,
 }
 
 static SERVICE: OnceLock<Service> = OnceLock::new();
@@ -953,7 +1068,10 @@ pub fn slots() -> Vec<Arc<Slot>> {
     let Some(s) = SERVICE.get() else { return Vec::new() };
     let roots = roots();
     let mut slots = s.slots.lock().unwrap();
-    roots
+    for slot in slots.iter() {
+        slot.present.store(roots.contains(&slot.root), Ordering::Relaxed);
+    }
+    let found = roots
         .into_iter()
         .map(|r| {
             if let Some(slot) = slots.iter().find(|s| s.root == r) {
@@ -961,20 +1079,29 @@ pub fn slots() -> Vec<Arc<Slot>> {
             }
             let slot = Slot::new(r, &s.dir);
             if let Some(ix) = Index::load(&slot.file).filter(|ix| ix.root == slot.root) {
-                let live = Live { index: RwLock::new(ix), done: AtomicBool::new(true) };
-                *slot.current.lock().unwrap() = Some(Arc::new(live));
+                *slot.current.lock().unwrap() = Some(Live::finished(ix));
             }
             slots.push(slot.clone());
             slot
         })
-        .collect()
+        .collect();
+    s.looked.store(true, Ordering::Relaxed);
+    found
+}
+
+/// What is going on with the lists. None while the saved ones are being read.
+/// Never waits, so the window can ask at any time.
+pub fn status() -> Option<Vec<Status>> {
+    let s = SERVICE.get()?;
+    let slots = s.slots.try_lock().ok().filter(|_| s.looked.load(Ordering::Relaxed))?;
+    Some(slots.iter().filter(|s| s.present.load(Ordering::Relaxed)).map(|s| s.status()).collect())
 }
 
 /// Read the saved lists, then bring them up to date in the background (or
 /// make them, the first time). `dir` is where they are saved.
 pub fn start(dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
-    if SERVICE.set(Service { dir, slots: Mutex::new(Vec::new()) }).is_err() {
+    if SERVICE.set(Service { dir, slots: Mutex::new(Vec::new()), looked: AtomicBool::new(false) }).is_err() {
         return;
     }
     std::thread::spawn(|| {
@@ -1079,6 +1206,27 @@ mod journal {
     pub fn position(root: &Path) -> Option<(u64, i64)> {
         let d = query(&open(root)?)?;
         Some((d.UsnJournalID, d.NextUsn))
+    }
+
+    /// About how many files an NTFS drive holds: the size of its file table.
+    pub fn file_count(root: &Path) -> Option<usize> {
+        let h = open(root)?;
+        let mut d = NTFS_VOLUME_DATA_BUFFER::default();
+        let mut got = 0;
+        unsafe {
+            DeviceIoControl(
+                h.0,
+                FSCTL_GET_NTFS_VOLUME_DATA,
+                None,
+                0,
+                Some(&mut d as *mut _ as *mut _),
+                size_of_val(&d) as u32,
+                Some(&mut got),
+                None,
+            )
+        }
+        .ok()?;
+        usize::try_from(d.MftValidDataLength / i64::from(d.BytesPerFileRecordSegment).max(1)).ok()
     }
 
     /// Whether this drive has a journal we may read, and is not another
@@ -1256,6 +1404,10 @@ mod tests {
         let slot = Slot::for_test(root.clone(), &base);
         let live = slot.wait_built();
         assert_eq!(all(&live), on_disk(&root));
+        let st = slot.status();
+        assert_eq!(st.names, on_disk(&root).len());
+        assert!(st.checked.is_some());
+        assert_eq!(live.progress.load(Ordering::Relaxed), 1000);
 
         std::fs::write(root.join("a/b/c/new.txt"), b"x").unwrap();
         std::fs::remove_dir_all(root.join("x")).unwrap();
@@ -1275,13 +1427,29 @@ mod tests {
         std::fs::write(root.join("swap/in/later.txt"), b"x").unwrap();
         std::fs::remove_file(root.join("a/b/2.txt")).unwrap();
         let slot = Slot::for_test(root.clone(), &base);
-        let live = Arc::new(Live { index: RwLock::new(loaded), done: AtomicBool::new(true) });
+        let live = Live::finished(loaded);
         *slot.current.lock().unwrap() = Some(live.clone());
         slot.catch_up(&live, &root, true, &go, false).unwrap();
         assert_eq!(all(&live), on_disk(&root));
         assert!(live.index.read().unwrap().find(&root.join("swap/in")).is_some());
         assert!(live.index.read().unwrap().find(&root.join("x")).is_none());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_estimate_stays_in_bounds() {
+        assert_eq!(how_far(50, 100, 0, 0), 500);
+        assert_eq!(how_far(500, 100, 0, 0), 990);
+        assert_eq!(how_far(50, 0, 1, 40), 0);
+        assert_eq!(how_far(50, 0, 30, 10), 500);
+        assert_eq!(how_far(50, 0, 30, 0), 990);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_tells_how_many_files_it_has() {
+        let n = journal::file_count(Path::new(r"C:\")).unwrap();
+        assert!((10_000..100_000_000).contains(&n), "{n}");
     }
 
     #[test]
