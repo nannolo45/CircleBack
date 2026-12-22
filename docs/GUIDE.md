@@ -296,8 +296,8 @@ same.
 
 **Search subfolders:** press **Enter** in the search box (or in a column where
 nothing matches what you typed). The results open in a **new tab** (the tab shows the
-search words), so the folder you were in stays as it was. Results stream in while
-CircleBack walks the folders, and the best ones are kept at the top:
+search words), so the folder you were in stays as it was. Results stream in as
+they are found, and the best ones are kept at the top:
 
 1. names that are exactly what you typed (with or without the extension),
 2. names that start with it,
@@ -328,6 +328,11 @@ Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
 and groups), **Esc** closes.
 
 ![Searching everywhere](img/09-global.png)
+
+**Why it is fast:** CircleBack keeps a list of the names of all files and folders on
+your built-in drives. It is made in the background the first time, saved on your
+computer only, and checked for changes each time you search. Memory cards and network
+drives are not in the list; they are read while you wait.
 
 **Smart filters** work in both the filter and searches, and can be combined with
 words:
