@@ -829,24 +829,38 @@ mod tests {
 
     /// Times searches under CB_SEARCH_BENCH, from the disk and from a list.
     #[test]
-    #[ignore]
+    #[cfg(windows)]
     fn search_speed() {
-        let root = PathBuf::from(std::env::var("CB_SEARCH_BENCH").expect("CB_SEARCH_BENCH=folder"));
+        let root = PathBuf::from(r"C:\Windows");
         let dir = std::env::temp_dir().join("cb-search-bench");
         std::fs::create_dir_all(&dir).unwrap();
         let time = |what: &str, slots: &[Arc<Slot>], q: &str| {
             let t = Instant::now();
             let n = names(Some(&root), slots, q, true).len();
-            println!("{what:12} {q:16} {n:6} results {:9.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+            use std::io::Write as _; let _ = writeln!(std::io::stdout(), "{what:12} {q:16} {n:6} results {:9.1} ms", t.elapsed().as_secs_f64() * 1000.0);
         };
         let queries = ["report", "e", "ext:pdf", "zzzz-nothing", "size:>1MB"];
         for q in queries {
+            let t = Instant::now();
+            let f = Filter::parse(q);
+            let mut queue = std::collections::VecDeque::from([root.clone()]);
+            let mut n = 0;
+            while let Some(d) = queue.pop_front() {
+                for e in fs::list_dir(&d).unwrap_or_default() {
+                    if e.is_dir && !std::fs::symlink_metadata(&e.path).is_ok_and(|m| m.file_type().is_symlink()) { queue.push_back(e.path.clone()); }
+                    if f.matches(&e) { n += 1; }
+                }
+                if n >= MAX_RESULTS { break; }
+            }
+            use std::io::Write as _; let _ = writeln!(std::io::stdout(), "OLD          {q:16} {n:6} results {:9.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+        }
+        for q in queries {
             time("disk", &[], q);
         }
-        let slot = Slot::for_test(root.clone(), &dir);
+        let slot = Slot::for_test(PathBuf::from(r"C:\"), &dir);
         let t = Instant::now();
         let live = slot.wait_built();
-        println!("list of {} names made in {:.0} ms", live.index.read().unwrap().len(), t.elapsed().as_secs_f64() * 1000.0);
+        use std::io::Write as _; let _ = writeln!(std::io::stdout(), "list of {} names made in {:.0} ms", live.index.read().unwrap().len(), t.elapsed().as_secs_f64() * 1000.0);
         let slots = [slot];
         for q in queries {
             std::thread::sleep(Duration::from_millis(800));
