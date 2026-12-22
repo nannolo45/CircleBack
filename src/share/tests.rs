@@ -152,6 +152,26 @@ fn declining_and_cancelling() {
     assert_eq!(std::fs::read_dir(b.config().inbox()).unwrap().count(), 0);
 }
 
+/// People take a moment to answer; the sender must hear it at once then.
+#[test]
+fn a_late_answer_arrives_at_once() {
+    let t = Temp::new();
+    let (a, b) = (device(&t.0, "a"), device(&t.0, "b"));
+    let f = t.0.join("x.bin");
+    std::fs::write(&f, data(50_000, 2)).unwrap();
+    let peer = meet(&a, &b);
+    a.send(vec![f], &peer);
+    let i = wait("the question", || b.view().incoming.pop());
+    std::thread::sleep(Duration::from_secs(2));
+    let at = Instant::now();
+    b.answer(i.id, Answer::Accept(b.config().inbox()), false);
+    while last_state(&a) != Some(State::Done) {
+        assert!(at.elapsed() < Duration::from_secs(90), "never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(at.elapsed() < Duration::from_secs(5), "arrived {:?} after the answer", at.elapsed());
+}
+
 /// Passes connections on to `to`; cuts them all after `budget` bytes.
 struct Wire {
     addr: SocketAddr,
