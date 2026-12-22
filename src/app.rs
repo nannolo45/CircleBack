@@ -1793,6 +1793,20 @@ impl App {
         self.columns[self.active].selected.clone()
     }
 
+    /// What the path box shows after the open folder: the one item selected
+    /// in it, if any.
+    fn path_tail(&self) -> Option<PathBuf> {
+        if self.search.is_some() {
+            return None;
+        }
+        single_selected(&self.columns[self.active]).map(Path::to_path_buf)
+    }
+
+    /// The path the path box shows, as text to edit or copy.
+    fn shown_path(&self) -> String {
+        self.path_tail().unwrap_or_else(|| self.current_dir()).display().to_string()
+    }
+
     /// Everything selected in the active column, in display order; or the
     /// picked search result.
     fn selection(&mut self) -> Vec<PathBuf> {
@@ -2877,12 +2891,12 @@ impl App {
             }
             Action::CopyPath(p) => self.copy_text = Some(p.display().to_string()),
             Action::EditPath => {
-                self.path_edit = Some(self.current_dir().display().to_string());
+                self.path_edit = Some(self.shown_path());
                 self.path_edit_focus = true;
                 self.path_omni = false;
             }
             Action::OmniPath => {
-                self.path_edit = Some(self.current_dir().display().to_string());
+                self.path_edit = Some(self.shown_path());
                 self.path_edit_focus = true;
                 self.path_omni = true;
                 self.path_select_hold = 3;
@@ -5000,7 +5014,7 @@ impl App {
             _ => t.to_owned(),
         };
         let cur = self.current_dir();
-        let unchanged = t == cur.display().to_string();
+        let unchanged = t == cur.display().to_string() || t == self.shown_path();
         let looks_like_path = expanded.contains('/') || expanded.contains('\\') || (cfg!(windows) && expanded.len() >= 2 && expanded.as_bytes()[1] == b':');
         if looks_like_path && !unchanged {
             let p = PathBuf::from(&expanded);
@@ -5294,21 +5308,30 @@ impl App {
             Glyph::Drive,
             pal.muted,
         );
-        let chain: Vec<PathBuf> = self.columns[..=self.active]
+        let mut chain: Vec<PathBuf> = self.columns[..=self.active]
             .iter()
             .map(|c| c.dir.clone())
             .collect();
+        // The selected item comes last, in the accent color: the folder you
+        // are in stays the bright one before it.
+        let here = chain.len() - 1;
+        chain.extend(self.path_tail());
         let font = FontId::proportional(theme::TEXT_M);
         let galleys: Vec<_> = chain
             .iter()
             .enumerate()
             .map(|(k, d)| {
-                let last = k + 1 == chain.len();
-                painter.layout_no_wrap(
-                    fs::display_name(d),
-                    font.clone(),
-                    if last { pal.text } else { pal.muted },
-                )
+                let color = match k.cmp(&here) {
+                    std::cmp::Ordering::Less => pal.muted,
+                    std::cmp::Ordering::Equal => pal.text,
+                    std::cmp::Ordering::Greater => pal.accent,
+                };
+                let mut job = egui::text::LayoutJob::simple_singleline(fs::display_name(d), font.clone(), color);
+                if k > here {
+                    // A long file name leaves room for the folder it is in.
+                    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() * 0.55).max(60.0));
+                }
+                painter.layout_job(job)
             })
             .collect();
         // Show as many trailing segments as fit; the rest become "…".
@@ -5363,7 +5386,12 @@ impl App {
                 pal.text,
             );
             if r.clicked() {
-                self.actions.push(Action::Navigate(chain[k].clone()));
+                if k <= here || chain[k].is_dir() {
+                    self.actions.push(Action::Navigate(chain[k].clone()));
+                } else {
+                    // A file has nowhere to go to: its path, ready to copy.
+                    self.actions.push(if self.omni { Action::OmniPath } else { Action::EditPath });
+                }
             }
             x = seg.right();
             if k + 1 < chain.len() {
@@ -11297,6 +11325,12 @@ fn menu_aim(col: usize, e: &Entry, selected: bool) -> Action {
     }
 }
 
+/// The item selected in `c` when it is exactly one.
+fn single_selected(c: &Column) -> Option<&Path> {
+    // With several selected, `selected` is only where the cursor is.
+    c.selected.as_deref().filter(|_| c.marked.is_empty())
+}
+
 /// The folder shown in the column after `col`.
 fn open_child(columns: &[Column], col: usize) -> Option<&Path> {
     columns.get(col + 1).map(|c| c.dir.as_path())
@@ -12271,6 +12305,16 @@ mod tests {
         assert_eq!(cols[1].selected, None);
         assert_eq!(open_child(&cols, 0), Some(Path::new("/a/b")));
         assert_eq!(open_child(&cols, 1), None);
+    }
+
+    #[test]
+    fn the_path_ends_in_the_one_selected_item() {
+        let mut c = Column::new(PathBuf::from("/a"));
+        assert_eq!(single_selected(&c), None);
+        c.selected = Some("/a/b.txt".into());
+        assert_eq!(single_selected(&c), Some(Path::new("/a/b.txt")));
+        c.marked = ["/a/b.txt".into(), "/a/c".into()].into();
+        assert_eq!(single_selected(&c), None);
     }
 
     #[test]

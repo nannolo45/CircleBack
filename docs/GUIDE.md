@@ -51,7 +51,8 @@ Contents
 
 ![Typing / in the path box lists folders](img/27-omnibox.png)
 
-The path box shows where you are; click a part to jump there. Click the empty part
+The path box shows where you are, and then the folder or file you have selected, in
+the accent color; click a part to jump there. Click the empty part
 and the whole path appears, selected, ready to edit or copy. Delete it and the box
 shows the search hint. It also does three other jobs, depending on what you type
 into it:
