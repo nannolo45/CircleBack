@@ -332,7 +332,9 @@ and groups), **Esc** closes.
 **Why it is fast:** CircleBack keeps a list of the names of all files and folders on
 your built-in drives. It is made in the background the first time, saved on your
 computer only, and checked for changes each time you search. Memory cards and network
-drives are not in the list; they are read while you wait.
+drives are not in the list; they are read while you wait. **Settings (F1) → Search**
+shows how far the list is, a checkmark when it is ready, and what CircleBack is doing
+with it.
 
 **Smart filters** work in both the filter and searches, and can be combined with
 words:
@@ -725,6 +727,7 @@ Open Settings with **F1**, **Ctrl+,**, the **Settings** button (cog) at the bott
   right or below the files, top bar at the top or the bottom. **Reset to defaults**
   puts one design back as it ships. The **⋯ → Design** menu and the command palette
   (type "design") switch designs too.
+- **Search:** the state of the list of file names that makes searches fast.
 - **Folder rules:** rules that sort your Downloads folder, see
   [Folder rules](#folder-rules-sorting-downloads).
 - **Top bar:** choose what the top bar shows and in what order. Tick or untick

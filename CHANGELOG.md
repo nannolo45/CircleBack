@@ -9,6 +9,9 @@ New versions go at the top, under a "## x.y.z" heading.
 - In a narrow window, messages at the bottom are shortened instead of covering the item count
 - The selection mode hint no longer covers the buttons above the files
 
+## 0.17.37
+- Settings has a Search page: it shows how far the list of file names is, a checkmark when it is ready, and what CircleBack is doing with it
+
 ## 0.17.36
 - Opening a download, folder or archive from another app now uses the CircleBack window that is already open, in a new tab, and brings it to the front
 - If CircleBack is closed, it opens with your saved tabs and adds a new one for what you opened

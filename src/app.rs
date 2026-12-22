@@ -32,6 +32,7 @@ mod linux_ui;
 mod extract_ui;
 mod rules_ui;
 mod nearby_ui;
+mod search_list_ui;
 
 /// A drive's sidebar name: "Fedora Linux" for / on Linux.
 fn platform_drive_name(d: &Path) -> String {
@@ -1230,6 +1231,7 @@ enum GlobalAct {
 enum SettingsPage {
     #[default]
     General,
+    Search,
     Appearance,
     Toolbar,
     Rules,
@@ -5998,6 +6000,7 @@ impl App {
         for l in Look::ALL {
             add("View", format!("Design: {}", l.label()), String::new(), vec![Action::SetLook(l)]);
         }
+        add("Search", "Search list: is it ready?".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Search)]);
         add("View", "Customize the design".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Appearance)]);
         add("View", "Tabs in the title bar on/off".into(), String::new(), vec![Action::ToggleTitlebar]);
         add("Search", if self.search_new_tab { "Open searches in this tab".into() } else { "Open searches in a new tab".into() }, String::new(), vec![Action::ToggleSearchTab]);
@@ -7835,6 +7838,7 @@ impl App {
                     ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
                     for (p, label) in [
                         (SettingsPage::General, "General"),
+                        (SettingsPage::Search, "Search"),
                         (SettingsPage::Appearance, "Design"),
                         (SettingsPage::Toolbar, "Top bar"),
                         (SettingsPage::Rules, "Folder rules"),
@@ -7849,7 +7853,8 @@ impl App {
                 });
                 if st.capture.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                     st.page = match st.page {
-                        SettingsPage::General => SettingsPage::Appearance,
+                        SettingsPage::General => SettingsPage::Search,
+                        SettingsPage::Search => SettingsPage::Appearance,
                         SettingsPage::Appearance => SettingsPage::Toolbar,
                         SettingsPage::Toolbar => SettingsPage::Rules,
                         SettingsPage::Rules => SettingsPage::Keys,
@@ -7883,6 +7888,14 @@ impl App {
                             default_fm_section(ui, &pal, &mut st.default_fm, &mut msg);
                         }
                         general_page(ui, &pal, &mut g);
+                        ui.add_space(theme::SP_L);
+                    });
+                    return;
+                }
+                if st.page == SettingsPage::Search {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_max_width(620.0);
+                        search_list_ui::page(ui, &pal);
                         ui.add_space(theme::SP_L);
                     });
                     return;
