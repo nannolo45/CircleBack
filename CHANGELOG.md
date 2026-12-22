@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.40
+- Windows: when you accept files from a phone or computer, the sender hears it at once instead of up to a minute later
+- While files arrive or go out, the time left is easy to see, and it follows the current speed
+- A device that asks to send you files is no longer hidden behind the "What's new" window
+
 ## 0.17.39
 - The logo is a folder again, with a thinner "circle back" arrow in a darker shade of the folder's color instead of black
 - With the Glass design, the logo is now slightly see-through

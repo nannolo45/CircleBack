@@ -291,7 +291,7 @@ fn serve(inner: &Arc<Inner>, mut c: Conn, addr: SocketAddr, stop: &AtomicBool) -
         if close {
             // Closing with unread data would reset the connection and could
             // take our answer with it: read a little more first.
-            let _ = c.tcp.set_read_timeout(Some(Duration::from_millis(500)));
+            c.read_timeout(Duration::from_millis(500));
             let mut b = vec![0u8; 64 * 1024];
             for _ in 0..64 {
                 if !matches!(c.read_body(&mut r.body, &mut b), Ok(n) if n > 0) {

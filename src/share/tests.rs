@@ -152,6 +152,41 @@ fn declining_and_cancelling() {
     assert_eq!(std::fs::read_dir(b.config().inbox()).unwrap().count(), 0);
 }
 
+#[test]
+fn the_speed_follows_the_transfer() {
+    let t = Instant::now();
+    let at = |s: u64| t + Duration::from_secs(s);
+    let mut v = Speed { at: t, done: 0, rate: None };
+    // A minute until the first bytes doesn't count.
+    assert_eq!(v.update(at(60), 0), None);
+    assert_eq!(v.update(at(61), 1000), Some(1000.0));
+    for s in 62..90 {
+        v.update(at(s), 1000 + (s - 61) * 5000);
+    }
+    let r = v.update(at(90), 1000 + 29 * 5000).unwrap();
+    assert!((4900.0..=5000.0).contains(&r), "{r}");
+}
+
+/// People take a moment to answer; the sender must hear it at once then.
+#[test]
+fn a_late_answer_arrives_at_once() {
+    let t = Temp::new();
+    let (a, b) = (device(&t.0, "a"), device(&t.0, "b"));
+    let f = t.0.join("x.bin");
+    std::fs::write(&f, data(50_000, 2)).unwrap();
+    let peer = meet(&a, &b);
+    a.send(vec![f], &peer);
+    let i = wait("the question", || b.view().incoming.pop());
+    std::thread::sleep(Duration::from_secs(2));
+    let at = Instant::now();
+    b.answer(i.id, Answer::Accept(b.config().inbox()), false);
+    while last_state(&a) != Some(State::Done) {
+        assert!(at.elapsed() < Duration::from_secs(90), "never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(at.elapsed() < Duration::from_secs(5), "arrived {:?} after the answer", at.elapsed());
+}
+
 /// Passes connections on to `to`; cuts them all after `budget` bytes.
 struct Wire {
     addr: SocketAddr,

@@ -234,7 +234,7 @@ fn attempt(inner: &Inner, found: &Found, peer: &Peer, t: &Arc<Transfer>, accepte
     }
     let pin = lock(&t.pin).clone().map(|p| format!("?pin={}", escape(&p))).unwrap_or_default();
     // The other user may take a while.
-    let _ = c.tcp.set_read_timeout(Some(ANSWER_TIME + Duration::from_secs(20)));
+    c.read_timeout(ANSWER_TIME + Duration::from_secs(20));
     let (code, body) = c.post_json(&format!("/api/localsend/v2/prepare-upload{pin}"), &offer)?;
     match code {
         200 => {}
@@ -368,8 +368,8 @@ fn file(
         let Some((c, _)) = conn.as_mut() else { return Err(Fail::Broken("no connection".to_owned())) };
         // The receiver first checks the part it has, reading it all.
         let slack = Duration::from_secs(60 + offset / 50_000_000);
-        let _ = c.tcp.set_read_timeout(Some(slack));
-        let _ = c.tcp.set_write_timeout(Some(slack));
+        c.read_timeout(slack);
+        c.write_timeout(slack);
         let len = item.size - offset;
         let mut local: Option<io::Error> = None;
         let mut moved = 0u64;
@@ -499,7 +499,7 @@ fn pair_with(inner: &Inner, peer: &Peer) -> Result<bool, String> {
     // The connection was silent while the user compared; use a fresh one.
     drop(c);
     let mut c = Conn::connect(peer.addr, &inner.me, Some(peer.fingerprint.clone()), Duration::from_secs(5)).map_err(io)?;
-    let _ = c.tcp.set_read_timeout(Some(ANSWER_TIME + Duration::from_secs(20)));
+    c.read_timeout(ANSWER_TIME + Duration::from_secs(20));
     let r = ask(&mut c, "/api/circleback/v1/pair-confirm", &PairMsg { ok, ..Default::default() })?;
     Ok(ok && r.ok)
 }

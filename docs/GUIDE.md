@@ -653,6 +653,8 @@ files in LocalSend on the phone and tap the computer's name.
 - Files land in **Downloads**, or in the folder you choose in the Nearby window. **Save
   here** in the question puts them in the folder you're looking at. Nothing is replaced:
   a taken name gets a number, like "photo (2).jpg".
+- While files arrive or go out, the speed and the time left show in the Nearby window, or
+  under the file list when that window is closed.
 - If the connection drops between two computers, **Send again** goes on where it stopped.
 - Other devices can see this computer only while the Nearby window is open. Tick
   **Receive whenever CircleBack is open** to be reachable all the time.

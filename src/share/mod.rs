@@ -155,10 +155,10 @@ pub struct Transfer {
     pub outgoing: bool,
     pub peer: String,
     pub title: String,
-    pub started: Instant,
+    speed: Mutex<Speed>,
     pub total: AtomicU64,
     pub done: AtomicU64,
-    /// Bytes that were there already when it (re)started, for the speed.
+    /// Bytes that were there already when it (re)started.
     base: AtomicU64,
     state: Mutex<State>,
     cancel: AtomicBool,
@@ -173,6 +173,29 @@ pub struct Transfer {
     again: Option<(Vec<PathBuf>, String)>,
 }
 
+struct Speed {
+    at: Instant,
+    done: u64,
+    rate: Option<f64>,
+}
+
+impl Speed {
+    /// Follows the speed of the last few seconds; the first bytes start it,
+    /// so waiting for the sender doesn't count.
+    fn update(&mut self, now: Instant, done: u64) -> Option<f64> {
+        let dt = now.duration_since(self.at).as_secs_f64();
+        if dt >= 0.5 {
+            let moved = done.saturating_sub(self.done) as f64 / dt;
+            self.rate = match self.rate {
+                None => (moved > 0.0).then_some(moved),
+                Some(r) => Some(r + (moved - r) * (1.0 - (-dt / 4.0).exp())),
+            };
+            (self.at, self.done) = (now, done);
+        }
+        self.rate
+    }
+}
+
 impl Transfer {
     pub fn state(&self) -> State {
         lock(&self.state).clone()
@@ -183,11 +206,19 @@ impl Transfer {
     pub fn can_retry(&self) -> bool {
         self.outgoing && matches!(self.state(), State::Failed(_) | State::Cancelled)
     }
-    /// Bytes a second since it (re)started.
-    pub fn rate(&self) -> f64 {
-        let moved = self.done.load(Ordering::Relaxed).saturating_sub(self.base.load(Ordering::Relaxed));
-        moved as f64 / self.started.elapsed().as_secs_f64().max(0.001)
+    /// Accepted, but nothing has come (or gone) yet.
+    pub fn untouched(&self) -> bool {
+        self.done.load(Ordering::Relaxed) <= self.base.load(Ordering::Relaxed)
     }
+
+    /// Bytes a second just now, and the seconds left at that speed.
+    pub fn pace(&self) -> Option<(f64, f64)> {
+        let done = self.done.load(Ordering::Relaxed);
+        let rate = lock(&self.speed).update(Instant::now(), done)?;
+        let left = self.total.load(Ordering::Relaxed).saturating_sub(done);
+        (rate >= 1.0).then(|| (rate, left as f64 / rate))
+    }
+
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
@@ -387,7 +418,7 @@ fn new_transfer(outgoing: bool, peer: String, title: String, total: u64, again: 
         outgoing,
         peer,
         title,
-        started: Instant::now(),
+        speed: Mutex::new(Speed { at: Instant::now(), done: 0, rate: None }),
         total: AtomicU64::new(total),
         done: AtomicU64::new(0),
         base: AtomicU64::new(0),

@@ -198,12 +198,28 @@ impl ClientCertVerifier for Peers {
     }
 }
 
-trait Io: Read + Write + Send {}
-impl<T: Read + Write + Send> Io for T {}
+trait Io: Read + Write + Send {
+    /// The socket that is read and written.
+    fn socket(&self) -> &TcpStream;
+}
+
+impl Io for rustls::StreamOwned<rustls::ServerConnection, TcpStream> {
+    fn socket(&self) -> &TcpStream {
+        &self.sock
+    }
+}
+
+impl Io for rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+    fn socket(&self) -> &TcpStream {
+        &self.sock
+    }
+}
 
 /// An encrypted connection with a read buffer.
 pub struct Conn {
     io: Box<dyn Io>,
+    /// A second handle, to hang up from elsewhere. Timeouts set on it don't
+    /// reach reads on Windows: use [`Self::read_timeout`].
     pub tcp: TcpStream,
     /// The other side's proven fingerprint.
     pub peer: Option<String>,
@@ -269,12 +285,22 @@ impl Conn {
         Ok(n)
     }
 
+    /// How long one read may wait. On Windows this belongs to the handle, not
+    /// to the connection, so it has to be set on the one that reads.
+    pub fn read_timeout(&self, d: Duration) {
+        let _ = self.io.socket().set_read_timeout(Some(d));
+    }
+
+    pub fn write_timeout(&self, d: Duration) {
+        let _ = self.io.socket().set_write_timeout(Some(d));
+    }
+
     /// Whether the other side is still there, checked while it waits for our
     /// answer (it sends nothing then, so only a hang-up can arrive).
     pub fn still_there(&mut self) -> bool {
-        let _ = self.tcp.set_read_timeout(Some(Duration::from_millis(100)));
+        self.read_timeout(Duration::from_millis(100));
         let r = self.fill();
-        let _ = self.tcp.set_read_timeout(Some(IDLE));
+        self.read_timeout(IDLE);
         match r {
             Ok(0) => false,
             Ok(_) => true,
