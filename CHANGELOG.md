@@ -8,6 +8,11 @@ New versions go at the top, under a "## x.y.z" heading.
 - The logo is a folder again, with a thinner "circle back" arrow in a darker shade of the folder's color instead of black
 - With the Glass design, the logo is now slightly see-through
 
+## 0.17.38
+- The item count and what you have selected now sit under the files, apart from Nearby and Settings, which stay at the bottom of the sidebar
+- In a narrow window, messages at the bottom are shortened instead of covering the item count
+- The selection mode hint no longer covers the buttons above the files
+
 ## 0.17.37
 - Settings has a Search page: it shows how far the list of file names is, a checkmark when it is ready, and what CircleBack is doing with it
 
