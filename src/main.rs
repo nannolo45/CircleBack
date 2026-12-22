@@ -38,12 +38,15 @@ mod rules;
 mod search;
 mod share;
 mod shell;
+mod single;
 mod taskbar;
 mod terminal;
 mod theme;
 mod update;
 #[cfg(target_os = "linux")]
 mod wl_drag;
+#[cfg(target_os = "linux")]
+mod wl_activate;
 mod thumbs;
 
 fn main() -> eframe::Result {
@@ -99,6 +102,13 @@ fn main() -> eframe::Result {
             let _ = std::process::Command::new("explorer.exe").arg(t).spawn();
             return Ok(());
         }
+    }
+    // Something to open while CircleBack is already running: it goes to a new
+    // tab in that window, and this process ends.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if single::start(single::Open::parse(&args)) {
+        crash::log("opened in the CircleBack that is already running");
+        return Ok(());
     }
     // Keep "Show in folder" from other apps coming to CircleBack.
     #[cfg(target_os = "linux")]

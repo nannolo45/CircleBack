@@ -540,7 +540,7 @@ pub fn set_owner_window(hwnd: isize) {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn owner_window() -> isize {
+pub fn owner_window() -> isize {
     OWNER.load(std::sync::atomic::Ordering::Relaxed)
 }
 

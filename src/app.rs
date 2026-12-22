@@ -33,15 +33,6 @@ mod extract_ui;
 mod rules_ui;
 mod nearby_ui;
 
-/// Accept file:// URIs on the command line too (some launchers pass them).
-fn cli_uri_to_path(p: PathBuf) -> PathBuf {
-    #[cfg(target_os = "linux")]
-    if let Some(local) = p.to_str().and_then(crate::linux::uri_to_path) {
-        return local;
-    }
-    p
-}
-
 /// A drive's sidebar name: "Fedora Linux" for / on Linux.
 fn platform_drive_name(d: &Path) -> String {
     #[cfg(target_os = "linux")]
@@ -1456,29 +1447,10 @@ impl App {
             .default_view
             .as_ref()
             .and_then(|n| persisted.views.iter().position(|v| &v.name == n));
-        // `circleback --extract <archive>` (the default app for archives on
-        // Linux): open its folder and extract it into a new folder there.
-        let extract_arg = std::env::args().nth(1).as_deref() == Some("--extract");
-        let cli_dir = std::env::args_os()
-            .nth(if extract_arg { 2 } else { 1 })
-            .map(|a| {
-                // "C:\" quoted by the shell arrives as C:" ; repair it.
-                let t = a.to_string_lossy().trim().trim_end_matches('"').to_owned();
-                if t.len() == 2 && t.ends_with(':') { PathBuf::from(format!("{t}\\")) } else { PathBuf::from(t) }
-            })
-            .map(|p| cli_uri_to_path(p));
-        // A file on the command line (e.g. "show in folder"): open its folder
-        // with the file selected.
-        let cli_select = cli_dir.clone().filter(|p| p.is_file());
-        let cli_dir = cli_dir
-            .and_then(|p| if p.is_file() { p.parent().map(Path::to_path_buf) } else { Some(p) })
-            // A drive root is kept even when it doesn't answer yet: a memory
-            // card Windows just mounted (or offered to scan) can take a few
-            // seconds, and the folder view keeps trying.
-            .filter(|p| p.is_dir() || fs::drive_name(p).is_some());
-        let has_cli_dir = cli_dir.is_some();
-        let start = cli_dir
-            .or(persisted.last_dir.clone().filter(|p| p.is_dir()))
+        let start = persisted
+            .last_dir
+            .clone()
+            .filter(|p| p.is_dir())
             .or_else(|| home.clone())
             .unwrap_or_else(fs::root);
 
@@ -1675,13 +1647,11 @@ impl App {
             .filter(|d| d.is_dir())
             .cloned()
             .collect();
-        if !has_cli_dir && last_tabs.len() > 1 {
+        if last_tabs.len() > 1 {
             app.open_tabs(&last_tabs, persisted.last_active_tab);
         }
         if let Some(k) = startup_view {
-            // The startup view sets the layout; its folder is used unless a
-            // folder was given on the command line.
-            app.apply_view(k, !has_cli_dir);
+            app.apply_view(k, true);
             app.back.clear();
         }
         if persisted.split {
@@ -1693,27 +1663,8 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         std::thread::spawn(crate::linux::adopt_archives_once);
-        if extract_arg && let Some(a) = cli_select.clone().filter(|p| crate::archive::is_archive(p)) {
-            app.extract_dialog(vec![a]);
-        }
-        if cli_select.is_some() {
-            app.pending_select = cli_select;
-        }
-        // `circleback --search <terms>` (GNOME's overview search, "more
-        // results"): open with a search everywhere for those terms.
-        let mut args = std::env::args().skip(1);
-        if args.next().as_deref() == Some("--search") {
-            let q = args.collect::<Vec<_>>().join(" ").trim().to_owned();
-            if !q.is_empty() {
-                let search = Search::start_global(&app.ctx, home_dir(), q.clone(), app.show_hidden);
-                app.global_bar = Some(GlobalBar {
-                    query: q,
-                    focus: true,
-                    search: Some(search),
-                    changed: None,
-                });
-            }
-        }
+        // What was on the command line arrives as a new tab (see open_requests).
+        crate::single::set_context(&ctx);
         app
     }
 
@@ -3316,6 +3267,60 @@ impl App {
 
     // ------------------------------------------------------------------
     // Tabs
+
+    /// Show what other programs asked to open, each in a new tab.
+    fn open_requests(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+            crate::single::focused();
+        }
+        // A dialog in use (a rename, another archive) is finished first.
+        while self.dialog.is_none() {
+            let Some(r) = crate::single::next() else { return };
+            self.open_request(r);
+        }
+        if crate::single::any_waiting() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+
+    fn open_request(&mut self, r: crate::single::Open) {
+        let dir = match (&r.dir, &r.search) {
+            (Some(d), _) => d.clone(),
+            (None, Some(_)) => home_dir().unwrap_or_else(fs::root),
+            (None, None) => return,
+        };
+        // Nothing may cover the new tab.
+        self.settings = None;
+        self.quick_look = None;
+        self.palette = None;
+        self.global_bar = None;
+        self.sort_picker = None;
+        self.path_edit = None;
+        self.side_focus = None;
+        self.ring = None;
+        self.term_focus = false;
+        self.new_tab(&dir);
+        if let Some(p) = r.select {
+            // Marked right away, so that it stays with its tab when several
+            // requests come together; scrolled to once the folder is read.
+            let a = self.active;
+            self.columns[a].select_first = false;
+            self.select(a, p.clone(), false);
+            if r.extract {
+                self.extract_dialog(vec![p.clone()]);
+            }
+            self.pending_select = Some(p);
+        }
+        if let Some(q) = r.search {
+            let search = Search::start_global(&self.ctx, home_dir(), q.clone(), self.show_hidden);
+            self.global_bar = Some(GlobalBar {
+                query: q,
+                focus: true,
+                search: Some(search),
+                changed: None,
+            });
+        }
+    }
 
     fn stash(&mut self) -> TabState {
         TabState {
@@ -11424,6 +11429,9 @@ fn wayland_dragger(frame: &eframe::Frame) -> Option<crate::wl_drag::Dragger> {
     };
     // Safety: winit keeps the display and the window's surface for as long
     // as the app runs.
+    if let Err(e) = unsafe { crate::wl_activate::init(d.display.as_ptr(), w.surface.as_ptr()) } {
+        crate::crash::log(&format!("Wayland window activation unavailable: {e}"));
+    }
     match unsafe { crate::wl_drag::Dragger::new(d.display.as_ptr(), w.surface.as_ptr()) } {
         Ok(drag) => Some(drag),
         Err(e) => {
@@ -11612,6 +11620,7 @@ impl eframe::App for App {
             self.wl_drag_tried = true;
             self.wl_drag = wayland_dragger(frame);
         }
+        self.open_requests(&ctx);
         self.icons.poll(&ctx);
         self.thumbs.poll(&ctx);
         self.handle_drops(&ctx);
@@ -12110,6 +12119,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::single::close();
         self.updater.on_exit();
         crate::index::stop();
     }

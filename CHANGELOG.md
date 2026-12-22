@@ -4,6 +4,10 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.35
+- Opening a download, folder or archive from another app now uses the CircleBack window that is already open, in a new tab, and brings it to the front
+- If CircleBack is closed, it opens with your saved tabs and adds a new one for what you opened
+
 ## 0.17.34
 - Searching is much faster: CircleBack keeps a list of file and folder names, so it no longer reads the whole disk for each search
 - The list is made in the background the first time you start this version; searches already work while it is being made
