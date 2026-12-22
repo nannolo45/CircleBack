@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.38
+- The item count and what you have selected now sit under the files, apart from Nearby and Settings, which stay at the bottom of the sidebar
+- In a narrow window, messages at the bottom are shortened instead of covering the item count
+- The selection mode hint no longer covers the buttons above the files
+
 ## 0.17.36
 - Opening a download, folder or archive from another app now uses the CircleBack window that is already open, in a new tab, and brings it to the front
 - If CircleBack is closed, it opens with your saved tabs and adds a new one for what you opened

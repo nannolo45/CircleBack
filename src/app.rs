@@ -4852,7 +4852,12 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.selection_mode {
-                    ui.label(RichText::new("Selection mode: Space marks, Esc ends").size(theme::TEXT_S).color(pal.accent));
+                    // Only where it fits beside the buttons; the status bar says it too.
+                    let t = "Selection mode: Space marks, Esc ends";
+                    let w = ui.painter().layout_no_wrap(t.to_owned(), FontId::proportional(theme::TEXT_S), pal.accent).size().x;
+                    if w <= ui.available_width() {
+                        ui.label(RichText::new(t).size(theme::TEXT_S).color(pal.accent));
+                    }
                 }
             });
         });
@@ -7496,10 +7501,6 @@ impl App {
             ui.set_height(22.0);
             ui.spacing_mut().item_spacing.x = 14.0;
             let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
-            // The logo, in the accent color; hover shows the version.
-            let (lr, lresp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-            crate::logo::paint(ui.painter(), lr, self.look, pal.accent);
-            lresp.on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
             let a = self.active;
             if let Some(view) = self.column_view(a) {
                 let total = view
@@ -7542,8 +7543,9 @@ impl App {
                 ui.label(small("Loading…".to_owned(), pal.muted));
             }
             if self.selection_mode {
+                let t = if ui.available_width() > 400.0 { "SELECTION MODE · Space marks · Esc ends" } else { "SELECTION MODE" };
                 let r = ui.add(
-                    egui::Button::new(small("SELECTION MODE · Space marks · Esc ends".to_owned(), pal.accent))
+                    egui::Button::new(small(t.to_owned(), pal.accent))
                         .fill(pal.tint(0.16))
                         .corner_radius(4.0),
                 );
@@ -7557,6 +7559,10 @@ impl App {
                 ui.label(small(format!("Filter: {filter}  (Esc clears)"), pal.text));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // The logo, in the accent color; hover shows the version.
+                let (lr, lresp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                crate::logo::paint(ui.painter(), lr, self.look, pal.accent);
+                lresp.on_hover_text(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
                 if let Some((text, click)) = self.updater.badge() {
                     if click {
                         let r = ui
@@ -7592,28 +7598,31 @@ impl App {
                     .to_owned(),
                     pal.muted,
                 ));
+                // In a narrow window a message comes before the free space.
+                let message = self.status.as_ref().filter(|_| self.ops.running.is_none());
+                let width = |ui: &Ui, t: &str| {
+                    ui.painter().layout_no_wrap(t.to_owned(), FontId::proportional(theme::TEXT_S), pal.muted).size().x + 14.0
+                };
+                let room = ui.available_width() - message.map_or(0.0, |(m, _)| width(ui, m));
                 let dir = self.current_dir();
                 if let Some(root) = Drives::root_of(&dir) {
                     self.drives.refresh(std::slice::from_ref(&root));
                     if let Some(d) = self.drives.get(&root) {
-                        ui.label(small(
-                            format!(
-                                "{} {} free of {}",
-                                fs::display_name(&root),
-                                fs::format_size(d.free),
-                                fs::format_size(d.total)
-                            ),
-                            pal.muted,
-                        ));
+                        let free = format!(
+                            "{} {} free of {}",
+                            fs::display_name(&root),
+                            fs::format_size(d.free),
+                            fs::format_size(d.total)
+                        );
+                        if width(ui, &free) <= room {
+                            ui.label(small(free, pal.muted));
+                        }
                     }
                 }
-                if self.ops.running.is_some() {
-                    // The operations panel shows the details.
-                } else if let Some((msg, err)) = &self.status {
-                    ui.label(small(
-                        msg.clone(),
-                        if *err { ui.visuals().error_fg_color } else { pal.muted },
-                    ));
+                // While something runs, the operations panel shows the details.
+                if let Some((msg, err)) = message {
+                    let color = if *err { ui.visuals().error_fg_color } else { pal.muted };
+                    ui.add(egui::Label::new(small(msg.clone(), color)).truncate());
                 }
             });
         });
@@ -11750,16 +11759,29 @@ impl eframe::App for App {
                 .show_separator_line(seps)
                 .show(ui, |ui| self.toolbar(ui));
         }
-        egui::Panel::bottom("status")
-            .frame(bar(on_glass(if tiled { pal.chrome } else { pal.tabbar }), 12, 2))
-            .show_separator_line(seps)
-            .show(ui, |ui| self.status_bar(ui));
         if prefs.toolbar == theme::Edge::Bottom {
             egui::Panel::bottom("toolbar")
                 .frame(bar(on_glass(pal.chrome), if glass { 4 } else { 8 }, 7))
                 .show_separator_line(seps)
                 .show(ui, |ui| self.toolbar(ui));
         }
+        // The sidebar runs down to the bottom, and the status line starts beside
+        // it: the item count belongs to the files, not under Nearby and Settings.
+        let side = if prefs.sidebar == theme::Side::Left {
+            egui::Panel::left("sidebar")
+        } else {
+            egui::Panel::right("sidebar")
+        };
+        side.resizable(true)
+            .default_size(212.0)
+            .size_range(150.0..=360.0)
+            .frame(bar(on_glass(pal.sidebar), if glass { 2 } else { 8 }, 6))
+            .show_separator_line(seps && !sheet)
+            .show(ui, |ui| self.sidebar(ui));
+        egui::Panel::bottom("status")
+            .frame(bar(on_glass(if tiled { pal.chrome } else { pal.tabbar }), 12, 2))
+            .show_separator_line(seps)
+            .show(ui, |ui| self.status_bar(ui));
         if self.show_term {
             egui::Panel::bottom("terminal")
                 .resizable(true)
@@ -11789,17 +11811,6 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .show(ui, |ui| self.fkey_bar(ui));
         }
-        let side = if prefs.sidebar == theme::Side::Left {
-            egui::Panel::left("sidebar")
-        } else {
-            egui::Panel::right("sidebar")
-        };
-        side.resizable(true)
-            .default_size(212.0)
-            .size_range(150.0..=360.0)
-            .frame(bar(on_glass(pal.sidebar), if glass { 2 } else { 8 }, 6))
-            .show_separator_line(seps && !sheet)
-            .show(ui, |ui| self.sidebar(ui));
         if self.show_preview {
             let under = ui.painter().add(egui::Shape::Noop);
             let pane = if glass { egui::Frame::new().outer_margin(egui::Margin::same(half)) } else { bar(pal.chrome, 0, 0) };
