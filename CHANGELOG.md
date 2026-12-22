@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.38
+- The item count and what you have selected now sit under the files, apart from Nearby and Settings, which stay at the bottom of the sidebar
+- In a narrow window, messages at the bottom are shortened instead of covering the item count
+- The selection mode hint no longer covers the buttons above the files
+
 ## 0.17.37
 - Settings has a Search page: it shows how far the list of file names is, a checkmark when it is ready, and what CircleBack is doing with it
 
