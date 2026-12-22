@@ -597,15 +597,17 @@ impl Job {
     /// Read the details of `items` on several threads and send what is still
     /// there and fits.
     fn send(&self, items: &[Candidate]) {
-        const PART: usize = 128;
+        // Reading a folder once beats asking for its files one by one when most
+        // of them are candidates. Then a folder is not split between threads.
+        let whole = cfg!(windows) && self.filter.needs_details();
+        let parts = parts(items, whole);
         let at = AtomicUsize::new(0);
         let work = || {
             while !self.over() {
-                let k = at.fetch_add(PART, Relaxed);
-                let Some(part) = items.get(k..(k + PART).min(items.len())).filter(|p| !p.is_empty()) else { return };
+                let Some(&part) = parts.get(at.fetch_add(1, Relaxed)) else { return };
                 let mut out = Vec::new();
-                for same in part.chunk_by(|a, b| a.path.parent() == b.path.parent()) {
-                    entries(same, &mut out);
+                for same in part.chunk_by(same_folder) {
+                    entries(same, whole, &mut out);
                 }
                 out.retain(|e| {
                     (self.show_hidden || !e.hidden) && self.filter.matches(e) && self.sent.lock().unwrap().insert(path_hash(&e.path))
@@ -620,7 +622,7 @@ impl Job {
                 }
             }
         };
-        let n = index::threads().min(items.len().div_ceil(PART));
+        let n = index::threads().min(parts.len());
         if n <= 1 {
             return work();
         }
@@ -639,11 +641,31 @@ fn path_hash(p: &Path) -> u64 {
     h.finish()
 }
 
+fn same_folder(a: &Candidate, b: &Candidate) -> bool {
+    a.path.parent() == b.path.parent()
+}
+
+/// `items` in portions for the threads; with `whole`, neighbours from one
+/// folder stay together.
+fn parts(items: &[Candidate], whole: bool) -> Vec<&[Candidate]> {
+    const PART: usize = 128;
+    if !whole {
+        return items.chunks(PART).collect();
+    }
+    let (mut out, mut from, mut to) = (Vec::new(), 0, 0);
+    for same in items.chunk_by(same_folder) {
+        to += same.len();
+        if to - from >= PART || to == items.len() {
+            out.push(&items[from..to]);
+            from = to;
+        }
+    }
+    out
+}
+
 /// The full entries of items in one folder.
-fn entries(items: &[Candidate], out: &mut Vec<Entry>) {
-    // On Windows a folder's listing has every file's details for free, while
-    // asking for one file means opening it.
-    if cfg!(windows) && items.len() >= 16 {
+fn entries(items: &[Candidate], whole: bool, out: &mut Vec<Entry>) {
+    if whole && items.len() > 1 {
         if let Some(Ok(list)) = items[0].path.parent().map(fs::list_dir) {
             let want: HashSet<&Path> = items.iter().map(|c| c.path.as_path()).collect();
             out.extend(list.into_iter().filter(|e| want.contains(e.path.as_path())));
@@ -651,7 +673,7 @@ fn entries(items: &[Candidate], out: &mut Vec<Entry>) {
         }
     }
     out.extend(items.iter().filter_map(|c| {
-        let mut e = fs::entry_of(&c.path).or_else(|| {
+        let mut e = fs::entry_listed(&c.path).or_else(|| {
             // A link to something that is gone is still there itself.
             std::fs::symlink_metadata(&c.path).ok()?;
             Some(Entry { path: c.path.clone(), ..Entry::default() })
@@ -781,6 +803,20 @@ mod tests {
         let mut v: Vec<String> = rx.try_iter().flatten().map(|e| e.name).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn portions_keep_folders_together() {
+        let c = |p: String| Candidate { path: p.into(), name: String::new(), hidden: false };
+        let mut items: Vec<Candidate> = (0..300).map(|i| c(format!("/big/{i}"))).collect();
+        items.extend((0..200).map(|i| c(format!("/small{i}/x"))));
+        for whole in [true, false] {
+            assert_eq!(parts(&items, whole).iter().map(|p| p.len()).sum::<usize>(), items.len());
+        }
+        let p = parts(&items, true);
+        assert_eq!(p[0].len(), 300);
+        assert_eq!(p.len(), 3);
+        assert!(parts(&[], true).is_empty());
     }
 
     #[test]

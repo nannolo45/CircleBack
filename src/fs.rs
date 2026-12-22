@@ -105,6 +105,63 @@ pub fn entry_of(path: &Path) -> Option<Entry> {
     })
 }
 
+/// Like `entry_of`, but from the folder's own records: opening every file
+/// just to learn its size is slow on Windows (virus scanners look at each).
+#[cfg(windows)]
+pub fn entry_listed(path: &Path) -> Option<Entry> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::time::{Duration, UNIX_EPOCH};
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::Storage::FileSystem::{
+        FIND_FIRST_EX_FLAGS, FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, WIN32_FIND_DATAW,
+    };
+    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+    const DIRECTORY: u32 = 0x10;
+    const REPARSE: u32 = 0x400;
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut d = WIN32_FIND_DATAW::default();
+    let found = unsafe {
+        FindFirstFileExW(
+            windows::core::PCWSTR(w.as_ptr()),
+            FindExInfoBasic,
+            &mut d as *mut _ as *mut _,
+            FindExSearchNameMatch,
+            None,
+            FIND_FIRST_EX_FLAGS(0),
+        )
+    };
+    // Links are followed, and very long paths need the standard library.
+    let Ok(h) = found else { return entry_of(path) };
+    unsafe {
+        let _ = FindClose(h);
+    }
+    if d.dwFileAttributes & REPARSE != 0 {
+        return entry_of(path);
+    }
+    let time = |t: FILETIME| {
+        // 100 ns steps since 1601.
+        let since = ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64).checked_sub(116_444_736_000_000_000)?;
+        Some(UNIX_EPOCH + Duration::from_nanos(since.checked_mul(100)?))
+    };
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let is_dir = d.dwFileAttributes & DIRECTORY != 0;
+    Some(Entry {
+        name_lower: name.to_lowercase(),
+        name,
+        path: path.to_path_buf(),
+        is_dir,
+        size: if is_dir { 0 } else { (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64 },
+        modified: time(d.ftLastWriteTime),
+        created: time(d.ftCreationTime),
+        hidden: d.dwFileAttributes & HIDDEN_OR_SYSTEM != 0,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn entry_listed(path: &Path) -> Option<Entry> {
+    entry_of(path)
+}
+
 pub fn list_dir(path: &Path) -> io::Result<Vec<Entry>> {
     list_dir_at(path, true)
 }
