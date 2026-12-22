@@ -1,5 +1,6 @@
-//! The CircleBack mark (a folder with a "go into" chevron), drawn in the
-//! style of the current design and in its accent color.
+//! The CircleBack mark: a folder that is also a speech bubble, with a return
+//! arrow ("let's circle back"). Glass gets its own lit, frosted version; every
+//! design colors it with its accent.
 //!
 //! One description of the shapes feeds three outputs: the egui painter (title
 //! bar), a small anti-aliased rasterizer (window and taskbar icon) and SVG (the
@@ -14,59 +15,60 @@ use egui::{Color32, Rect, Stroke, vec2};
 enum Prim {
     /// x0, y0, x1, y1, corner radius.
     Rect([f32; 4], f32, Color32),
+    /// A see-through white rectangle (Glass sheen): x0, y0, x1, y1, radius, opacity.
+    Sheen([f32; 4], f32, f32),
+    /// A filled convex polygon.
+    Poly(Vec<[f32; 2]>, Color32),
     /// A polyline with round joins and caps.
     Line(Vec<[f32; 2]>, f32, Color32),
 }
 
-/// The shapes of the mark for a design and accent, back to front.
+/// The "let's circle back" arrow: up the right, round the corner, then left
+/// into an arrowhead. Returns the shaft and the head.
+fn return_arrow(w: f32, ink: Color32) -> [Prim; 2] {
+    let (cx, cy, r) = (34.0f32, 36.0f32, 9.0f32);
+    let mut shaft = vec![[43.0, 40.5]];
+    for k in 0..=12 {
+        let t = std::f32::consts::FRAC_PI_2 * k as f32 / 12.0;
+        shaft.push([cx + r * t.cos(), cy - r * t.sin()]);
+    }
+    shaft.push([21.0, 27.0]);
+    [Prim::Line(shaft, w, ink), Prim::Line(vec![[26.0, 19.5], [18.5, 27.0], [26.0, 34.5]], w, ink)]
+}
+
+/// The shapes of the mark for a design and accent, back to front: a folder
+/// that is also a speech bubble, with a return arrow ("let's circle back").
 fn prims(look: Look, accent: Color32) -> Vec<Prim> {
     let shade = |c: Color32, f: f32| {
         Color32::from_rgb((c.r() as f32 * f) as u8, (c.g() as f32 * f) as u8, (c.b() as f32 * f) as u8)
     };
     let back = shade(accent, 0.72);
-    let mix = |c: Color32, t: f32| c.lerp_to_gamma(Color32::WHITE, t);
     let ink = on_color(accent);
-    let chevron = |w: f32| Prim::Line(vec![[27.0, 27.0], [36.0, 36.0], [27.0, 45.0]], w, ink);
-    match look {
-        // Two-tone folder with soft corners, as in the original icon.
-        Look::Classic => vec![
-            Prim::Rect([4.0, 10.0, 27.0, 30.0], 5.0, back),
-            Prim::Rect([4.0, 16.0, 60.0, 55.0], 5.0, back),
-            Prim::Rect([4.0, 18.0, 60.0, 55.0], 5.0, accent),
-            chevron(6.0),
-        ],
-        // International style: a white sheet, square corners, one flat
-        // color and a heavy black rule.
-        Look::Swiss => vec![
-            Prim::Rect([2.0, 2.0, 62.0, 62.0], 2.0, Color32::WHITE),
-            Prim::Rect([10.0, 13.0, 27.0, 22.0], 0.0, accent),
-            Prim::Rect([10.0, 18.0, 54.0, 46.0], 0.0, accent),
-            Prim::Rect([10.0, 49.0, 54.0, 53.0], 0.0, Color32::from_rgb(0x11, 0x11, 0x11)),
-            Prim::Line(vec![[27.0, 25.0], [34.5, 32.0], [27.0, 39.0]], 5.0, ink),
-        ],
-        // Windows 11: generous rounding, a lighter front sheet, thinner stroke.
-        Look::Fluent => vec![
-            Prim::Rect([4.0, 9.0, 28.0, 30.0], 8.0, back),
-            Prim::Rect([4.0, 15.0, 60.0, 56.0], 8.0, back),
-            Prim::Rect([4.0, 20.0, 60.0, 56.0], 8.0, accent),
-            Prim::Line(vec![[28.0, 29.5], [35.5, 37.5], [28.0, 45.5]], 4.5, ink),
-        ],
-        // Glass: rounded, with light along the top of the front sheet.
-        Look::Glass => vec![
-            Prim::Rect([4.0, 9.0, 28.0, 30.0], 7.0, back),
-            Prim::Rect([4.0, 15.0, 60.0, 56.0], 9.0, back),
-            Prim::Rect([4.0, 19.0, 60.0, 56.0], 9.0, mix(accent, 0.55)),
-            Prim::Rect([4.0, 21.0, 60.0, 56.0], 9.0, accent),
-            Prim::Line(vec![[28.0, 30.5], [35.5, 38.5], [28.0, 46.5]], 5.0, ink),
-        ],
-        // Bento: the folder sits on its own dark tile, like every panel.
-        Look::Bento => vec![
-            Prim::Rect([1.0, 1.0, 63.0, 63.0], 15.0, Color32::from_rgb(0x1b, 0x1d, 0x1b)),
-            Prim::Rect([12.0, 16.0, 29.0, 30.0], 4.0, back),
-            Prim::Rect([12.0, 20.0, 52.0, 49.0], 4.0, back),
-            Prim::Rect([12.0, 23.0, 52.0, 49.0], 4.0, accent),
-            Prim::Line(vec![[29.0, 30.0], [35.0, 36.0], [29.0, 42.0]], 5.0, ink),
-        ],
+    let tail = Prim::Poly(vec![[15.0, 46.0], [29.0, 46.0], [15.0, 59.0]], accent);
+    let [shaft, head] = return_arrow(5.5, ink);
+    if look == Look::Glass {
+        // Glass: rounder, a lit top edge and a faint sheen on the upper half.
+        // Kept mostly opaque so it reads on any wallpaper or taskbar.
+        let lit = accent.lerp_to_gamma(Color32::WHITE, 0.5);
+        vec![
+            Prim::Rect([4.0, 5.0, 29.0, 22.0], 7.0, back),
+            Prim::Rect([4.0, 11.0, 60.0, 22.0], 7.0, back),
+            Prim::Rect([4.0, 14.0, 60.0, 50.0], 9.0, lit),
+            tail,
+            Prim::Rect([4.0, 16.0, 60.0, 50.0], 9.0, accent),
+            Prim::Sheen([7.0, 17.5, 57.0, 31.0], 7.0, 0.18),
+            shaft,
+            head,
+        ]
+    } else {
+        vec![
+            Prim::Rect([4.0, 6.0, 29.0, 21.0], 5.0, back),
+            Prim::Rect([4.0, 12.0, 60.0, 21.0], 5.0, back),
+            tail,
+            Prim::Rect([4.0, 15.0, 60.0, 50.0], 5.0, accent),
+            shaft,
+            head,
+        ]
     }
 }
 
@@ -80,6 +82,12 @@ pub fn paint(p: &egui::Painter, r: Rect, look: Look, accent: Color32) {
         match prim {
             Prim::Rect([x0, y0, x1, y1], rad, c) => {
                 p.rect_filled(Rect::from_min_max(pt(x0, y0), pt(x1, y1)), rad * s, c);
+            }
+            Prim::Sheen([x0, y0, x1, y1], rad, op) => {
+                p.rect_filled(Rect::from_min_max(pt(x0, y0), pt(x1, y1)), rad * s, Color32::from_white_alpha((op * 255.0) as u8));
+            }
+            Prim::Poly(pts, c) => {
+                p.add(egui::Shape::convex_polygon(pts.iter().map(|q| pt(q[0], q[1])).collect(), c, Stroke::NONE));
             }
             Prim::Line(pts, w, c) => {
                 let pts: Vec<_> = pts.iter().map(|q| pt(q[0], q[1])).collect();
@@ -95,7 +103,7 @@ pub fn paint(p: &egui::Painter, r: Rect, look: Look, accent: Color32) {
 /// Signed distance from (x, y) to a primitive (negative inside).
 fn dist(prim: &Prim, x: f32, y: f32) -> f32 {
     match prim {
-        Prim::Rect([x0, y0, x1, y1], rad, _) => {
+        Prim::Rect([x0, y0, x1, y1], rad, _) | Prim::Sheen([x0, y0, x1, y1], rad, _) => {
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             let (hx, hy) = ((x1 - x0) / 2.0 - rad, (y1 - y0) / 2.0 - rad);
             let (qx, qy) = ((x - cx).abs() - hx, (y - cy).abs() - hy);
@@ -111,6 +119,20 @@ fn dist(prim: &Prim, x: f32, y: f32) -> f32 {
                 d = d.min(((x - ax - t * dx).powi(2) + (y - ay - t * dy).powi(2)).sqrt());
             }
             d - w / 2.0
+        }
+        Prim::Poly(pts, _) => {
+            // Inside when on the same side of every edge (convex polygon).
+            let mut sign = 0.0f32;
+            for k in 0..pts.len() {
+                let ([ax, ay], [bx, by]) = (pts[k], pts[(k + 1) % pts.len()]);
+                let c = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+                if sign == 0.0 {
+                    sign = c.signum();
+                } else if c * sign < 0.0 {
+                    return 1.0;
+                }
+            }
+            -1.0
         }
     }
 }
@@ -132,10 +154,14 @@ pub fn rgba(look: Look, accent: Color32, size: u32) -> Vec<u8> {
                     let mut c = [0f32; 4];
                     for prim in &prims {
                         if dist(prim, x, y) <= 0.0 {
-                            let col = match prim {
-                                Prim::Rect(.., col) | Prim::Line(.., col) => *col,
+                            let (col, op) = match prim {
+                                Prim::Rect(.., col) | Prim::Poly(.., col) | Prim::Line(.., col) => (*col, 1.0),
+                                Prim::Sheen(.., op) => (Color32::WHITE, *op),
                             };
-                            c = [col.r() as f32, col.g() as f32, col.b() as f32, 255.0];
+                            let src = [col.r() as f32, col.g() as f32, col.b() as f32, 255.0];
+                            for k in 0..4 {
+                                c[k] = c[k] * (1.0 - op) + src[k] * op;
+                            }
                         }
                     }
                     for k in 0..4 {
@@ -171,6 +197,15 @@ pub fn svg(look: Look, accent: Color32) -> String {
                 y1 - y0,
                 hex(c)
             ),
+            Prim::Sheen([x0, y0, x1, y1], rad, op) => s += &format!(
+                "  <rect x=\"{x0}\" y=\"{y0}\" width=\"{}\" height=\"{}\" rx=\"{rad}\" fill=\"#ffffff\" fill-opacity=\"{op}\"/>\n",
+                x1 - x0,
+                y1 - y0
+            ),
+            Prim::Poly(pts, c) => {
+                let d: Vec<String> = pts.iter().map(|q| format!("{},{}", q[0], q[1])).collect();
+                s += &format!("  <polygon points=\"{}\" fill=\"{}\"/>\n", d.join(" "), hex(c));
+            }
             Prim::Line(pts, w, c) => {
                 let d: Vec<String> = pts.iter().map(|q| format!("{} {}", q[0], q[1])).collect();
                 s += &format!(
