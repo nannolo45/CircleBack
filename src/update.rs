@@ -96,6 +96,8 @@ pub struct Updater {
     /// Show the "new version" window (set when an automatic check finds
     /// one, or when a background download is ready).
     pub prompt: bool,
+    /// Start the new version when this window has closed.
+    restart_on_exit: bool,
     /// The last check was automatic (it may open the window).
     auto: bool,
     tx: Sender<Msg>,
@@ -115,6 +117,7 @@ impl Updater {
             last_check,
             dismissed: None,
             prompt: false,
+            restart_on_exit: false,
             auto: false,
             tx,
             rx,
@@ -126,16 +129,26 @@ impl Updater {
     /// For screenshots: CIRCLEBACK_FAKE_UPDATE=<version> shows the update
     /// window for that version with the built-in notes, without asking GitHub.
     fn fake(&mut self) -> bool {
+        // "<version>:installed" shows the state after dnf (Restart button).
         let Ok(v) = std::env::var("CIRCLEBACK_FAKE_UPDATE") else { return false };
+        let (v, installed) = match v.strip_suffix(":installed") {
+            Some(v) => (v.to_owned(), true),
+            None => (v, false),
+        };
         let notes = changelog_between(CHANGELOG, "0.17.26", env!("CARGO_PKG_VERSION"));
-        self.state = State::Available(Release {
+        let rel = Release {
             tag: format!("v{v}"),
             page: RELEASES_URL.to_owned(),
             notes,
             asset: Some(Asset { name: String::new(), url: String::new(), size: 0, sha256: None }),
             version: v,
-        });
-        self.prompt = true;
+        };
+        if installed {
+            self.state = State::Installed(rel);
+        } else {
+            self.state = State::Available(rel);
+            self.prompt = true;
+        }
         true
     }
 
@@ -249,8 +262,16 @@ impl Updater {
             State::Downloading { rel, got, .. } => {
                 self.state = State::Downloading { rel, got, then_install: true };
             }
+            // Linux, after dnf: close (so tabs and settings are saved), then
+            // on_exit starts the new version.
+            State::Installed(_) => self.restart_on_exit = true,
             _ => {}
         }
+    }
+
+    /// The window should close now to restart into the new version.
+    pub fn wants_restart(&self) -> bool {
+        self.restart_on_exit
     }
 
     /// Hides the offer in the status bar until CircleBack starts again.
@@ -322,7 +343,7 @@ impl Updater {
     pub fn install_now(&mut self) {
         let State::Ready { rel, file } = self.state.clone() else {
             if let State::Installed(_) = self.state {
-                restart();
+                self.restart_on_exit = true;
             }
             return;
         };
@@ -342,6 +363,10 @@ impl Updater {
     /// quietly, without starting CircleBack again.
     pub fn on_exit(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if self.restart_on_exit {
+            restart();
+            return;
+        }
         if !cfg!(windows) {
             return;
         }
@@ -745,16 +770,17 @@ fn run_installer(file: &Path, on_close: bool) -> Result<(), String> {
     }
 }
 
-/// Starts the (now updated) CircleBack and ends this one.
+/// Starts the (now updated) CircleBack; this one is closing.
 fn restart() {
-    if let Ok(exe) = std::env::current_exe() {
-        // On Linux the old file was replaced, so current_exe may end in
-        // " (deleted)": start the path again.
-        let s = exe.to_string_lossy().replace(" (deleted)", "");
-        if Command::new(s).spawn().is_ok() {
-            std::process::exit(0);
-        }
-    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let _ = Command::new(restart_path(&exe)).stdin(Stdio::null()).spawn();
+}
+
+/// On Linux the running file was replaced, so its path reads
+/// "/usr/bin/circleback (deleted)": start the path itself again.
+fn restart_path(exe: &Path) -> PathBuf {
+    let s = exe.to_string_lossy();
+    PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
 }
 
 #[cfg(test)]
@@ -803,6 +829,16 @@ mod tests {
         assert!(changelog_between(text, "0.17.30", "0.17.30").is_empty());
         // The built-in changelog parses and has this version.
         assert!(changelog_between(CHANGELOG, "0.17.0", env!("CARGO_PKG_VERSION")).iter().any(|n| n.version == env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn restart_after_replace() {
+        assert_eq!(restart_path(Path::new("/usr/bin/circleback (deleted)")), PathBuf::from("/usr/bin/circleback"));
+        assert_eq!(restart_path(Path::new("/usr/bin/circleback")), PathBuf::from("/usr/bin/circleback"));
+        let mut u = Updater::new(false, false, 0);
+        u.state = State::Installed(Release { version: "9.0.0".into(), tag: "v9.0.0".into(), page: String::new(), notes: vec![], asset: None });
+        u.update_now();
+        assert!(u.wants_restart());
     }
 
     #[test]

@@ -2622,7 +2622,12 @@ impl App {
                 self.updater.check(true);
                 self.settings = Some(Settings { page: SettingsPage::General, ..Settings::default() });
             }
-            Action::UpdateNow => self.updater.update_now(),
+            Action::UpdateNow => {
+                self.updater.update_now();
+                if self.updater.wants_restart() {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
             Action::OpenGuide => {
                 if let Err(e) = crate::guide::open() {
                     self.status = Some((format!("Could not open the guide: {e}"), true));
@@ -10776,6 +10781,9 @@ fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
         if let Some(l) = label {
             if ui.add(primary_button(ui, l)).clicked() {
                 up.update_now();
+                if up.wants_restart() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
         }
         if let Some(r) = up.release() {
