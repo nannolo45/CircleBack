@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="4" y="6" width="25" height="15" rx="5" fill="#218d83"/>
-  <rect x="4" y="12" width="56" height="9" rx="5" fill="#218d83"/>
-  <polygon points="15,46 29,46 15,59" fill="#2ec4b6"/>
-  <rect x="4" y="15" width="56" height="35" rx="5" fill="#2ec4b6"/>
-  <path d="M43 40.5 L43 36 L42.923004 34.825264 L42.693333 33.670628 L42.314915 32.555847 L41.794228 31.5 L41.14018 30.521147 L40.36396 29.63604 L39.47885 28.85982 L38.5 28.20577 L37.444153 27.685085 L36.32937 27.306667 L35.174736 27.076996 L34 27 L21 27" fill="none" stroke="#111311" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M26 19.5 L18.5 27 L26 34.5" fill="none" stroke="#111311" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="4" y="10" width="23" height="20" rx="5" fill="#218d83"/>
+  <rect x="4" y="16" width="56" height="39" rx="5" fill="#218d83"/>
+  <rect x="4" y="18" width="56" height="37" rx="5" fill="#2ec4b6"/>
+  <path d="M44 47 L44 42.5 L43.923004 41.325264 L43.693333 40.170628 L43.314915 39.055847 L42.794228 38 L42.14018 37.02115 L41.36396 36.13604 L40.47885 35.359818 L39.5 34.705772 L38.444153 34.185085 L37.32937 33.806667 L36.174736 33.576996 L35 33.5 L22 33.5" fill="none" stroke="#145851" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 26 L19.5 33.5 L27 41" fill="none" stroke="#145851" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

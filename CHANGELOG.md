@@ -4,6 +4,10 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.39
+- The logo is a folder again, with a thinner "circle back" arrow in a darker shade of the folder's color instead of black
+- With the Glass design, the logo is now slightly see-through
+
 ## 0.17.37
 - Settings has a Search page: it shows how far the list of file names is, a checkmark when it is ready, and what CircleBack is doing with it
 
