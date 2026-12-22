@@ -1501,6 +1501,9 @@ impl App {
             places.push((k.label().to_owned(), p));
         }
 
+        if let Some(dir) = crate::index::default_dir() {
+            crate::index::start(dir);
+        }
         let ops = Ops::new(ctx.clone());
         let mut app = Self {
             ctx: ctx.clone(),
@@ -6500,7 +6503,7 @@ impl App {
         let mut act = None;
         let Some(b) = self.global_bar.as_mut() else { return };
         if let Some(t) = b.changed {
-            if t.elapsed() >= std::time::Duration::from_millis(200) {
+            if t.elapsed() >= std::time::Duration::from_millis(80) {
                 b.changed = None;
                 let q = b.query.trim().to_owned();
                 b.search = if q.is_empty() {
@@ -12074,6 +12077,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.updater.on_exit();
+        crate::index::stop();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

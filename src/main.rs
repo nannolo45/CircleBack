@@ -19,6 +19,7 @@ mod git;
 mod gnome_search;
 mod guide;
 mod icons;
+mod index;
 mod info;
 mod install;
 mod keymap;

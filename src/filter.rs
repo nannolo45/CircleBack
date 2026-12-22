@@ -63,24 +63,35 @@ impl Filter {
     }
 
     pub fn matches(&self, e: &Entry) -> bool {
+        self.matches_name(&e.name_lower, e.is_dir)
+            && self.terms.iter().all(|t| match t {
+                Term::Size(cmp, n) => match cmp {
+                    Cmp::Lt => e.size < *n,
+                    Cmp::Le => e.size <= *n,
+                    Cmp::Gt => e.size > *n,
+                    Cmp::Ge => e.size >= *n,
+                    Cmp::Eq => e.size == *n,
+                },
+                Term::Date(from, to) => e.modified.is_some_and(|m| m >= *from && m < *to),
+                _ => true,
+            })
+    }
+
+    /// What can be told from the name alone; `matches` has the last word when
+    /// `needs_details`.
+    pub fn matches_name(&self, name_lower: &str, is_dir: bool) -> bool {
         self.terms.iter().all(|t| match t {
-            Term::Word(w) => e.name_lower.contains(w.as_str()),
-            Term::Ext(exts) => {
-                !e.is_dir && exts.iter().any(|x| ext_of(&e.name_lower) == x.as_str())
-            }
-            Term::Type(k) => type_matches(k, e),
-            Term::Size(cmp, n) => {
-                !e.is_dir
-                    && match cmp {
-                        Cmp::Lt => e.size < *n,
-                        Cmp::Le => e.size <= *n,
-                        Cmp::Gt => e.size > *n,
-                        Cmp::Ge => e.size >= *n,
-                        Cmp::Eq => e.size == *n,
-                    }
-            }
-            Term::Date(from, to) => e.modified.is_some_and(|m| m >= *from && m < *to),
+            Term::Word(w) => name_lower.contains(w.as_str()),
+            Term::Ext(exts) => !is_dir && exts.iter().any(|x| ext_of(name_lower) == x.as_str()),
+            Term::Type(k) => type_matches(k, name_lower, is_dir),
+            Term::Size(..) => !is_dir,
+            Term::Date(..) => true,
         })
+    }
+
+    /// Whether the size or date of an item matters.
+    pub fn needs_details(&self) -> bool {
+        self.terms.iter().any(|t| matches!(t, Term::Size(..) | Term::Date(..)))
     }
 }
 
@@ -235,16 +246,16 @@ const TYPES: [(&str, &[&str]); 7] = [
     ("program", &["exe", "msi", "bat", "cmd", "com", "lnk"]),
 ];
 
-fn type_matches(k: &str, e: &Entry) -> bool {
+fn type_matches(k: &str, name_lower: &str, is_dir: bool) -> bool {
     match k {
-        "folder" | "dir" => e.is_dir,
-        "file" => !e.is_dir,
+        "folder" | "dir" => is_dir,
+        "file" => !is_dir,
         _ => {
-            !e.is_dir
+            !is_dir
                 && TYPES
                     .iter()
                     .find(|(n, _)| *n == k)
-                    .is_some_and(|(_, exts)| exts.contains(&ext_of(&e.name_lower)))
+                    .is_some_and(|(_, exts)| exts.contains(&ext_of(name_lower)))
         }
     }
 }

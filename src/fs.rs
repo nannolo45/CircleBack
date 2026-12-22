@@ -180,6 +180,31 @@ fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// Just the names in a folder, with what each one is: (name, folder, link,
+/// hidden). Much cheaper than `list_dir`, for going through whole drives.
+pub fn list_names(path: &Path, mut each: impl FnMut(&std::ffi::OsStr, bool, bool, bool)) -> io::Result<()> {
+    if is_unc_server(path) {
+        for e in list_shares(path)? {
+            each(e.name.as_ref(), e.is_dir, false, e.hidden);
+        }
+        return Ok(());
+    }
+    for de in fs::read_dir(path)? {
+        let de = de?;
+        let Ok(ft) = de.file_type() else { continue };
+        // Part of the listing on Windows, an extra step elsewhere.
+        let meta = if cfg!(windows) { de.metadata().ok() } else { None };
+        if is_protected(meta.as_ref()) {
+            continue;
+        }
+        let is_dir = if ft.is_symlink() { fs::metadata(de.path()).is_ok_and(|m| m.is_dir()) } else { ft.is_dir() };
+        let name = de.file_name();
+        let hidden = is_hidden(&name.to_string_lossy(), meta.as_ref());
+        each(&name, is_dir, ft.is_symlink(), hidden);
+    }
+    Ok(())
+}
+
 /// Windows error codes a memory card, USB stick or network drive gives
 /// while it is still waking up or settling: worth trying again shortly.
 const TRANSIENT: [i32; 5] = [
@@ -313,6 +338,33 @@ pub fn quiet_drive_errors() {
         use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode};
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     }
+}
+
+/// Built-in (and USB hard) drives, by letter.
+#[cfg(windows)]
+pub fn fixed_drives() -> Vec<PathBuf> {
+    drives_where(|kind| kind == 3)
+}
+
+/// Network drives with a letter.
+#[cfg(windows)]
+pub fn remote_drives() -> Vec<PathBuf> {
+    drives_where(|kind| kind == 4)
+}
+
+#[cfg(windows)]
+fn drives_where(want: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    let mask = logical_drives();
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| format!("{}:\\", (b'A' + i) as char))
+        .filter(|root| {
+            let w: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
+            want(unsafe { GetDriveTypeW(windows::core::PCWSTR(w.as_ptr())) })
+        })
+        .map(PathBuf::from)
+        .collect()
 }
 
 fn list_drives() -> Vec<Entry> {

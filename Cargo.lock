@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "circleback"
-version = "0.17.32"
+version = "0.17.33"
 dependencies = [
  "arboard",
  "bzip2",
@@ -698,6 +698,7 @@ dependencies = [
  "egui_extras",
  "embed-resource",
  "flate2",
+ "hashbrown 0.17.2",
  "hayro",
  "httparse",
  "if-addrs",

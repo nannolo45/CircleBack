@@ -4,6 +4,10 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.33
+- Searching is much faster: CircleBack keeps a list of file and folder names, so it no longer reads the whole disk for each search
+- The list is made in the background the first time you start this version; searches already work while it is being made
+
 ## 0.17.32
 - Fedora: "Restart CircleBack" after an update now restarts into the new version (it did nothing before)
 

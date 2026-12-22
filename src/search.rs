@@ -1,18 +1,21 @@
 //! Search through all subfolders, on a background thread.
 //!
-//! Results stream in while the walk runs, so the first matches show up right
-//! away. Starting a new search (or closing it) cancels the old walk.
+//! Drives with a list of names (see `index`) are answered from it, then checked
+//! for changes; other places are read from the disk. Results stream in all the
+//! while. Starting a new search (or closing it) cancels the old one.
 
-use std::collections::VecDeque;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering::{Acquire, Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, unbounded};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::filter::Filter;
 use crate::fs::{self, Entry};
+use crate::index::{self, DIR, HIDDEN, Index, Live, Lost, Scan, Skip, Slot};
 
 pub const MAX_RESULTS: usize = 20_000;
 
@@ -127,36 +130,38 @@ pub struct Search {
 impl Search {
     /// Search under `root`.
     pub fn start(ctx: &egui::Context, root: PathBuf, query: String, show_hidden: bool) -> Self {
-        Self::start_in(ctx, root.clone(), vec![root], query, show_hidden)
+        Self::start_in(ctx, Some(root), None, query, show_hidden)
     }
 
-    /// Search everywhere: home first (where most wanted files are), then every
-    /// drive. `root` is only the label shown with the results.
+    /// Search everywhere; what is in `home` comes first among equal matches.
     pub fn start_global(ctx: &egui::Context, home: Option<PathBuf>, query: String, show_hidden: bool) -> Self {
-        let mut roots: Vec<PathBuf> = home.into_iter().collect();
-        roots.extend(global_roots());
-        Self::start_in(ctx, fs::root(), roots, query, show_hidden)
+        Self::start_in(ctx, None, home, query, show_hidden)
     }
 
-    fn start_in(
-        ctx: &egui::Context,
-        root: PathBuf,
-        roots: Vec<PathBuf>,
-        query: String,
-        show_hidden: bool,
-    ) -> Self {
+    fn start_in(ctx: &egui::Context, root: Option<PathBuf>, home: Option<PathBuf>, query: String, show_hidden: bool) -> Self {
         let (tx, rx) = unbounded::<Vec<Entry>>();
         let cancel = Arc::new(AtomicBool::new(false));
         let scanned = Arc::new(AtomicUsize::new(0));
         let filter = Filter::parse(&query);
         let words = filter.words();
-        {
-            let (cancel, scanned, ctx) = (cancel.clone(), scanned.clone(), ctx.clone());
-            std::thread::Builder::new()
-                .name("search".to_owned())
-                .spawn(move || walk(&roots, &filter, show_hidden, &cancel, &scanned, &tx, &ctx))
-                .expect("spawn search thread");
-        }
+        let job = Job {
+            root: root.clone(),
+            home,
+            filter,
+            words: words.clone(),
+            show_hidden,
+            cancel: cancel.clone(),
+            scanned: scanned.clone(),
+            tx,
+            ctx: ctx.clone(),
+            found: AtomicUsize::new(0),
+            sent: Mutex::default(),
+        };
+        std::thread::Builder::new()
+            .name("search".to_owned())
+            .spawn(move || job.run(&index::slots()))
+            .expect("spawn search thread");
+        let root = root.unwrap_or_else(fs::root);
         Self {
             root,
             query,
@@ -357,7 +362,7 @@ impl Search {
     }
 
     pub fn scanned(&self) -> usize {
-        self.scanned.load(Ordering::Relaxed)
+        self.scanned.load(Relaxed)
     }
 
     pub fn selected(&self) -> Option<&Entry> {
@@ -372,136 +377,345 @@ impl Search {
 
 impl Drop for Search {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel.store(true, Relaxed);
     }
 }
 
-/// Every drive on Windows; `/` elsewhere.
-fn global_roots() -> Vec<PathBuf> {
-    if cfg!(windows) {
-        fs::list_dir(&fs::root())
-            .map(|v| v.into_iter().map(|e| e.path).collect())
-            .unwrap_or_default()
-    } else {
+/// One search: where it looks, what it wants and where the results go.
+struct Job {
+    /// None: everywhere.
+    root: Option<PathBuf>,
+    home: Option<PathBuf>,
+    filter: Filter,
+    words: Vec<String>,
+    show_hidden: bool,
+    cancel: Arc<AtomicBool>,
+    scanned: Arc<AtomicUsize>,
+    tx: Sender<Vec<Entry>>,
+    ctx: egui::Context,
+    found: AtomicUsize,
+    /// Hashes of the paths already sent, for when a list is read twice.
+    sent: Mutex<HashSet<u64>>,
+}
+
+/// An item that fits by name, before its details are read.
+struct Candidate {
+    path: PathBuf,
+    name: String,
+    hidden: bool,
+}
+
+/// A name's verdict: does it fit as a file, as a folder, and how well as each.
+const FILE_OK: u8 = 1;
+const DIR_OK: u8 = 2;
+
+impl Job {
+    fn run(&self, slots: &[Arc<Slot>]) {
+        match &self.root {
+            Some(root) => self.one_folder(root, slots),
+            None => self.everywhere(slots),
+        }
+        self.ctx.request_repaint();
+    }
+
+    fn over(&self) -> bool {
+        self.cancel.load(Relaxed) || self.found.load(Relaxed) >= MAX_RESULTS
+    }
+
+    fn one_folder(&self, root: &Path, slots: &[Arc<Slot>]) {
+        let slot = slots.iter().filter(|s| root.starts_with(&s.root)).max_by_key(|s| s.root.as_os_str().len());
+        let left_out = slot.and_then(|slot| self.from_list(slot, root));
+        // Not in a list (yet): read the folder itself, or what the list lacks.
+        for p in left_out.unwrap_or_else(|| vec![root.to_path_buf()]) {
+            self.live(p, &Skip::default());
+        }
+    }
+
+    fn everywhere(&self, slots: &[Arc<Slot>]) {
+        // First what is known, on every drive; then what changed since.
+        let mut scans: Vec<Option<Scan>> = slots
+            .iter()
+            .map(|slot| {
+                let mut scan = Scan::new(slot.current()?, 0);
+                self.pump(&mut scan);
+                Some(scan)
+            })
+            .collect();
+        let skip = Skip::whole_disk();
+        let mut rest: Vec<PathBuf> = Vec::new();
+        for (slot, scan) in slots.iter().zip(&mut scans) {
+            if self.over() {
+                return;
+            }
+            let ready = scan.take().filter(|_| !slot.is_building());
+            let left_out = match ready.map(|s| self.finish(slot, s, &slot.root)) {
+                Some(Ok(l)) => l,
+                // No list, or one too old to repair: read along while a new
+                // one is made.
+                Some(Err(Lost)) | None => {
+                    let mut scan = Scan::new(slot.building(), 0);
+                    loop {
+                        let done = scan.live.done.load(Acquire);
+                        self.pump(&mut scan);
+                        if done || self.over() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                    scan.left_out
+                }
+            };
+            rest.extend(left_out.into_iter().filter(|p| skip.network.contains(p)));
+        }
+        // Then the places without a list: memory cards, network drives.
+        rest.extend(other_drives().into_iter().filter(|d| !slots.iter().any(|s| s.root == *d)));
+        for p in rest {
+            self.live(p, &skip);
+        }
+    }
+
+    /// Answer from the list of a drive. None when it doesn't cover `root`,
+    /// else the folders in reach that it leaves out.
+    fn from_list(&self, slot: &Arc<Slot>, root: &Path) -> Option<Vec<PathBuf>> {
+        if slot.is_building() {
+            return None;
+        }
+        let live = slot.current()?;
+        let under = live.index.read().unwrap().find(root)?;
+        let mut scan = Scan::new(live, under);
+        self.pump(&mut scan);
+        match self.finish(slot, scan, root) {
+            Ok(left_out) => Some(left_out),
+            Err(Lost) => {
+                slot.building();
+                None
+            }
+        }
+    }
+
+    /// Bring the list up to date and add what is new.
+    fn finish(&self, slot: &Arc<Slot>, mut scan: Scan, root: &Path) -> Result<Vec<PathBuf>, Lost> {
+        if self.over() {
+            return Ok(Vec::new());
+        }
+        slot.catch_up(&scan.live, root, self.show_hidden, &self.cancel, false)?;
+        // Tidied up or replaced meanwhile: go through the new one.
+        if let Some(live) = slot.current().filter(|l| !Arc::ptr_eq(l, &scan.live)) {
+            let under = live.index.read().unwrap().find(root);
+            let Some(under) = under else { return Ok(Vec::new()) };
+            scan = Scan::new(live, under);
+        }
+        self.pump(&mut scan);
+        slot.save_if_due();
+        Ok(scan.left_out)
+    }
+
+    /// Read a folder and everything in it from the disk.
+    fn live(&self, root: PathBuf, skip: &Skip) {
+        if self.over() {
+            return;
+        }
+        let live = Live::new(root);
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| live.fill(skip, &stop));
+            let mut scan = Scan::new(live.clone(), 0);
+            loop {
+                let done = live.done.load(Acquire);
+                self.pump(&mut scan);
+                if done || self.over() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            stop.store(true, Relaxed);
+        });
+    }
+
+    /// Send what fits among the items the scan has not seen yet.
+    fn pump(&self, scan: &mut Scan) {
+        let details = self.filter.needs_details();
+        // With details to check, most candidates fall away again: go in steps.
+        let step = if details { 4 * MAX_RESULTS } else { usize::MAX };
+        let live = scan.live.clone();
+        while !self.over() {
+            let ix = live.index.read().unwrap();
+            let from = scan.position();
+            let judge = |name: &[u8]| self.judge(name);
+            let (mut hits, more) =
+                scan.next(&ix, self.show_hidden, step, &judge, |v, is_dir| v & if is_dir { DIR_OK } else { FILE_OK } != 0);
+            self.scanned.fetch_add(scan.position() - from, Relaxed);
+            if !more {
+                return;
+            }
+            if !details {
+                self.best_first(&ix, scan, &mut hits);
+            }
+            let items: Vec<Candidate> = hits
+                .iter()
+                .map(|&n| Candidate {
+                    path: ix.path(n),
+                    name: String::from_utf8_lossy(ix.name_bytes(ix.name_of(n))).into_owned(),
+                    hidden: ix.flags_of(n) & HIDDEN != 0,
+                })
+                .collect();
+            drop(ix);
+            self.send(&items);
+        }
+    }
+
+    fn judge(&self, name: &[u8]) -> u8 {
+        let name = String::from_utf8_lossy(name);
+        let lower = name.to_lowercase();
+        let side = |is_dir: bool| self.filter.matches_name(&lower, is_dir).then(|| tier(&self.words, &lower, is_dir));
+        side(false).map_or(0, |t| FILE_OK | t << 2) | side(true).map_or(0, |t| DIR_OK | t << 5)
+    }
+
+    /// Order by how well items fit, your own folders first among equals, and
+    /// keep only as many as are shown.
+    fn best_first(&self, ix: &Index, scan: &Scan, hits: &mut Vec<u32>) {
+        let home = self.home.as_ref().and_then(|h| ix.find(h));
+        let mut keyed: Vec<_> = hits
+            .iter()
+            .map(|&n| {
+                let is_dir = ix.flags_of(n) & DIR != 0;
+                let v = scan.verdict(ix, n);
+                let tier = if is_dir { v >> 5 } else { v >> 2 & 7 };
+                let (depth, inside) = ix.place(n, home);
+                (tier, !inside, !is_dir, depth, ix.name_bytes(ix.name_of(n)).len(), n)
+            })
+            .collect();
+        if keyed.len() > MAX_RESULTS {
+            keyed.select_nth_unstable(MAX_RESULTS);
+            keyed.truncate(MAX_RESULTS);
+        }
+        keyed.sort_unstable();
+        hits.clear();
+        hits.extend(keyed.into_iter().map(|k| k.5));
+    }
+
+    /// Read the details of `items` on several threads and send what is still
+    /// there and fits.
+    fn send(&self, items: &[Candidate]) {
+        const PART: usize = 128;
+        let at = AtomicUsize::new(0);
+        let work = || {
+            while !self.over() {
+                let k = at.fetch_add(PART, Relaxed);
+                let Some(part) = items.get(k..(k + PART).min(items.len())).filter(|p| !p.is_empty()) else { return };
+                let mut out = Vec::new();
+                for same in part.chunk_by(|a, b| a.path.parent() == b.path.parent()) {
+                    entries(same, &mut out);
+                }
+                out.retain(|e| {
+                    (self.show_hidden || !e.hidden) && self.filter.matches(e) && self.sent.lock().unwrap().insert(path_hash(&e.path))
+                });
+                let before = self.found.fetch_add(out.len(), Relaxed);
+                out.truncate(MAX_RESULTS.saturating_sub(before));
+                if !out.is_empty() {
+                    if self.tx.send(out).is_err() {
+                        return;
+                    }
+                    self.ctx.request_repaint();
+                }
+            }
+        };
+        let n = index::threads().min(items.len().div_ceil(PART));
+        if n <= 1 {
+            return work();
+        }
+        std::thread::scope(|s| {
+            for _ in 0..n {
+                s.spawn(work);
+            }
+        });
+    }
+}
+
+fn path_hash(p: &Path) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    p.as_os_str().hash(&mut h);
+    h.finish()
+}
+
+/// The full entries of items in one folder.
+fn entries(items: &[Candidate], out: &mut Vec<Entry>) {
+    // On Windows a folder's listing has every file's details for free, while
+    // asking for one file means opening it.
+    if cfg!(windows) && items.len() >= 16 {
+        if let Some(Ok(list)) = items[0].path.parent().map(fs::list_dir) {
+            let want: HashSet<&Path> = items.iter().map(|c| c.path.as_path()).collect();
+            out.extend(list.into_iter().filter(|e| want.contains(e.path.as_path())));
+            return;
+        }
+    }
+    out.extend(items.iter().filter_map(|c| {
+        let mut e = fs::entry_of(&c.path).or_else(|| {
+            // A link to something that is gone is still there itself.
+            std::fs::symlink_metadata(&c.path).ok()?;
+            Some(Entry { path: c.path.clone(), ..Entry::default() })
+        })?;
+        e.name_lower = c.name.to_lowercase();
+        e.name = c.name.clone();
+        e.hidden |= c.hidden;
+        Some(e)
+    }));
+}
+
+/// The drives there are, network drives last (they can be slow to answer).
+fn other_drives() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let remote = fs::remote_drives();
+        let mut v: Vec<PathBuf> = fs::list_dir(&fs::root()).unwrap_or_default().into_iter().map(|e| e.path).collect();
+        v.sort_by_key(|p| remote.contains(p));
+        v
+    }
+    #[cfg(not(windows))]
+    {
         vec![PathBuf::from("/")]
     }
 }
 
-/// Folders a whole-disk search never enters: virtual file systems and
-/// places full of system files nobody searches for.
-fn skip_dir(p: &Path) -> bool {
-    if cfg!(windows) {
-        let s = p.to_string_lossy().to_lowercase();
-        s.ends_with(r":\$recycle.bin") || s.ends_with(r":\system volume information")
-    } else {
-        ["/proc", "/sys", "/dev", "/run", "/tmp", "/var/lib", "/snap"]
-            .iter()
-            .any(|x| p == Path::new(x))
-    }
-}
-
-fn walk(
-    roots: &[PathBuf],
-    filter: &Filter,
-    show_hidden: bool,
-    cancel: &AtomicBool,
-    scanned: &AtomicUsize,
-    tx: &crossbeam_channel::Sender<Vec<Entry>>,
-    ctx: &egui::Context,
-) {
-    let mut batch = Vec::new();
-    let mut last_send = Instant::now();
-    let mut found = 0usize;
-    // One breadth-first walk over every root together (home first), so a
-    // folder two levels under C:\ shows up long before the deep corners of
-    // the home folder are done. A root met inside another root is not walked twice.
-    let mut queue: VecDeque<PathBuf> = roots.iter().cloned().collect();
-    while let Some(dir) = queue.pop_front() {
-        if cancel.load(Ordering::Relaxed) {
-            return;
-        }
-        let Ok(entries) = fs::list_dir(&dir) else {
-            continue;
-        };
-        scanned.fetch_add(entries.len(), Ordering::Relaxed);
-        for e in entries {
-            if e.hidden && !show_hidden {
-                continue;
-            }
-            if e.is_dir
-                && !is_link(&e.path)
-                && !(roots.len() > 1 && (skip_dir(&e.path) || roots.contains(&e.path)))
-            {
-                queue.push_back(e.path.clone());
-            }
-            if filter.matches(&e) {
-                batch.push(e);
-                found += 1;
-            }
-        }
-        if !batch.is_empty() && last_send.elapsed() > Duration::from_millis(60) {
-            if tx.send(std::mem::take(&mut batch)).is_err() {
-                return;
-            }
-            ctx.request_repaint();
-            last_send = Instant::now();
-        }
-        if found >= MAX_RESULTS {
-            break;
-        }
-    }
-    if !batch.is_empty() {
-        let _ = tx.send(batch);
-    }
-    ctx.request_repaint();
-}
-
-/// Don't follow symlinks / junctions (they can loop).
-fn is_link(p: &Path) -> bool {
-    std::fs::symlink_metadata(p)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-}
-
 /// How well a name matches (lower is better): exact name, exact name without
 /// the extension, starts with the query, a word in the name starts with it,
-/// contains it. Then folders before files, shallow before deep, short before long.
-pub fn rank(words: &[String], e: &Entry, root: &Path) -> (u8, bool, usize, usize) {
-    let name = e.name_lower.as_str();
+/// contains it.
+fn tier(words: &[String], name: &str, is_dir: bool) -> u8 {
     let stem = match name.rfind('.') {
-        Some(i) if i > 0 && !e.is_dir => &name[..i],
+        Some(i) if i > 0 && !is_dir => &name[..i],
         _ => name,
     };
-    let tier = if words.is_empty() {
-        0
-    } else {
-        let q = words.join(" ");
-        let first = &words[0];
-        let word_start = |w: &str| {
-            name.match_indices(w).any(|(i, _)| {
-                i == 0 || !name[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric())
-            })
-        };
-        if name == q {
-            0
-        } else if stem == q {
-            1
-        } else if name.starts_with(&q) {
-            2
-        } else if name.starts_with(first.as_str()) {
-            3
-        } else if words.iter().all(|w| word_start(w)) {
-            4
-        } else {
-            5
-        }
+    let Some(first) = words.first() else { return 0 };
+    let q = words.join(" ");
+    let word_start = |w: &str| {
+        name.match_indices(w)
+            .any(|(i, _)| i == 0 || !name[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()))
     };
+    if name == q {
+        0
+    } else if stem == q {
+        1
+    } else if name.starts_with(&q) {
+        2
+    } else if name.starts_with(first.as_str()) {
+        3
+    } else if words.iter().all(|w| word_start(w)) {
+        4
+    } else {
+        5
+    }
+}
+
+/// The order of results: best name match, then folders before files, shallow
+/// before deep, short before long.
+pub fn rank(words: &[String], e: &Entry, root: &Path) -> (u8, bool, usize, usize) {
     let depth = e
         .path
         .strip_prefix(root)
         .map(|p| p.components().count())
         .unwrap_or_else(|_| e.path.components().count());
-    (tier, !e.is_dir, depth, name.chars().count())
+    (tier(words, &e.name_lower, e.is_dir), !e.is_dir, depth, e.name_lower.chars().count())
 }
 
 fn kind_group(e: &Entry) -> (u8, &'static str) {
@@ -545,6 +759,100 @@ fn date_group(t: Option<std::time::SystemTime>, now: std::time::SystemTime) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names a search in `root` finds, answered from `slots`.
+    fn names(root: Option<&Path>, slots: &[Arc<Slot>], query: &str, show_hidden: bool) -> Vec<String> {
+        let (tx, rx) = unbounded();
+        let filter = Filter::parse(query);
+        Job {
+            root: root.map(Path::to_path_buf),
+            home: None,
+            words: filter.words(),
+            filter,
+            show_hidden,
+            cancel: Default::default(),
+            scanned: Default::default(),
+            tx,
+            ctx: egui::Context::default(),
+            found: Default::default(),
+            sent: Default::default(),
+        }
+        .run(slots);
+        let mut v: Vec<String> = rx.try_iter().flatten().map(|e| e.name).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn the_list_and_the_disk_give_the_same_results() {
+        let base = std::env::temp_dir().join(format!("cb-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // As Windows writes it (no short names).
+        let base = base.canonicalize().unwrap();
+        let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+        let root = base.join("tree");
+        std::fs::create_dir_all(root.join("one/Report folder")).unwrap();
+        std::fs::create_dir_all(root.join("two")).unwrap();
+        std::fs::write(root.join("one/report.txt"), vec![0; 5000]).unwrap();
+        std::fs::write(root.join("one/Report folder/REPORT.pdf"), b"x").unwrap();
+        std::fs::write(root.join("two/other.txt"), b"x").unwrap();
+        if !cfg!(windows) {
+            std::fs::create_dir_all(root.join(".secret")).unwrap();
+            std::fs::write(root.join(".secret/report.key"), b"x").unwrap();
+        }
+        let slot = Slot::for_test(root.clone(), &base);
+        slot.wait_built();
+        let slots = [slot];
+        let same = |dir: &Path, q: &str, hidden: bool| {
+            let listed = names(Some(dir), &slots, q, hidden);
+            assert_eq!(listed, names(Some(dir), &[], q, hidden), "{q}");
+            listed
+        };
+        assert_eq!(same(&root, "report", false), ["REPORT.pdf", "Report folder", "report.txt"]);
+        assert_eq!(same(&root, "report size:>1KB", false), ["report.txt"]);
+        assert_eq!(same(&root, "type:folder", false), ["Report folder", "one", "two"]);
+        assert_eq!(same(&root.join("two"), "date:today", false), ["other.txt"]);
+        if !cfg!(windows) {
+            assert_eq!(same(&root, "key", true), ["report.key"]);
+            // Searching inside a hidden folder looks into it.
+            assert_eq!(same(&root.join(".secret"), "report", false), ["report.key"]);
+        }
+        // Changes since the list was made.
+        std::fs::remove_file(root.join("one/report.txt")).unwrap();
+        std::fs::create_dir_all(root.join("three")).unwrap();
+        std::fs::write(root.join("three/report 3.txt"), b"x").unwrap();
+        std::thread::sleep(Duration::from_millis(750));
+        assert_eq!(same(&root, "report", false), ["REPORT.pdf", "Report folder", "report 3.txt"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Times searches under CB_SEARCH_BENCH, from the disk and from a list.
+    #[test]
+    #[ignore]
+    fn search_speed() {
+        let root = PathBuf::from(std::env::var("CB_SEARCH_BENCH").expect("CB_SEARCH_BENCH=folder"));
+        let dir = std::env::temp_dir().join("cb-search-bench");
+        std::fs::create_dir_all(&dir).unwrap();
+        let time = |what: &str, slots: &[Arc<Slot>], q: &str| {
+            let t = Instant::now();
+            let n = names(Some(&root), slots, q, true).len();
+            println!("{what:12} {q:16} {n:6} results {:9.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+        };
+        let queries = ["report", "e", "ext:pdf", "zzzz-nothing", "size:>1MB"];
+        for q in queries {
+            time("disk", &[], q);
+        }
+        let slot = Slot::for_test(root.clone(), &dir);
+        let t = Instant::now();
+        let live = slot.wait_built();
+        println!("list of {} names made in {:.0} ms", live.index.read().unwrap().len(), t.elapsed().as_secs_f64() * 1000.0);
+        let slots = [slot];
+        for q in queries {
+            std::thread::sleep(Duration::from_millis(800));
+            time("list", &slots, q);
+        }
+    }
 
     fn entry(path: &str, is_dir: bool) -> Entry {
         let p = PathBuf::from(path);
