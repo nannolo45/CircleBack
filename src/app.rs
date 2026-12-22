@@ -7063,7 +7063,8 @@ impl App {
     /// an update. Waits while another question is open.
     fn update_window(&mut self, ctx: &egui::Context) {
         use crate::update::State;
-        if self.dialog.is_some() || self.ops.pending_conflict().is_some() {
+        // A device that waits for an answer comes before our own news.
+        if self.dialog.is_some() || self.ops.pending_conflict().is_some() || self.nearby_asking() {
             return;
         }
         let pal = self.pal;

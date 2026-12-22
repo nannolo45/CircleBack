@@ -94,6 +94,11 @@ impl App {
         self.nearby.win.is_some()
     }
 
+    /// A device waits for the user's answer.
+    pub(super) fn nearby_asking(&self) -> bool {
+        self.nearby.asked.is_some()
+    }
+
     pub(super) fn nearby_always(&self) -> bool {
         self.nearby.share.as_ref().is_some_and(|s| s.config().always)
     }
@@ -512,6 +517,17 @@ fn devices(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win) {
 }
 
 /// One transfer. True: the window closes, to show the files.
+fn time_left(secs: f64) -> String {
+    let m = (secs / 60.0).ceil() as u64;
+    match secs {
+        s if s < 5.0 => "A few seconds left".to_owned(),
+        s if s < 60.0 => format!("{:.0} s left", (s / 5.0).ceil() * 5.0),
+        _ if m < 60 => format!("{m} min left"),
+        _ if m < 48 * 60 => format!("{} h {} min left", m / 60, m % 60),
+        _ => "More than 2 days left".to_owned(),
+    }
+}
+
 fn transfer_row(ui: &mut Ui, pal: &Palette, s: &Share, t: &Transfer, pin: Option<&mut String>, actions: &mut Vec<Action>) -> bool {
     let mut close = false;
     let st = t.state();
@@ -546,16 +562,21 @@ fn transfer_row(ui: &mut Ui, pal: &Palette, s: &Share, t: &Transfer, pin: Option
                 }
             });
         });
+        let pace = if st == State::Running { t.pace() } else { None };
         let line = match &st {
             State::Preparing => "Reading the files\u{2026}".to_owned(),
             State::Asking => format!("Waiting for {} to accept", t.peer),
             State::Pin(false) => format!("{} asks for its PIN", t.peer),
             State::Pin(true) => "Wrong PIN, try again".to_owned(),
+            State::Running if t.untouched() && total > 0 => {
+                if t.outgoing { "Starting\u{2026}".to_owned() } else { format!("Accepted. Waiting for {} to start sending\u{2026}", t.peer) }
+            }
             State::Running => {
-                let rate = t.rate();
-                let left = if rate > 1.0 { total.saturating_sub(done) as f64 / rate } else { 0.0 };
-                let left = if left < 60.0 { format!("{left:.0} s") } else { format!("{:.0} min", left / 60.0) };
-                format!("{} of {} \u{b7} {}/s \u{b7} {left} left", fs::format_size(done), fs::format_size(total), fs::format_size(rate as u64))
+                let sizes = format!("{} of {}", fs::format_size(done), fs::format_size(total));
+                match pace {
+                    Some((rate, _)) => format!("{sizes} \u{b7} {}/s", fs::format_size(rate as u64)),
+                    None => sizes,
+                }
             }
             State::Reconnecting => "The connection broke. Trying again, it goes on where it stopped\u{2026}".to_owned(),
             State::Interrupted => format!("The connection broke. Waiting for {} to go on\u{2026}", t.peer),
@@ -570,7 +591,19 @@ fn transfer_row(ui: &mut Ui, pal: &Palette, s: &Share, t: &Transfer, pin: Option
             ui.add(egui::ProgressBar::new(f).desired_height(6.0).fill(if st == State::Running { pal.accent } else { pal.faint }));
         }
         let color = if matches!(st, State::Failed(_)) { ui.visuals().error_fg_color } else { pal.muted };
-        ui.add(egui::Label::new(small(line, color)).wrap());
+        match pace {
+            Some((_, left)) => {
+                ui.horizontal(|ui| {
+                    ui.label(small(line, color));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(time_left(left)).size(theme::TEXT_M).strong().color(pal.text));
+                    });
+                });
+            }
+            None => {
+                ui.add(egui::Label::new(small(line, color)).wrap());
+            }
+        }
         if let (State::Pin(_), Some(pin)) = (&st, pin) {
             ui.horizontal(|ui| {
                 let r = ui.add(egui::TextEdit::singleline(pin).hint_text("PIN").desired_width(90.0));
@@ -640,4 +673,18 @@ fn receiving(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win, here:
         hint.push_str(&format!(" Using port {p}, because another program has the usual one."));
     }
     super::set_hint(ui, pal, &hint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::time_left;
+
+    #[test]
+    fn time_left_in_words() {
+        let got = [0.0, 12.0, 58.0, 61.0, 3599.0, 3660.0, 1e12].map(time_left);
+        assert_eq!(
+            got,
+            ["A few seconds left", "15 s left", "60 s left", "2 min left", "1 h 0 min left", "1 h 1 min left", "More than 2 days left"]
+        );
+    }
 }
