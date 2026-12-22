@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "circleback"
-version = "0.17.35"
+version = "0.17.36"
 dependencies = [
  "arboard",
  "bzip2",
@@ -730,6 +730,7 @@ dependencies = [
  "vt100",
  "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
  "windows",
  "zbus",
  "zip",

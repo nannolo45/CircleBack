@@ -384,6 +384,9 @@ Right-click a folder and choose **Open in other pane** to send it across.
   fields, the sort order, hidden files and your open tabs. Click a view to go back to
   it. Right-click a view to rename it, delete it, or **open it at startup**. Without a
   startup view, CircleBack reopens the tabs you had last time.
+- What you open **from another app** (a download in Firefox, a folder on the desktop)
+  gets its own new tab in the CircleBack window you already have, or in the one you used
+  last. If CircleBack is closed, it starts with your tabs and adds the new one.
 
 ## 9. Right-click menus, folder colors and special folders
 
