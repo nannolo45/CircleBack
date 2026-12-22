@@ -4,6 +4,9 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.33
+- The path at the top now includes the folder or file you have selected; click the empty part of the box to copy its full path
+
 ## 0.17.32
 - Fedora: "Restart CircleBack" after an update now restarts into the new version (it did nothing before)
 
