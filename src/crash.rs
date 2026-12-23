@@ -44,7 +44,7 @@ pub fn install() {
             return;
         }
         let first = msg.lines().next().unwrap_or("").to_owned();
-        message_box(&format!("{first}\n\nDetails were saved to:\n{}", log_path().map(|p| p.display().to_string()).unwrap_or_default()));
+        message_box(&trf!("{first}\n\nDetails were saved to:\n{}", log_path().map(|p| p.display().to_string()).unwrap_or_default()));
     }));
 }
 

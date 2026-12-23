@@ -76,7 +76,7 @@ fn image(p: &Path) -> Fields {
     let mut out = Fields::new();
     if let Ok((w, h)) = image::image_dimensions(p) {
         let mp = w as f64 * h as f64 / 1e6;
-        out.push(("Dimensions", format!("{w} × {h}  ({mp:.1} MP)")));
+        out.push((tr!("Dimensions"), format!("{w} × {h}  ({mp:.1} MP)")));
     }
     let Ok(file) = std::fs::File::open(p) else { return out };
     let mut r = std::io::BufReader::new(file);
@@ -85,7 +85,7 @@ fn image(p: &Path) -> Fields {
         ex.get_field(t, exif::In::PRIMARY).map(|f| f.display_value().to_string().trim_matches('"').trim().to_owned())
     };
     if let Some(d) = raw(exif::Tag::DateTimeOriginal).or_else(|| raw(exif::Tag::DateTime)) {
-        out.push(("Taken", d));
+        out.push((tr!("Taken"), d));
     }
     let make = raw(exif::Tag::Make).unwrap_or_default();
     let model = raw(exif::Tag::Model).unwrap_or_default();
@@ -95,10 +95,10 @@ fn image(p: &Path) -> Fields {
         format!("{make} {model}")
     };
     if !camera.is_empty() {
-        out.push(("Camera", camera));
+        out.push((tr!("Camera"), camera));
     }
     if let Some(l) = raw(exif::Tag::LensModel) {
-        out.push(("Lens", l));
+        out.push((tr!("Lens"), l));
     }
     let num = |t: exif::Tag| -> Option<f64> {
         let f = ex.get_field(t, exif::In::PRIMARY)?;
@@ -122,16 +122,16 @@ fn image(p: &Path) -> Fields {
         shot.push(format!("ISO {v:.0}"));
     }
     if !shot.is_empty() {
-        out.push(("Exposure", shot.join("  ·  ")));
+        out.push((tr!("Exposure"), shot.join("  ·  ")));
     }
     if let Some(v) = num(exif::Tag::FocalLength) {
-        out.push(("Focal length", format!("{v:.0} mm")));
+        out.push((tr!("Focal length"), format!("{v:.0} mm")));
     }
     if let Some(v) = raw(exif::Tag::Flash) {
-        out.push(("Flash", v));
+        out.push((tr!("Flash"), v));
     }
     if let (Some(lat), Some(lon)) = (gps(&ex, exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef), gps(&ex, exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef)) {
-        out.push(("Location", format!("{lat:.5}, {lon:.5}")));
+        out.push((tr!("Location"), format!("{lat:.5}, {lon:.5}")));
     }
     out
 }
@@ -154,21 +154,21 @@ fn audio(p: &Path) -> Fields {
     let Ok(tf) = lofty::read_from_path(p) else { return out };
     if let Some(tag) = tf.primary_tag().or_else(|| tf.first_tag()) {
         for (k, v) in [
-            ("Title", tag.title()),
-            ("Artist", tag.artist()),
-            ("Album", tag.album()),
-            ("Genre", tag.genre()),
+            (tr!("Title"), tag.title()),
+            (tr!("Artist"), tag.artist()),
+            (tr!("Album"), tag.album()),
+            (tr!("Genre"), tag.genre()),
         ] {
             if let Some(v) = v.filter(|v| !v.trim().is_empty()) {
                 out.push((k, v.into_owned()));
             }
         }
         if let Some(d) = tag.date() {
-            out.push(("Year", d.year.to_string()));
+            out.push((tr!("Year"), d.year.to_string()));
         }
         if let Some(t) = tag.track() {
-            out.push(("Track", match tag.track_total() {
-                Some(n) => format!("{t} of {n}"),
+            out.push((tr!("Track"), match tag.track_total() {
+                Some(n) => trf!("{t} of {n}"),
                 None => t.to_string(),
             }));
         }
@@ -176,7 +176,7 @@ fn audio(p: &Path) -> Fields {
     let pr = tf.properties();
     let secs = pr.duration().as_secs();
     if secs > 0 {
-        out.push(("Length", format!("{}:{:02}", secs / 60, secs % 60)));
+        out.push((tr!("Length"), format!("{}:{:02}", secs / 60, secs % 60)));
     }
     let mut q = Vec::new();
     if let Some(b) = pr.audio_bitrate() {
@@ -187,13 +187,13 @@ fn audio(p: &Path) -> Fields {
     }
     if let Some(c) = pr.channels() {
         q.push(match c {
-            1 => "mono".to_owned(),
-            2 => "stereo".to_owned(),
-            n => format!("{n} channels"),
+            1 => tr!("mono").to_owned(),
+            2 => tr!("stereo").to_owned(),
+            n => trf!("{n} channels"),
         });
     }
     if !q.is_empty() {
-        out.push(("Quality", q.join("  ·  ")));
+        out.push((tr!("Quality"), q.join("  ·  ")));
     }
     out
 }

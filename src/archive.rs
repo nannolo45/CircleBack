@@ -122,7 +122,7 @@ pub type Progress<'a> = dyn FnMut(&str, u64) -> io::Result<()> + 'a;
 /// empty. On error `dest` may hold part of the contents.
 pub fn extract(archive: &Path, dest: &Path, progress: &mut Progress) -> io::Result<()> {
     let Some(kind) = kind(archive) else {
-        return Err(io::Error::other("not an archive CircleBack can open"));
+        return Err(io::Error::other(tr!("not an archive CircleBack can open")));
     };
     if kind == Kind::Rar {
         return rar::extract(archive, dest, progress);
@@ -173,7 +173,7 @@ pub struct Listing {
 /// all the way through, so call this off the UI thread.
 pub fn list(archive: &Path, limit: usize) -> io::Result<Listing> {
     let Some(kind) = kind(archive) else {
-        return Err(io::Error::other("not an archive CircleBack can open"));
+        return Err(io::Error::other(tr!("not an archive CircleBack can open")));
     };
     let mut l = Listing::default();
     let mut add = |name: &str, size: u64, dir: bool| {
@@ -329,7 +329,7 @@ fn extract_zip(
         let name = f.name().map(|n| n.into_owned()).unwrap_or_default();
         progress(&name, read.get())?;
         if f.encrypted() {
-            return Err(io::Error::other("this archive is protected with a password"));
+            return Err(io::Error::other(tr!("this archive is protected with a password")));
         }
         let Some(rel) = f.enclosed_name() else {
             continue;
@@ -389,7 +389,7 @@ fn zip_err(e: zip::result::ZipError) -> io::Error {
     match e {
         zip::result::ZipError::Io(e) => e,
         zip::result::ZipError::UnsupportedArchive(m) if m.contains("assword") => {
-            io::Error::other("this archive is protected with a password")
+            io::Error::other(tr!("this archive is protected with a password"))
         }
         e => io::Error::other(e.to_string()),
     }
@@ -420,7 +420,7 @@ fn extract_7z(
     r.map_err(|e| {
         let m = e.to_string();
         if m.contains("assword") {
-            io::Error::other("this archive is protected with a password")
+            io::Error::other(tr!("this archive is protected with a password"))
         } else {
             io::Error::other(m)
         }
@@ -436,14 +436,14 @@ fn safe_join(dest: &Path, rel: &Path) -> io::Result<PathBuf> {
             Component::Normal(n) => cur.push(n),
             Component::CurDir => {}
             _ => {
-                return Err(io::Error::other(format!(
+                return Err(io::Error::other(trf!(
                     "unsafe name in archive: {}",
                     rel.display()
                 )))
             }
         }
         if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(io::Error::other(format!(
+            return Err(io::Error::other(trf!(
                 "archive writes through a link: {}",
                 rel.display()
             )));
@@ -541,7 +541,9 @@ mod rar {
         })
     }
 
-    const PASSWORD: &str = "this archive is protected with a password, which CircleBack can't open yet";
+    fn password() -> &'static str {
+        tr!("this archive is protected with a password, which CircleBack can't open yet")
+    }
 
     /// What the callback saw, for turning a bare error code into a message.
     struct Ctx<'a> {
@@ -682,20 +684,20 @@ mod rar {
                 return e;
             }
             let msg = if self.ctx.password {
-                PASSWORD
+                password()
             } else if self.ctx.missing_volume {
-                "a later part of this split archive is missing"
+                tr!("a later part of this split archive is missing")
             } else {
                 match code {
-                    ffi::ERAR_MISSING_PASSWORD | ffi::ERAR_BAD_PASSWORD => PASSWORD,
-                    ffi::ERAR_BAD_DATA => "the archive is damaged (a file failed its check)",
-                    ffi::ERAR_BAD_ARCHIVE | ffi::ERAR_UNKNOWN_FORMAT => "the archive is damaged or not a RAR archive",
-                    ffi::ERAR_EOPEN => "could not open the archive",
-                    ffi::ERAR_ECREATE => "could not create a file in the destination",
-                    ffi::ERAR_EREAD => "could not read the archive",
-                    ffi::ERAR_EWRITE => "could not write a file (is the disk full?)",
-                    ffi::ERAR_NO_MEMORY => "not enough memory to unpack this archive",
-                    ffi::ERAR_EREFERENCE => "a file refers to another one that is missing",
+                    ffi::ERAR_MISSING_PASSWORD | ffi::ERAR_BAD_PASSWORD => password(),
+                    ffi::ERAR_BAD_DATA => tr!("the archive is damaged (a file failed its check)"),
+                    ffi::ERAR_BAD_ARCHIVE | ffi::ERAR_UNKNOWN_FORMAT => tr!("the archive is damaged or not a RAR archive"),
+                    ffi::ERAR_EOPEN => tr!("could not open the archive"),
+                    ffi::ERAR_ECREATE => tr!("could not create a file in the destination"),
+                    ffi::ERAR_EREAD => tr!("could not read the archive"),
+                    ffi::ERAR_EWRITE => tr!("could not write a file (is the disk full?)"),
+                    ffi::ERAR_NO_MEMORY => tr!("not enough memory to unpack this archive"),
+                    ffi::ERAR_EREFERENCE => tr!("a file refers to another one that is missing"),
                     _ => return io::Error::other(format!("RAR error {code}")),
                 }
             };
@@ -797,7 +799,7 @@ mod rar {
                     }
                     out.write_all(&buf[..n])?;
                     copied += n as u64;
-                    progress("Joining the parts", copied / 2)?;
+                    progress(tr!("Joining the parts"), copied / 2)?;
                 }
                 drop(out);
                 (path, Some(temp), total / 2)
@@ -816,7 +818,7 @@ mod rar {
             *name.borrow_mut() = e.name.clone();
             arc.report(0)?;
             if e.encrypted {
-                return Err(io::Error::other(PASSWORD));
+                return Err(io::Error::other(password()));
             }
             let out = safe_join(dest, Path::new(&e.name))?;
             if e.dir {

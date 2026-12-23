@@ -2,24 +2,25 @@
 //! CircleBack is doing with it right now.
 
 use super::*;
+use crate::i18n::Lang;
 use crate::index::{self, Doing, Status};
 
 pub(super) fn page(ui: &mut Ui, pal: &Palette) {
-    set_heading(ui, "List of file names");
+    set_heading(ui, tr!("List of file names"));
     ui.add(
         egui::Label::new(
-            "CircleBack keeps a list of the names of all files and folders on your built-in drives, \
-             so that searches answer at once. It makes the list by itself.",
+            tr!("CircleBack keeps a list of the names of all files and folders on your built-in drives, \
+             so that searches answer at once. It makes the list by itself."),
         )
         .wrap(),
     );
     ui.add_space(theme::SP_M);
     let mut busy = true;
     match index::status() {
-        None => line(ui, pal, true, "Getting ready…"),
+        None => line(ui, pal, true, tr!("Getting ready…")),
         Some(v) if v.is_empty() => {
             busy = false;
-            ui.label("None of your drives can have a list. Searches read them directly.");
+            ui.label(tr!("None of your drives can have a list. Searches read them directly."));
         }
         Some(v) => {
             busy = v.iter().any(|s| s.doing != Doing::Ready);
@@ -32,8 +33,8 @@ pub(super) fn page(ui: &mut Ui, pal: &Palette) {
     set_hint(
         ui,
         pal,
-        "Each search checks the list for changes. Memory cards, USB sticks and network drives are not in it; \
-         they are read while you search. The list stays on this computer.",
+        tr!("Each search checks the list for changes. Memory cards, USB sticks and network drives are not in it; \
+         they are read while you search. The list stays on this computer."),
     );
     // Keep the page current: often while something moves, else now and then.
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(if busy { 100 } else { 500 }));
@@ -41,23 +42,23 @@ pub(super) fn page(ui: &mut Ui, pal: &Palette) {
 
 /// The list of one drive: its state, and a bar while it is being made.
 fn drive(ui: &mut Ui, pal: &Palette, s: &Status) {
-    let name = if cfg!(windows) { fs::display_name(&s.root) } else { "This computer".to_owned() };
-    let count = format!("{} files and folders", grouped(s.names));
+    let name = if cfg!(windows) { fs::display_name(&s.root) } else { tr!("This computer").to_owned() };
+    let count = trf!("{} files and folders", grouped(s.names));
     ui.label(RichText::new(name).strong());
     match s.doing {
         Doing::Making(done) => {
-            line(ui, pal, true, &format!("Making the list… {count} so far"));
+            line(ui, pal, true, &trf!("Making the list… {count} so far"));
             let w = ui.available_width().min(460.0);
             labeled_bar(ui, pal, done, &format!("{:.0}%", done * 100.0), w, pal.accent);
-            set_hint(ui, pal, "The percentage is an estimate. You can search already; it gets fast when the list is ready.");
+            set_hint(ui, pal, tr!("The percentage is an estimate. You can search already; it gets fast when the list is ready."));
         }
-        Doing::Waiting => line(ui, pal, true, "Starting soon…"),
-        Doing::Checking => line(ui, pal, true, &format!("Ready, looking for changes…  {count}")),
-        Doing::Saving => line(ui, pal, true, &format!("Ready, saving…  {count}")),
+        Doing::Waiting => line(ui, pal, true, tr!("Starting soon…")),
+        Doing::Checking => line(ui, pal, true, &trf!("Ready, looking for changes…  {count}")),
+        Doing::Saving => line(ui, pal, true, &trf!("Ready, saving…  {count}")),
         Doing::Ready => {
-            line(ui, pal, false, &format!("Ready  ·  {count}"));
+            line(ui, pal, false, &trf!("Ready  ·  {count}"));
             if s.checked.is_some() {
-                set_hint(ui, pal, &format!("Last checked for changes: {}", fs::format_short_time(s.checked)));
+                set_hint(ui, pal, &trf!("Last checked for changes: {}", fs::format_short_time(s.checked)));
             }
         }
     }
@@ -82,7 +83,12 @@ fn grouped(n: usize) -> String {
     let mut out = String::new();
     for (i, c) in d.chars().enumerate() {
         if i > 0 && (d.len() - i) % 3 == 0 {
-            out.push(',');
+            // Not where a comma marks decimals.
+            out.push(match crate::i18n::lang() {
+                Lang::En => ',',
+                Lang::Ru => '\u{a0}',
+                _ => '.',
+            });
         }
         out.push(c);
     }

@@ -248,7 +248,7 @@ pub fn set_of(path: &Path) -> io::Result<Option<Set>> {
 }
 
 fn missing(name: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("part \u{201c}{name}\u{201d} of this split archive is missing"))
+    io::Error::new(io::ErrorKind::NotFound, trf!("part \u{201c}{name}\u{201d} of this split archive is missing"))
 }
 
 /// `dir/name`, also when its case differs (Windows tools write `.Z01`).

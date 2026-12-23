@@ -190,7 +190,7 @@ impl Preview {
                     ui.add(
                         egui::Image::new((tex.id(), egui::vec2(w, w * s.y / s.x))).corner_radius(3.0),
                     )
-                    .on_hover_text("Space shows all pages");
+                    .on_hover_text(tr!("Space shows all pages"));
                 });
                 return;
             }

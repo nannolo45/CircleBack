@@ -310,10 +310,10 @@ mod imp {
     /// the chosen command. Blocks until the menu closes.
     pub fn context_menu(hwnd: isize, paths: &[PathBuf]) -> Result<(), String> {
         let hwnd = HWND(hwnd as *mut c_void);
-        let items = Items::new(paths).ok_or("could not resolve the selected items")?;
+        let items = Items::new(paths).ok_or(tr!("could not resolve the selected items"))?;
         let cm: IContextMenu = items
             .ui_object(hwnd)
-            .ok_or("no context menu for these items")?;
+            .ok_or(tr!("no context menu for these items"))?;
         unsafe {
             let menu = CreatePopupMenu().map_err(|e| e.to_string())?;
             const FIRST: u32 = 1;
@@ -366,8 +366,8 @@ mod imp {
     /// the desktop, an email, or back into CircleBack. Blocks until dropped.
     pub fn drag_out(hwnd: isize, paths: &[PathBuf]) -> Result<(), String> {
         let hwnd = HWND(hwnd as *mut c_void);
-        let items = Items::new(paths).ok_or("could not resolve the dragged items")?;
-        let data: IDataObject = items.ui_object(hwnd).ok_or("items cannot be dragged")?;
+        let items = Items::new(paths).ok_or(tr!("could not resolve the dragged items"))?;
+        let data: IDataObject = items.ui_object(hwnd).ok_or(tr!("items cannot be dragged"))?;
         unsafe {
             SHDoDragDrop(
                 Some(hwnd),
@@ -444,7 +444,7 @@ mod imp {
                 PCWSTR::null(),
             )
         };
-        if ok.as_bool() { Ok(()) } else { Err("could not open Properties".into()) }
+        if ok.as_bool() { Ok(()) } else { Err(tr!("could not open Properties").into()) }
     }
 
     /// Where Windows really keeps Desktop, Downloads and friends (they can be
@@ -490,10 +490,10 @@ mod imp {
         None
     }
     pub fn context_menu(_hwnd: isize, _paths: &[PathBuf]) -> Result<(), String> {
-        Err("not available on this platform".into())
+        Err(tr!("not available on this platform").into())
     }
     pub fn drag_out(_hwnd: isize, _paths: &[PathBuf]) -> Result<(), String> {
-        Err("not available on this platform".into())
+        Err(tr!("not available on this platform").into())
     }
     pub fn cursor_in_window(_hwnd: isize) -> Option<(f32, f32)> {
         None
@@ -503,7 +503,7 @@ mod imp {
     }
 
     pub fn open_with(_hwnd: isize, _path: &Path) -> Result<(), String> {
-        Err("not available on this platform".into())
+        Err(tr!("not available on this platform").into())
     }
 
     /// XDG user directories (~/.config/user-dirs.dirs), else ~/Name.
@@ -569,13 +569,13 @@ impl Special {
 
     pub fn label(self) -> &'static str {
         match self {
-            Special::Home => "Home",
-            Special::Desktop => "Desktop",
-            Special::Documents => "Documents",
-            Special::Downloads => "Downloads",
-            Special::Pictures => "Pictures",
-            Special::Music => "Music",
-            Special::Videos => "Videos",
+            Special::Home => tr!("Home"),
+            Special::Desktop => tr!("Desktop"),
+            Special::Documents => tr!("Documents"),
+            Special::Downloads => tr!("Downloads"),
+            Special::Pictures => tr!("Pictures"),
+            Special::Music => tr!("Music"),
+            Special::Videos => tr!("Videos"),
         }
     }
 }
@@ -613,7 +613,7 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("no terminal found".into())
+    Err(tr!("no terminal found").into())
 }
 /// Whether `icon` returns real icons (Windows shell, or the Linux icon theme).
 pub const NATIVE_ICONS: bool = cfg!(any(windows, target_os = "linux"));

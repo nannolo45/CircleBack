@@ -189,7 +189,7 @@ pub fn is_registered() -> bool {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn enable_for(_exe: &str) -> Result<(), String> {
-    Err("not on this platform".into())
+    Err(tr!("not on this platform").into())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -198,9 +198,9 @@ pub fn is_default() -> bool {
 }
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn enable() -> Result<(), String> {
-    Err("not on this platform".into())
+    Err(tr!("not on this platform").into())
 }
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn disable() -> Result<(), String> {
-    Err("not on this platform".into())
+    Err(tr!("not on this platform").into())
 }

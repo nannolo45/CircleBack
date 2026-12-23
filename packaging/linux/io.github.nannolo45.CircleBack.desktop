@@ -2,7 +2,13 @@
 Type=Application
 Name=CircleBack
 GenericName=File Manager
+GenericName[de]=Dateiverwaltung
+GenericName[it]=Gestore file
+GenericName[ru]=Файловый менеджер
 Comment=Fast file manager with Miller columns
+Comment[de]=Schnelle Dateiverwaltung mit Miller-Spalten
+Comment[it]=Gestore file veloce con colonne Miller
+Comment[ru]=Быстрый файловый менеджер со столбцами Миллера
 Exec=circleback %f
 Icon=io.github.nannolo45.CircleBack
 Terminal=false

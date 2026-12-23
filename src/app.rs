@@ -21,7 +21,8 @@ use crate::info::{Counts, Drives};
 use crate::keymap::{self, Keymap};
 use crate::quicklook::QuickLook;
 use crate::loader::Loader;
-use crate::ops::{Op, Ops};
+use crate::i18n::LangChoice;
+use crate::ops::{Op, Ops, TRASH_NAME};
 use crate::preview::Preview;
 use crate::search::Search;
 use crate::shell;
@@ -59,7 +60,9 @@ fn platform_drives(root: &Path) -> Vec<PathBuf> {
 
 const ROW_H: f32 = 26.0;
 /// What the other file manager is called, in menus.
-const SYSTEM_FM: &str = if cfg!(windows) { "File Explorer" } else { "the system file manager" };
+fn system_fm() -> &'static str {
+    if cfg!(windows) { tr!("File Explorer") } else { tr!("the system file manager") }
+}
 const MIN_THUMB: f32 = 56.0;
 const MAX_ROW_H: f32 = 96.0;
 const MAX_THUMB: f32 = 400.0;
@@ -108,10 +111,10 @@ impl Field {
 
     fn label(self) -> &'static str {
         match self {
-            Field::Modified => "Date modified",
-            Field::Created => "Date created",
-            Field::Kind => "Type",
-            Field::Size => "Size",
+            Field::Modified => tr!("Date modified"),
+            Field::Created => tr!("Date created"),
+            Field::Kind => tr!("Type"),
+            Field::Size => tr!("Size"),
         }
     }
 
@@ -275,8 +278,8 @@ impl Sort {
             .iter()
             .map(|(k, asc)| format!("{} ({})", k.label(), k.direction(*asc)))
             .collect::<Vec<_>>()
-            .join(", then ")
-            + if self.mix_folders { ", folders mixed in" } else { "" }
+            .join(tr!(", then "))
+            + if self.mix_folders { tr!(", folders mixed in") } else { "" }
     }
 }
 
@@ -297,22 +300,22 @@ impl SortKey {
     /// How a direction reads for this key: "A to Z", "newest first"...
     fn direction(self, ascending: bool) -> &'static str {
         match (self, ascending) {
-            (SortKey::Modified | SortKey::Created, true) => "oldest first",
-            (SortKey::Modified | SortKey::Created, false) => "newest first",
-            (SortKey::Size, true) => "smallest first",
-            (SortKey::Size, false) => "largest first",
-            (_, true) => "A to Z",
-            (_, false) => "Z to A",
+            (SortKey::Modified | SortKey::Created, true) => tr!("oldest first"),
+            (SortKey::Modified | SortKey::Created, false) => tr!("newest first"),
+            (SortKey::Size, true) => tr!("smallest first"),
+            (SortKey::Size, false) => tr!("largest first"),
+            (_, true) => tr!("A to Z"),
+            (_, false) => tr!("Z to A"),
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            SortKey::Name => "Name",
-            SortKey::Modified => "Date modified",
-            SortKey::Created => "Date created",
-            SortKey::Kind => "Type",
-            SortKey::Size => "Size",
+            SortKey::Name => tr!("Name"),
+            SortKey::Modified => tr!("Date modified"),
+            SortKey::Created => tr!("Date created"),
+            SortKey::Kind => tr!("Type"),
+            SortKey::Size => tr!("Size"),
         }
     }
 }
@@ -372,6 +375,7 @@ struct Persisted {
     buttons_left: bool,
     /// Double-click or Enter on a program runs it without asking.
     run_without_asking: bool,
+    language: LangChoice,
     /// Searches open in a tab of their own.
     search_new_tab: bool,
     collapsed: Vec<String>,
@@ -417,6 +421,7 @@ impl Default for Persisted {
             custom_titlebar: true,
             buttons_left: false,
             run_without_asking: false,
+            language: LangChoice::System,
             search_new_tab: true,
             recent_dirs: Vec::new(),
             recent_files: Vec::new(),
@@ -608,50 +613,50 @@ fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, ac
             ui.add(egui::Label::new(v).wrap());
             ui.end_row();
         };
-        row(ui, "Type", pr.kind.clone());
+        row(ui, tr!("Type"), pr.kind.clone());
         if let Some(t) = &pr.link_target {
-            row(ui, "Link to", t.display().to_string());
+            row(ui, tr!("Link to"), t.display().to_string());
         }
-        row(ui, "Location", pr.path.parent().map(|d| d.display().to_string()).unwrap_or_else(|| "/".into()));
+        row(ui, tr!("Location"), pr.path.parent().map(|d| d.display().to_string()).unwrap_or_else(|| "/".into()));
         match &pr.tally {
             Some(t) => {
                 let bytes = t.bytes.load(Ordering::Relaxed);
                 let files = t.files.load(Ordering::Relaxed);
                 let folders = t.folders.load(Ordering::Relaxed);
                 let done = t.done.load(Ordering::Relaxed);
-                let n = |v: u64, one: &str, many: &str| format!("{v} {}", if v == 1 { one } else { many });
+                let folders = if folders == 1 { tr!("1 folder").to_owned() } else { trf!("{folders} folders") };
                 row(
                     ui,
-                    "Size",
-                    format!(
+                    tr!("Size"),
+                    trf!(
                         "{} ({} bytes){}",
                         fs::format_size(bytes),
                         bytes,
-                        if done { "" } else { ", counting…" }
+                        if done { "" } else { tr!(", counting…") }
                     ),
                 );
-                row(ui, "Contains", format!("{}, {}", n(files, "file", "files"), n(folders, "folder", "folders")));
+                row(ui, tr!("Contains"), format!("{}, {folders}", crate::i18n::files(files)));
             }
-            None => row(ui, "Size", format!("{} ({} bytes)", fs::format_size(pr.size), pr.size)),
+            None => row(ui, tr!("Size"), trf!("{} ({} bytes)", fs::format_size(pr.size), pr.size)),
         }
         if let Some((free, total)) = pr.free {
-            row(ui, "Free space", format!("{} of {}", fs::format_size(free), fs::format_size(total)));
+            row(ui, tr!("Free space"), trf!("{} of {}", fs::format_size(free), fs::format_size(total)));
         }
-        row(ui, "Modified", fs::format_time(pr.modified));
-        row(ui, "Accessed", fs::format_time(pr.accessed));
+        row(ui, tr!("Modified"), fs::format_time(pr.modified));
+        row(ui, tr!("Accessed"), fs::format_time(pr.accessed));
         if pr.created.is_some() {
-            row(ui, "Created", fs::format_time(pr.created));
+            row(ui, tr!("Created"), fs::format_time(pr.created));
         }
         if !pr.owner.is_empty() {
-            row(ui, "Owner", format!("{} (group {})", pr.owner, pr.group));
+            row(ui, tr!("Owner"), trf!("{} (group {})", pr.owner, pr.group));
         }
         if let Some(mode) = pr.mode {
-            ui.label(RichText::new("Permissions").color(ui.visuals().weak_text_color()));
+            ui.label(RichText::new(tr!("Permissions")).color(ui.visuals().weak_text_color()));
             ui.vertical(|ui| {
                 if !pr.is_dir {
                     // Like GNOME Files: run for whoever can read it, or for nobody.
                     let mut exec = mode & 0o111 != 0;
-                    let r = ui.add_enabled(pr.can_chmod, egui::Checkbox::new(&mut exec, "Executable as program"));
+                    let r = ui.add_enabled(pr.can_chmod, egui::Checkbox::new(&mut exec, tr!("Executable as program")));
                     if r.changed() {
                         mode_change = Some(if exec { mode | ((mode & 0o444) >> 2) | 0o100 } else { mode & !0o111 });
                     }
@@ -660,11 +665,11 @@ fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, ac
                 ui.label(RichText::new(format!("{}  ({:o})", crate::props::mode_string(mode), mode & 0o777)).monospace());
                 egui::Grid::new("perm-bits").spacing(vec2(theme::SP_M, 2.0)).show(ui, |ui| {
                     ui.label("");
-                    for h in ["Read", "Write", if pr.is_dir { "Open" } else { "Run" }] {
+                    for h in [tr!("Read"), tr!("Write"), if pr.is_dir { tr!("Open") } else { tr!("Run") }] {
                         ui.label(RichText::new(h).size(theme::TEXT_S));
                     }
                     ui.end_row();
-                    for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                    for (who, shift) in [(tr!("Owner"), 6), (tr!("Group"), 3), (tr!("Others"), 0)] {
                         ui.label(RichText::new(who).size(theme::TEXT_S));
                         for bit in [4u32, 2, 1] {
                             let mask = bit << shift;
@@ -678,7 +683,7 @@ fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, ac
                     }
                 });
                 if !pr.can_chmod {
-                    ui.label(RichText::new("Only the owner can change these.").size(theme::TEXT_S).color(ui.visuals().weak_text_color()));
+                    ui.label(RichText::new(tr!("Only the owner can change these.")).size(theme::TEXT_S).color(ui.visuals().weak_text_color()));
                 }
             });
             ui.end_row();
@@ -686,7 +691,7 @@ fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, ac
     });
     if let Some(m) = mode_change {
         if let Err(e) = pr.set_mode(m) {
-            pr.error = Some(format!("Could not change permissions: {e}"));
+            pr.error = Some(trf!("Could not change permissions: {e}"));
         }
     }
     if let Some(e) = &pr.error {
@@ -694,10 +699,10 @@ fn properties_ui(ui: &mut Ui, pr: &mut crate::props::Props, close: &mut bool, ac
     }
     ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
-        if ui.button("Copy path").clicked() {
+        if ui.button(tr!("Copy path")).clicked() {
             *act = Some(Action::CopyPath(pr.path.clone()));
         }
-        if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)) {
+        if ui.button(tr!("Close")).clicked() || ui.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)) {
             *close = true;
         }
     });
@@ -1056,7 +1061,7 @@ pub struct App {
     /// The title, action bar and files together, on screen.
     sheet: Rect,
     /// Look and font choice the loaded fonts were made for.
-    fonts_for: (Look, bool),
+    fonts_for: (Look, bool, crate::i18n::Lang),
     /// Colors for this frame (follows the system theme when set to).
     pal: Palette,
     show_preview: bool,
@@ -1071,6 +1076,7 @@ pub struct App {
     custom_titlebar: bool,
     buttons_left: bool,
     run_without_asking: bool,
+    language: LangChoice,
     applied_titlebar: bool,
     collapsed: HashSet<String>,
     focus_search: bool,
@@ -1199,16 +1205,18 @@ struct GlobalBar {
 }
 
 /// Quick filters shown as chips under the global search bar.
-const SEARCH_CHIPS: [(&str, &str); 8] = [
-    ("Folders", "type:folder"),
-    ("Files", "type:file"),
-    ("Documents", "type:doc"),
-    ("Images", "type:image"),
-    ("Music", "type:audio"),
-    ("Videos", "type:video"),
-    ("This week", "date:week"),
-    ("Over 100 MB", "size:>100MB"),
-];
+fn search_chips() -> [(&'static str, &'static str); 8] {
+    [
+    (tr!("Folders"), "type:folder"),
+    (tr!("Files"), "type:file"),
+    (tr!("Documents"), "type:doc"),
+    (tr!("Images"), "type:image"),
+    (tr!("Music"), "type:audio"),
+    (tr!("Videos"), "type:video"),
+    (tr!("This week"), "date:week"),
+    (tr!("Over 100 MB"), "size:>100MB"),
+    ]
+}
 
 /// Add `token` to a query, or take it out if it is there.
 fn toggle_token(query: &str, token: &str) -> String {
@@ -1259,6 +1267,7 @@ struct General {
     custom_titlebar: bool,
     buttons_left: bool,
     ask_to_run: bool,
+    language: LangChoice,
 }
 
 /// Things the top bar can show, in the order the user chose.
@@ -1311,25 +1320,25 @@ impl ToolItem {
 
     fn label(self) -> &'static str {
         match self {
-            ToolItem::Nav => "Back, Forward, Parent",
-            ToolItem::Path => "Path (address bar)",
-            ToolItem::NewFolder => "New folder",
-            ToolItem::Cut => "Cut",
-            ToolItem::Copy => "Copy",
-            ToolItem::Paste => "Paste",
-            ToolItem::Rename => "Rename",
-            ToolItem::Delete => "Delete",
-            ToolItem::Views => "Layouts (Columns, Details, Thumbnails)",
-            ToolItem::Sort => "Sort",
-            ToolItem::Split => "Split view",
-            ToolItem::Preview => "Preview pane",
-            ToolItem::Info => "Info panel",
-            ToolItem::Terminal => "Terminal panel",
-            ToolItem::Star => "Star",
-            ToolItem::Hidden => "Show hidden files",
-            ToolItem::Settings => "Settings",
-            ToolItem::More => "More (⋯ menu)",
-            ToolItem::Search => "Separate search box (otherwise the path box searches)",
+            ToolItem::Nav => tr!("Back, Forward, Parent"),
+            ToolItem::Path => tr!("Path (address bar)"),
+            ToolItem::NewFolder => tr!("New folder"),
+            ToolItem::Cut => tr!("Cut"),
+            ToolItem::Copy => tr!("Copy"),
+            ToolItem::Paste => tr!("Paste"),
+            ToolItem::Rename => tr!("Rename"),
+            ToolItem::Delete => tr!("Delete"),
+            ToolItem::Views => tr!("Layouts (Columns, Details, Thumbnails)"),
+            ToolItem::Sort => tr!("Sort"),
+            ToolItem::Split => tr!("Split view"),
+            ToolItem::Preview => tr!("Preview pane"),
+            ToolItem::Info => tr!("Info panel"),
+            ToolItem::Terminal => tr!("Terminal panel"),
+            ToolItem::Star => tr!("Star"),
+            ToolItem::Hidden => tr!("Show hidden files"),
+            ToolItem::Settings => tr!("Settings"),
+            ToolItem::More => tr!("More (⋯ menu)"),
+            ToolItem::Search => tr!("Separate search box (otherwise the path box searches)"),
         }
     }
 
@@ -1416,6 +1425,7 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
+        crate::i18n::set(persisted.language.lang());
         let mut looks = Look::ALL.map(LookPrefs::defaults);
         // Settings from before looks existed belong to Classic.
         looks[0].mode = persisted.theme;
@@ -1557,7 +1567,7 @@ impl App {
             looks,
             backdrop: Default::default(),
             sheet: Rect::NOTHING,
-            fonts_for: (look, prefs.theme_font),
+            fonts_for: (look, prefs.theme_font, crate::i18n::lang()),
             pal: Palette::new(true, look, &prefs),
             show_preview: persisted.show_preview,
             split: false,
@@ -1606,6 +1616,7 @@ impl App {
             custom_titlebar: persisted.custom_titlebar,
             buttons_left: persisted.buttons_left,
             run_without_asking: persisted.run_without_asking,
+            language: persisted.language,
             search_new_tab: persisted.search_new_tab,
             applied_titlebar: persisted.custom_titlebar,
             collapsed: persisted.collapsed.into_iter().collect(),
@@ -1955,7 +1966,7 @@ impl App {
             return;
         }
         if let Err(e) = open::that_detached(path) {
-            self.status = Some((format!("Could not open {}: {e}", path.display()), true));
+            self.status = Some((trf!("Could not open {}: {e}", path.display()), true));
         }
     }
 
@@ -1963,7 +1974,7 @@ impl App {
     fn extract(&mut self, archives: Vec<PathBuf>, here: bool) {
         let archives = crate::archive::one_per_set(archives);
         if archives.is_empty() {
-            self.status = Some(("Select a zip, 7z or tar archive to extract".to_owned(), true));
+            self.status = Some((tr!("Select a zip, 7z or tar archive to extract").to_owned(), true));
             return;
         }
         for archive in archives {
@@ -1978,8 +1989,8 @@ impl App {
     fn run_file(&mut self, path: &Path) {
         self.run_ok.insert(path.to_path_buf());
         match crate::props::run(path) {
-            Ok(()) => self.status = Some((format!("Started {}", fs::display_name(path)), false)),
-            Err(e) => self.status = Some((format!("Could not run {}: {e}", fs::display_name(path)), true)),
+            Ok(()) => self.status = Some((trf!("Started {}", fs::display_name(path)), false)),
+            Err(e) => self.status = Some((trf!("Could not run {}: {e}", fs::display_name(path)), true)),
         }
     }
 
@@ -2235,7 +2246,7 @@ impl App {
             Action::ApplyView(k) => self.apply_view(k, true),
             Action::SaveViewDialog => {
                 self.dialog = Some(Dialog::SaveView {
-                    name: format!("View {}", self.views.len() + 1),
+                    name: trf!("View {}", self.views.len() + 1),
                     with_folder: true,
                     startup: self.views.is_empty(),
                     focus: true,
@@ -2254,7 +2265,7 @@ impl App {
                 if let Some(v) = self.views.get(k).cloned() {
                     let with_folders = v.folder.is_some() || !v.tabs.is_empty();
                     self.views[k] = self.capture_view(v.name.clone(), with_folders);
-                    self.status = Some((format!("Updated view {}", v.name), false));
+                    self.status = Some((trf!("Updated view {}", v.name), false));
                 }
             }
             Action::DeleteView(k) => {
@@ -2303,25 +2314,25 @@ impl App {
                 if let Some(hwnd) = self.hwnd {
                     if !paths.is_empty() {
                         if let Err(e) = shell::context_menu(hwnd, &paths) {
-                            self.status = Some((format!("Menu failed: {e}"), true));
+                            self.status = Some((trf!("Menu failed: {e}"), true));
                         }
                     }
                 }
             }
             Action::OpenWith(p) => {
                 if let Err(e) = shell::open_with(self.hwnd.unwrap_or(0), &p) {
-                    self.status = Some((format!("Open with failed: {e}"), true));
+                    self.status = Some((trf!("Open with failed: {e}"), true));
                 }
             }
             Action::OpenInExplorer(p) => {
                 if let Err(e) = shell::open_in_explorer(&p) {
-                    self.status = Some((format!("Could not open {}: {e}", SYSTEM_FM), true));
+                    self.status = Some((trf!("Could not open {}: {e}", system_fm()), true));
                 }
             }
             Action::RetryDir(p) => {
                 fs::forget_drive_names();
                 self.loader.retry(&p);
-                self.status = Some((format!("Trying {} again…", fs::display_name(&p)), false));
+                self.status = Some((trf!("Trying {} again…", fs::display_name(&p)), false));
             }
             #[cfg(unix)]
             Action::RunFile(p, never_ask) => {
@@ -2333,7 +2344,7 @@ impl App {
             #[cfg(unix)]
             Action::OpenAsDocument(p) => {
                 if let Err(e) = open::that_detached(&p) {
-                    self.status = Some((format!("Could not open {}: {e}", p.display()), true));
+                    self.status = Some((trf!("Could not open {}: {e}", p.display()), true));
                 }
             }
             Action::PropertiesOfSelection => {
@@ -2347,13 +2358,13 @@ impl App {
                 }
                 #[cfg(windows)]
                 if let Err(e) = shell::properties(self.hwnd.unwrap_or(0), &p) {
-                    self.status = Some((format!("Properties failed: {e}"), true));
+                    self.status = Some((trf!("Properties failed: {e}"), true));
                 }
             }
             Action::OpenTerminal(dir) => {
                 let dir = if fs::is_drives(&dir) { home_dir().unwrap_or(dir) } else { dir };
                 if let Err(e) = shell::open_terminal(&dir) {
-                    self.status = Some((format!("Could not open a terminal: {e}"), true));
+                    self.status = Some((trf!("Could not open a terminal: {e}"), true));
                 }
             }
             Action::Compress => {
@@ -2372,7 +2383,7 @@ impl App {
                             .unwrap_or_else(|| fs::display_name(p))
                     }
                 } else {
-                    "Archive".to_owned()
+                    tr!("Archive").to_owned()
                 };
                 let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
                 self.ops.submit(Op::Compress { sources, dest });
@@ -2409,7 +2420,7 @@ impl App {
             }
             Action::NewTextFile(dir) => {
                 if !fs::is_drives(&dir) {
-                    let path = fs::unique_dest(&dir, "New Text Document.txt");
+                    let path = fs::unique_dest(&dir, tr!("New Text Document.txt"));
                     self.ops.submit(Op::NewFile { path });
                 }
             }
@@ -2476,7 +2487,7 @@ impl App {
                 self.term_focus = false;
                 let items: Vec<usize> = (0..self.ring_items.len()).filter(|&k| self.ring_items[k].0 == z).collect();
                 if items.is_empty() {
-                    self.status = Some(("Nothing to reach down there right now".to_owned(), false));
+                    self.status = Some((tr!("Nothing to reach down there right now").to_owned(), false));
                     return;
                 }
                 self.side_focus = None;
@@ -2552,7 +2563,7 @@ impl App {
                     self.folder_sorts.clear();
                 }
                 self.status = Some((
-                    if g { "Sorting now applies to all folders".to_owned() } else { "Sorting now applies to the folder in front only".to_owned() },
+                    if g { tr!("Sorting now applies to all folders").to_owned() } else { tr!("Sorting now applies to the folder in front only").to_owned() },
                     false,
                 ));
             }
@@ -2574,13 +2585,13 @@ impl App {
                     .filter(|p| seen.insert((*p).clone()))
                     .filter_map(|p| fs::entry_of(p))
                     .collect();
-                self.show_list("Recent", entries, crate::search::Grouping::Date, crate::search::ResultSort::Best);
+                self.show_list(tr!("Recent"), entries, crate::search::Grouping::Date, crate::search::ResultSort::Best);
             }
             Action::ShowStarred => {
                 let mut v: Vec<PathBuf> = self.starred.iter().cloned().collect();
                 v.sort();
                 let entries: Vec<Entry> = v.iter().filter_map(|p| fs::entry_of(p)).collect();
-                self.show_list("Starred", entries, crate::search::Grouping::Kind, crate::search::ResultSort::Name);
+                self.show_list(tr!("Starred"), entries, crate::search::Grouping::Kind, crate::search::ResultSort::Name);
             }
             Action::ToggleStar => {
                 let sel = match self.search.as_ref() {
@@ -2598,8 +2609,8 @@ impl App {
                         self.starred.remove(p);
                     }
                 }
-                let what = if sel.len() == 1 { fs::display_name(&sel[0]) } else { format!("{} items", sel.len()) };
-                self.status = Some((if star { format!("Starred {what}") } else { format!("Removed the star from {what}") }, false));
+                let what = if sel.len() == 1 { fs::display_name(&sel[0]) } else { crate::i18n::items(sel.len()) };
+                self.status = Some((if star { trf!("Starred {what}") } else { trf!("Removed the star from {what}") }, false));
             }
             Action::FocusFiles => {
                 self.term_focus = false;
@@ -2629,7 +2640,7 @@ impl App {
             }
             Action::OpenGuide => {
                 if let Err(e) = crate::guide::open() {
-                    self.status = Some((format!("Could not open the guide: {e}"), true));
+                    self.status = Some((trf!("Could not open the guide: {e}"), true));
                 }
             }
             Action::SetFilter(f) => {
@@ -2648,22 +2659,22 @@ impl App {
                 self.loader.refresh_all();
                 self.counts.clear();
                 self.drives.expire();
-                self.status = Some(("Refreshed".to_owned(), false));
+                self.status = Some((tr!("Refreshed").to_owned(), false));
             }
             Action::ColumnWidth(d) => {
                 if self.view != ViewMode::Columns {
-                    self.status = Some(("Column width: in Details, drag the edges of the column titles".to_owned(), false));
+                    self.status = Some((tr!("Column width: in Details, drag the edges of the column titles").to_owned(), false));
                     return;
                 }
                 let a = self.active;
                 let w = (self.col_width(a) + d).clamp(MIN_COL_W, MAX_COL_W).round();
                 self.set_col_w(a, Some(w));
                 self.scroll_columns_to_active = true;
-                self.status = Some((format!("Column width {w:.0} px · Ctrl+Shift+Left/Right · Ctrl+Shift+W fits the content"), false));
+                self.status = Some((trf!("Column width {w:.0} px · Ctrl+Shift+Left/Right · Ctrl+Shift+W fits the content"), false));
             }
             Action::FitColumns(all) => {
                 if self.view != ViewMode::Columns {
-                    self.status = Some(("Fit to content works in Columns view".to_owned(), false));
+                    self.status = Some((tr!("Fit to content works in Columns view").to_owned(), false));
                     return;
                 }
                 let ctx = self.ctx.clone();
@@ -2675,7 +2686,7 @@ impl App {
                 }
                 self.scroll_columns_to_active = true;
                 self.status = Some((
-                    if all { "All columns fit to their content" } else { "Column fits its content" }.to_owned(),
+                    if all { tr!("All columns fit to their content") } else { tr!("Column fits its content") }.to_owned(),
                     false,
                 ));
             }
@@ -2683,7 +2694,7 @@ impl App {
                 self.miller_w = 0.0;
                 self.col_w.clear();
                 self.field_w.clear();
-                self.status = Some(("Column widths back to automatic".to_owned(), false));
+                self.status = Some((tr!("Column widths back to automatic").to_owned(), false));
             }
             Action::ThumbSize(f) => {
                 if self.view == ViewMode::Grid {
@@ -2732,7 +2743,7 @@ impl App {
             Action::SortAll(dir) => {
                 self.sort = self.sort_for(&dir);
                 self.folder_sorts.clear();
-                self.status = Some(("Sort order applied to all folders".to_owned(), false));
+                self.status = Some((tr!("Sort order applied to all folders").to_owned(), false));
             }
             Action::Copy | Action::Cut => {
                 let cut = matches!(action, Action::Cut);
@@ -2743,7 +2754,7 @@ impl App {
                 let what = if paths.len() == 1 {
                     fs::display_name(&paths[0])
                 } else {
-                    format!("{} items", paths.len())
+                    crate::i18n::items(paths.len())
                 };
                 let mut warn = None;
                 if clipboard::SYSTEM {
@@ -2761,9 +2772,13 @@ impl App {
                 self.clipboard = Some((paths, cut));
                 self.clip_seq = clipboard::seq();
                 self.status = Some(match warn {
-                    None => (format!("{} {what}", if cut { "Cut" } else { "Copied" }), false),
+                    None => (if cut { trf!("Cut {what}") } else { trf!("Copied {what}") }, false),
                     Some(e) => (
-                        format!("{} {what} (only inside CircleBack: Windows clipboard {e})", if cut { "Cut" } else { "Copied" }),
+                        if cut {
+                            trf!("Cut {what} (only inside CircleBack: Windows clipboard {e})")
+                        } else {
+                            trf!("Copied {what} (only inside CircleBack: Windows clipboard {e})")
+                        },
                         true,
                     ),
                 });
@@ -2781,18 +2796,13 @@ impl App {
                     clipboard::read().map(|c| (c.paths, c.cut)).or_else(|| self.clipboard.clone())
                 };
                 if clip.is_none() {
-                    self.status = Some(("Nothing to paste: copy or cut files first (Ctrl+C / Ctrl+X)".to_owned(), false));
+                    self.status = Some((tr!("Nothing to paste: copy or cut files first (Ctrl+C / Ctrl+X)").to_owned(), false));
                 }
                 if let Some((paths, cut)) = clip {
-                    self.status = Some((
-                        format!(
-                            "{} {} to {}",
-                            if cut { "Moving" } else { "Pasting" },
-                            if paths.len() == 1 { fs::display_name(&paths[0]) } else { format!("{} items", paths.len()) },
-                            fs::display_name(&dir)
-                        ),
-                        false,
-                    ));
+                    let what = if paths.len() == 1 { fs::display_name(&paths[0]) } else { crate::i18n::items(paths.len()) };
+                    let to = fs::display_name(&dir);
+                    self.status =
+                        Some((if cut { trf!("Moving {what} to {to}") } else { trf!("Pasting {what} to {to}") }, false));
                     if cut {
                         self.ops.submit(Op::Move {
                             sources: paths,
@@ -2850,10 +2860,10 @@ impl App {
                 if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
                     if let Some(p) = paths.iter().find(|p| exe_dir.starts_with(p)) {
                         self.status = Some((
-                            format!(
+                            trf!(
                                 "{} holds CircleBack.exe, which is running: close CircleBack first, then delete it from File Explorer{}",
                                 fs::display_name(p),
-                                if cfg!(windows) { " (or use Settings → General → Install, then delete the download)" } else { "" }
+                                if cfg!(windows) { tr!(" (or use Settings → General → Install, then delete the download)") } else { "" }
                             ),
                             true,
                         ));
@@ -2871,7 +2881,7 @@ impl App {
                 if !fs::is_drives(&dir) {
                     self.dialog = Some(Dialog::NewFolder {
                         dir,
-                        name: "New folder".to_owned(),
+                        name: tr!("New folder").to_owned(),
                         focus: true,
                     });
                 }
@@ -2911,7 +2921,7 @@ impl App {
                 };
                 let paths = self.selection();
                 if dest == self.current_dir() {
-                    self.status = Some(("Both panes show the same folder".to_owned(), true));
+                    self.status = Some((tr!("Both panes show the same folder").to_owned(), true));
                     return;
                 }
                 if paths.is_empty()
@@ -2920,19 +2930,9 @@ impl App {
                 {
                     return;
                 }
-                self.status = Some((
-                    format!(
-                        "{} {} to {}",
-                        if mv { "Moving" } else { "Copying" },
-                        if paths.len() == 1 {
-                            fs::display_name(&paths[0])
-                        } else {
-                            format!("{} items", paths.len())
-                        },
-                        fs::display_name(&dest)
-                    ),
-                    false,
-                ));
+                let what = if paths.len() == 1 { fs::display_name(&paths[0]) } else { crate::i18n::items(paths.len()) };
+                let to = fs::display_name(&dest);
+                self.status = Some((if mv { trf!("Moving {what} to {to}") } else { trf!("Copying {what} to {to}") }, false));
                 self.ops.submit(if mv {
                     Op::Move {
                         sources: paths,
@@ -2976,7 +2976,7 @@ impl App {
             }
             Action::Undo => match self.undo_stack.pop() {
                 Some(u) => self.start_undo(u),
-                None => self.status = Some(("Nothing to undo".to_owned(), false)),
+                None => self.status = Some((tr!("Nothing to undo").to_owned(), false)),
             },
             Action::SortByRules => self.sort_by_rules(),
             Action::UndoAutoSort => self.undo_auto_sort(),
@@ -2999,9 +2999,9 @@ impl App {
                 self.selection_mode = !self.selection_mode;
                 self.status = Some((
                     if self.selection_mode {
-                        "Selection mode: arrows move, Space selects, Esc ends".to_owned()
+                        tr!("Selection mode: arrows move, Space selects, Esc ends").to_owned()
                     } else {
-                        "Selection mode off".to_owned()
+                        tr!("Selection mode off").to_owned()
                     },
                     false,
                 ));
@@ -3031,7 +3031,7 @@ impl App {
                 }
                 c.marked.extend(hits);
                 self.columns.truncate(a + 1);
-                self.status = Some((format!("{n} item(s) match {pattern}"), false));
+                self.status = Some((trf!("{n} item(s) match {pattern}"), false));
             }
             Action::InvertSelection => {
                 let a = self.active;
@@ -3083,7 +3083,7 @@ impl App {
                     let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
                     self.copy_text = Some(text.join("\n"));
                     self.status = Some((
-                        if paths.len() == 1 { "Path copied".to_owned() } else { format!("{} paths copied", paths.len()) },
+                        if paths.len() == 1 { tr!("Path copied").to_owned() } else { trf!("{} paths copied", paths.len()) },
                         false,
                     ));
                 }
@@ -3295,7 +3295,7 @@ impl App {
             }
         }
         self.scroll_columns_to_active = true;
-        self.status = Some((format!("View: {}", v.name), false));
+        self.status = Some((trf!("View: {}", v.name), false));
     }
 
     // ------------------------------------------------------------------
@@ -3545,7 +3545,7 @@ impl App {
                     painter.rect_filled(cr, 4.0, pal.hover);
                 }
                 paint_glyph(&painter, cr.shrink(4.0), Glyph::Close, if c.hovered() { pal.text } else { pal.muted });
-                if c.on_hover_text(format!("Close tab ({})", self.keymap.label(keymap::Command::CloseTab))).clicked() {
+                if c.on_hover_text(trf!("Close tab ({})", self.keymap.label(keymap::Command::CloseTab))).clicked() {
                     closing = true;
                 }
             }
@@ -3565,7 +3565,7 @@ impl App {
             painter.rect_filled(pr, pal.pill(6.0, pr.height()), pal.hover);
         }
         paint_glyph(&painter, pr.shrink(7.0), Glyph::Plus, pal.muted);
-        if plus.on_hover_text(format!("New tab ({})", self.keymap.label(keymap::Command::NewTab))).clicked() {
+        if plus.on_hover_text(trf!("New tab ({})", self.keymap.label(keymap::Command::NewTab))).clicked() {
             self.actions.push(Action::NewTab(self.current_dir()));
         }
 
@@ -3586,16 +3586,16 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let mut buttons = vec![
-            (Glyph::Minimize, "Minimize"),
+            (Glyph::Minimize, tr!("Minimize")),
             (
                 if maximized {
                     Glyph::Restore
                 } else {
                     Glyph::Maximize
                 },
-                if maximized { "Restore" } else { "Maximize" },
+                if maximized { tr!("Restore") } else { tr!("Maximize") },
             ),
-            (Glyph::Close, "Close"),
+            (Glyph::Close, tr!("Close")),
         ];
         // On the left, close comes first (the outer corner), as on GNOME and macOS.
         let start = if left_buttons {
@@ -3771,7 +3771,7 @@ impl App {
                         self.spring = None;
                         if let Err(e) = native {
                             crate::crash::log(&format!("drag out of {} item(s) failed: {e}", paths.len()));
-                            self.status = Some((format!("Drag failed: {e}"), true));
+                            self.status = Some((trf!("Drag failed: {e}"), true));
                         }
                         ctx.request_repaint();
                         return;
@@ -3796,7 +3796,7 @@ impl App {
                 let label = if paths.len() == 1 {
                     fs::display_name(&paths[0])
                 } else {
-                    format!("{} items", paths.len())
+                    crate::i18n::items(paths.len())
                 };
                 egui::Area::new(Id::unique("drag_label"))
                     .fixed_pos(p + vec2(14.0, 10.0))
@@ -4230,12 +4230,12 @@ impl App {
         }
         p.rect_stroke(r.expand(1.5), 6.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
         let back = match self.ring_from {
-            Some(Origin::Sidebar(_)) => "sidebar",
-            _ => "files",
+            Some(Origin::Sidebar(_)) => tr!("sidebar"),
+            _ => tr!("files##back to"),
         };
         let hint = match zone {
-            Zone::Top => format!("Arrows move · letters jump · Enter · Alt+Up tabs · Alt+Down or Esc back to {back}"),
-            Zone::Bottom => format!("Arrows move · letters jump · Enter · Alt+Up or Esc back to {back}"),
+            Zone::Top => trf!("Arrows move · letters jump · Enter · Alt+Up tabs · Alt+Down or Esc back to {back}"),
+            Zone::Bottom => trf!("Arrows move · letters jump · Enter · Alt+Up or Esc back to {back}"),
         };
         // Clear of the whole bar, so it never hides the letters.
         let zone_rects = self.ring_items.iter().filter(|i| i.0 == zone).map(|i| i.1);
@@ -4605,7 +4605,7 @@ impl App {
         }
         if escape && self.selection_mode {
             self.selection_mode = false;
-            self.status = Some(("Selection mode off".to_owned(), false));
+            self.status = Some((tr!("Selection mode off").to_owned(), false));
         } else if escape && !self.columns[a].filter.is_empty() {
             self.columns[a].filter.clear();
             self.columns[a].scroll_to_sel = true;
@@ -4625,7 +4625,7 @@ impl App {
         let bg = ui.interact(bar, ui.scope_id().with("toolbar_bg"), Sense::click());
         bg.context_menu(|ui| {
             menu_look(ui);
-            if ui.button("Customize the top bar…").clicked() {
+            if ui.button(tr!("Customize the top bar…")).clicked() {
                 self.actions.push(Action::OpenSettingsAt(SettingsPage::Toolbar));
                 ui.close();
             }
@@ -4681,9 +4681,9 @@ impl App {
                 match item {
                     ToolItem::Nav => {
                         for (g, enabled, tip, act) in [
-                            (Glyph::Back, !self.back.is_empty(), format!("Back ({})", km.label(keymap::Command::Back)), Action::Back),
-                            (Glyph::Forward, !self.forward.is_empty(), format!("Forward ({})", km.label(keymap::Command::Forward)), Action::Forward),
-                            (Glyph::Up, self.active > 0, format!("Parent folder ({})", km.label(keymap::Command::Up)), Action::Up),
+                            (Glyph::Back, !self.back.is_empty(), trf!("Back ({})", km.label(keymap::Command::Back)), Action::Back),
+                            (Glyph::Forward, !self.forward.is_empty(), trf!("Forward ({})", km.label(keymap::Command::Forward)), Action::Forward),
+                            (Glyph::Up, self.active > 0, trf!("Parent folder ({})", km.label(keymap::Command::Up)), Action::Up),
                         ] {
                             let r = icon_button(ui, &pal, g, enabled, false).on_hover_text(tip);
                             self.ring_reg(Zone::Top, r.rect, act.clone());
@@ -4713,12 +4713,12 @@ impl App {
                     }
                     ToolItem::NewFolder | ToolItem::Cut | ToolItem::Copy | ToolItem::Paste | ToolItem::Rename | ToolItem::Delete => {
                         let (g, tip, enabled, act) = match item {
-                            ToolItem::NewFolder => (Glyph::NewFolder, format!("New folder ({})", km.label(keymap::Command::NewFolder)), !at_root, Action::NewFolder(dir.clone())),
-                            ToolItem::Cut => (Glyph::Cut, "Cut (Ctrl+X)".to_owned(), has_sel, Action::Cut),
-                            ToolItem::Copy => (Glyph::Copy, "Copy (Ctrl+C)".to_owned(), has_sel, Action::Copy),
-                            ToolItem::Paste => (Glyph::Paste, "Paste (Ctrl+V)".to_owned(), can_paste, Action::Paste(dir.clone())),
-                            ToolItem::Rename => (Glyph::Rename, format!("Rename ({})", km.label(keymap::Command::Rename)), has_sel, Action::Rename),
-                            _ => (Glyph::Delete, format!("Delete ({})", km.label(keymap::Command::Delete)), has_sel, Action::Delete { permanent: false }),
+                            ToolItem::NewFolder => (Glyph::NewFolder, trf!("New folder ({})", km.label(keymap::Command::NewFolder)), !at_root, Action::NewFolder(dir.clone())),
+                            ToolItem::Cut => (Glyph::Cut, tr!("Cut (Ctrl+X)").to_owned(), has_sel, Action::Cut),
+                            ToolItem::Copy => (Glyph::Copy, tr!("Copy (Ctrl+C)").to_owned(), has_sel, Action::Copy),
+                            ToolItem::Paste => (Glyph::Paste, tr!("Paste (Ctrl+V)").to_owned(), can_paste, Action::Paste(dir.clone())),
+                            ToolItem::Rename => (Glyph::Rename, trf!("Rename ({})", km.label(keymap::Command::Rename)), has_sel, Action::Rename),
+                            _ => (Glyph::Delete, trf!("Delete ({})", km.label(keymap::Command::Delete)), has_sel, Action::Delete { permanent: false }),
                         };
                         let r = icon_button(ui, &pal, g, enabled, false).on_hover_text(tip);
                         if enabled {
@@ -4775,7 +4775,7 @@ impl App {
                         }
                     }
                     ToolItem::More => {
-                        let more = icon_button(ui, &pal, Glyph::More, true, false).on_hover_text("More");
+                        let more = icon_button(ui, &pal, Glyph::More, true, false).on_hover_text(tr!("More"));
                         self.ring_reg(Zone::Top, more.rect, Action::OpenMore);
                         if std::mem::take(&mut self.open_more) {
                             egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more));
@@ -4817,7 +4817,7 @@ impl App {
         };
         let name = if fs::is_drives(&dir) { fs::display_name(&dir) } else { name };
         let crumbs = if fs::is_drives(&dir) {
-            "This computer".to_owned()
+            tr!("This computer").to_owned()
         } else if parents.is_empty() {
             "/".to_owned()
         } else {
@@ -4843,15 +4843,15 @@ impl App {
             ui.set_height(28.0);
             ui.spacing_mut().item_spacing.x = 2.0;
             let starred = n == 1 && self.starred.contains(&sel[0]);
-            let star = if starred { "Unstar" } else { "Star" };
-            let picked = if n == 1 { "1 selected".to_owned() } else { format!("{n} selected") };
+            let star = if starred { tr!("Unstar") } else { tr!("Star") };
+            let picked = if n == 1 { tr!("1 selected").to_owned() } else { trf!("{n} selected") };
             // Too narrow for all the words: only the icons then, with the word in the tip.
-            let mut words = vec!["New folder"];
+            let mut words = vec![tr!("New folder")];
             if n > 0 {
-                words.extend(["Cut", "Copy", "Rename", "Delete", star, "Send"]);
+                words.extend([tr!("Cut"), tr!("Copy"), tr!("Rename"), tr!("Delete"), star, tr!("Send")]);
             }
             if can_paste {
-                words.push("Paste");
+                words.push(tr!("Paste"));
             }
             let mut need: f32 = words.iter().map(|w| label_button_width(ui, w) + 2.0).sum();
             if n > 0 {
@@ -4870,29 +4870,29 @@ impl App {
                     this.actions.push(act);
                 }
             };
-            item(self, ui, Glyph::NewFolder, "New folder", format!("New folder ({})", km.label(keymap::Command::NewFolder)), !at_root, Action::NewFolder(dir.clone()));
+            item(self, ui, Glyph::NewFolder, tr!("New folder"), trf!("New folder ({})", km.label(keymap::Command::NewFolder)), !at_root, Action::NewFolder(dir.clone()));
             if n > 0 || can_paste {
                 toolbar_sep(ui, &pal);
             }
             if n > 0 {
                 ui.label(RichText::new(picked).size(theme::TEXT_S).color(pal.accent).strong());
                 ui.add_space(theme::SP_S);
-                item(self, ui, Glyph::Cut, "Cut", "Cut (Ctrl+X)".into(), true, Action::Cut);
-                item(self, ui, Glyph::Copy, "Copy", "Copy (Ctrl+C)".into(), true, Action::Copy);
+                item(self, ui, Glyph::Cut, tr!("Cut"), tr!("Cut (Ctrl+X)").into(), true, Action::Cut);
+                item(self, ui, Glyph::Copy, tr!("Copy"), tr!("Copy (Ctrl+C)").into(), true, Action::Copy);
             }
             if can_paste {
-                item(self, ui, Glyph::Paste, "Paste", "Paste (Ctrl+V)".into(), true, Action::Paste(dir.clone()));
+                item(self, ui, Glyph::Paste, tr!("Paste"), tr!("Paste (Ctrl+V)").into(), true, Action::Paste(dir.clone()));
             }
             if n > 0 {
-                item(self, ui, Glyph::Rename, "Rename", format!("Rename ({})", km.label(keymap::Command::Rename)), true, Action::Rename);
-                item(self, ui, Glyph::Delete, "Delete", format!("Delete ({})", km.label(keymap::Command::Delete)), true, Action::Delete { permanent: false });
-                item(self, ui, if starred { Glyph::StarFilled } else { Glyph::Star }, star, format!("Star ({})", km.label(keymap::Command::ToggleStar)), true, Action::ToggleStar);
-                item(self, ui, Glyph::Send, "Send", format!("Send to a nearby computer or phone ({})", km.label(keymap::Command::SendNearby)), true, Action::SendNearby);
+                item(self, ui, Glyph::Rename, tr!("Rename"), trf!("Rename ({})", km.label(keymap::Command::Rename)), true, Action::Rename);
+                item(self, ui, Glyph::Delete, tr!("Delete"), trf!("Delete ({})", km.label(keymap::Command::Delete)), true, Action::Delete { permanent: false });
+                item(self, ui, if starred { Glyph::StarFilled } else { Glyph::Star }, star, trf!("Star ({})", km.label(keymap::Command::ToggleStar)), true, Action::ToggleStar);
+                item(self, ui, Glyph::Send, tr!("Send"), trf!("Send to a nearby computer or phone ({})", km.label(keymap::Command::SendNearby)), true, Action::SendNearby);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.selection_mode {
                     // Only where it fits beside the buttons; the status bar says it too.
-                    let t = "Selection mode: Space marks, Esc ends";
+                    let t = tr!("Selection mode: Space marks, Esc ends");
                     let w = ui.painter().layout_no_wrap(t.to_owned(), FontId::proportional(theme::TEXT_S), pal.accent).size().x;
                     if w <= ui.available_width() {
                         ui.label(RichText::new(t).size(theme::TEXT_S).color(pal.accent));
@@ -4927,7 +4927,7 @@ impl App {
         if extra > 0 {
             ui.painter().text(br.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("+{extra}"), FontId::proportional(theme::TEXT_XS), pal.muted);
         }
-        let r = r.on_hover_text(format!("Sorted by {} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
+        let r = r.on_hover_text(trf!("Sorted by {} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
         self.ring_reg(Zone::Top, r.rect, Action::SortPicker);
         if r.clicked() {
             self.actions.push(Action::SortPicker);
@@ -4946,13 +4946,13 @@ impl App {
         ui.set_min_width(240.0);
         let pal = self.pal;
         let km = self.keymap.clone();
-        ui.menu_button("Fields", |ui| {
+        ui.menu_button(tr!("Fields"), |ui| {
             menu_look(ui);
             let fields = match self.view {
                 ViewMode::Columns => self.miller_fields.clone(),
                 ViewMode::Details | ViewMode::Grid => self.details_fields.clone(),
             };
-            menu_caption(ui, &pal, "Shown in this layout");
+            menu_caption(ui, &pal, tr!("Shown in this layout"));
             for f in Field::ALL {
                 if menu_toggle(ui, &pal, f.label(), fields.contains(&f), "").clicked() {
                     self.actions.push(Action::ToggleField(f));
@@ -4961,12 +4961,12 @@ impl App {
         });
         let dir = self.current_dir();
         self.sort_menu(ui, &dir);
-        if menu_toggle(ui, &pal, "Show hidden files", self.show_hidden, &km.label(keymap::Command::ToggleHidden)).clicked() {
+        if menu_toggle(ui, &pal, tr!("Show hidden files"), self.show_hidden, &km.label(keymap::Command::ToggleHidden)).clicked() {
             self.actions.push(Action::ToggleHidden);
         }
         ui.separator();
         let prefs = self.prefs();
-        ui.menu_button("Design", |ui| {
+        ui.menu_button(tr!("Design"), |ui| {
             menu_look(ui);
             for l in Look::ALL {
                 if menu_pick(ui, &pal, l.label(), self.look == l).clicked() {
@@ -4974,11 +4974,11 @@ impl App {
                 }
             }
             ui.separator();
-            if menu_pick(ui, &pal, "Customize…", false).clicked() {
+            if menu_pick(ui, &pal, tr!("Customize…"), false).clicked() {
                 self.actions.push(Action::OpenSettingsAt(SettingsPage::Appearance));
             }
         });
-        ui.menu_button("Theme", |ui| {
+        ui.menu_button(tr!("Theme"), |ui| {
             menu_look(ui);
             for t in ThemeChoice::ALL {
                 if menu_pick(ui, &pal, t.label(), prefs.mode == t).clicked() {
@@ -4986,48 +4986,48 @@ impl App {
                 }
             }
         });
-        ui.menu_button("Accent color", |ui| {
+        ui.menu_button(tr!("Accent color"), |ui| {
             menu_look(ui);
-            if menu_pick(ui, &pal, &format!("{} default", self.look.label()), prefs.accent == theme::AccentChoice::Theme).clicked() {
+            if menu_pick(ui, &pal, &trf!("{} default", self.look.label()), prefs.accent == theme::AccentChoice::Theme).clicked() {
                 self.actions.push(Action::SetAccent(theme::AccentChoice::Theme));
             }
             for (k, (name, ..)) in theme::ACCENTS.iter().enumerate() {
-                if menu_pick(ui, &pal, name, prefs.accent == theme::AccentChoice::Preset(k)).clicked() {
+                if menu_pick(ui, &pal, crate::i18n::color(name), prefs.accent == theme::AccentChoice::Preset(k)).clicked() {
                     self.actions.push(Action::SetAccent(theme::AccentChoice::Preset(k)));
                 }
             }
         });
-        if menu_toggle(ui, &pal, "Show git status on icons", self.git.enabled, "").clicked() {
+        if menu_toggle(ui, &pal, tr!("Show git status on icons"), self.git.enabled, "").clicked() {
             self.git.enabled = !self.git.enabled;
         }
-        if menu_toggle(ui, &pal, "Open searches in a new tab", self.search_new_tab, "").clicked() {
+        if menu_toggle(ui, &pal, tr!("Open searches in a new tab"), self.search_new_tab, "").clicked() {
             self.actions.push(Action::ToggleSearchTab);
         }
-        if menu_toggle(ui, &pal, "Tabs in the title bar", self.custom_titlebar, "")
+        if menu_toggle(ui, &pal, tr!("Tabs in the title bar"), self.custom_titlebar, "")
             .on_hover_text(if cfg!(windows) {
-                "Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)"
+                tr!("Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)")
             } else {
-                "Off: use the desktop's standard title bar"
+                tr!("Off: use the desktop's standard title bar")
             })
             .clicked()
         {
             self.actions.push(Action::ToggleTitlebar);
         }
         ui.separator();
-        if self.menu_item(ui, "Refresh", keymap::Command::Refresh).clicked() {
+        if self.menu_item(ui, tr!("Refresh"), keymap::Command::Refresh).clicked() {
             self.actions.push(Action::Refresh);
             ui.close();
         }
-        if ui.button("Save current view…").clicked() {
+        if ui.button(tr!("Save current view…")).clicked() {
             self.actions.push(Action::SaveViewDialog);
             ui.close();
         }
         ui.separator();
-        if self.menu_item(ui, "Settings and shortcuts…", keymap::Command::Settings).clicked() {
+        if self.menu_item(ui, tr!("Settings and shortcuts…"), keymap::Command::Settings).clicked() {
             self.actions.push(Action::OpenSettings);
             ui.close();
         }
-        if ui.button("User guide").clicked() {
+        if ui.button(tr!("User guide")).clicked() {
             self.actions.push(Action::OpenGuide);
             ui.close();
         }
@@ -5095,7 +5095,7 @@ impl App {
                         .filter(ok)
                         .filter(|e| !part.is_empty() && !e.name_lower.starts_with(&part) && e.name_lower.contains(&part));
                     for e in starts.chain(contains).take(12) {
-                        out.push((e.path.clone(), "Folders"));
+                        out.push((e.path.clone(), tr!("Folders")));
                     }
                 }
             }
@@ -5104,10 +5104,10 @@ impl App {
         let needle = t.to_lowercase();
         let mut extra: Vec<(PathBuf, &'static str)> = Vec::new();
         for d in &self.recent_dirs {
-            extra.push((d.clone(), "Recent"));
+            extra.push((d.clone(), tr!("Recent")));
         }
         for d in &self.pins {
-            extra.push((d.clone(), "Favorites"));
+            extra.push((d.clone(), tr!("Favorites")));
         }
         let limit = if out.is_empty() { 10 } else { 5 };
         let mut n = 0;
@@ -5293,7 +5293,7 @@ impl App {
                                     }
                                 }
                                 ui.add_space(theme::SP_XS);
-                                ui.label(RichText::new("Up/Down choose   Tab complete   Enter go   Esc cancel").size(theme::TEXT_XS).color(pal.faint));
+                                ui.label(RichText::new(tr!("Up/Down choose   Tab complete   Enter go   Esc cancel")).size(theme::TEXT_XS).color(pal.faint));
                             });
                     });
                 self.path_drop = Some(area.response.rect);
@@ -5328,7 +5328,7 @@ impl App {
                     // A plain word: go to the best matching recent folder.
                     self.actions.push(Action::Navigate(first.clone()));
                 } else {
-                    self.status = Some((format!("Not found: {}", text.trim()), true));
+                    self.status = Some((trf!("Not found: {}", text.trim()), true));
                 }
                 self.path_edit = None;
             } else if te.lost_focus() {
@@ -5390,7 +5390,7 @@ impl App {
         let chev = 14.0;
         let pad = 6.0;
         // The omnibox says what typing does, where there is room.
-        let hint = format!("Type to search · / path · > command   {}", self.keymap.label(keymap::Command::Search));
+        let hint = trf!("Type to search · / path · > command   {}", self.keymap.label(keymap::Command::Search));
         let hint_g = painter.layout_no_wrap(hint, FontId::proportional(theme::TEXT_S), pal.muted);
         let hint_w = if self.omni { hint_g.size().x + 16.0 } else { 0.0 };
         let total: f32 = galleys.iter().map(|g| g.size().x + 2.0 * 6.0 + 14.0).sum();
@@ -5458,7 +5458,7 @@ impl App {
         }
         if self.omni {
             if resp
-                .on_hover_text(format!(
+                .on_hover_text(trf!(
                     "Click to edit the path ({}). Delete it or type a word to search here ({}), > for a command ({})",
                     self.keymap.label(keymap::Command::EditPath),
                     self.keymap.label(keymap::Command::Search),
@@ -5468,7 +5468,7 @@ impl App {
             {
                 self.actions.push(Action::OmniPath);
             }
-        } else if resp.on_hover_text(format!("Click to type a path ({})", self.keymap.label(keymap::Command::EditPath))).clicked() {
+        } else if resp.on_hover_text(trf!("Click to type a path ({})", self.keymap.label(keymap::Command::EditPath))).clicked() {
             self.actions.push(Action::EditPath);
         }
     }
@@ -5530,13 +5530,13 @@ impl App {
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .hint_text(if focused && self.global_search {
-                    "Search everywhere · Enter".to_owned()
+                    tr!("Search everywhere · Enter").to_owned()
                 } else if focused && self.omni {
-                    "Search here · Enter searches subfolders · / path · > command".to_owned()
+                    tr!("Search here · Enter searches subfolders · / path · > command").to_owned()
                 } else if focused {
-                    "Filter · Enter searches subfolders".to_owned()
+                    tr!("Filter · Enter searches subfolders").to_owned()
                 } else {
-                    format!("Search     {}", self.keymap.label(keymap::Command::Search))
+                    trf!("Search     {}", self.keymap.label(keymap::Command::Search))
                 })
                 .desired_width(f32::INFINITY)
                 .font(FontId::proportional(theme::TEXT_M)),
@@ -5544,7 +5544,7 @@ impl App {
         let chips = filter::chips(&self.columns[a].filter);
         if !chips.is_empty() && !focused {
             let list: Vec<String> = chips.iter().map(|c| format!("{}:{}", c.key, c.value)).collect();
-            resp.clone().on_hover_text(format!("Filters: {}", list.join("  ")));
+            resp.clone().on_hover_text(trf!("Filters: {}", list.join("  ")));
         }
         if std::mem::take(&mut self.focus_search) {
             resp.request_focus();
@@ -5632,14 +5632,14 @@ impl App {
             .show_separator_line(true)
             .show(ui, |ui| {
                 let meta = if self.nearby_always() { "receiving" } else { "" };
-                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Send), "Nearby", meta, self.nearby_is_open())
-                    .on_hover_text("Send files to and from other computers and phones");
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Send), tr!("Nearby"), meta, self.nearby_is_open())
+                    .on_hover_text(tr!("Send files to and from other computers and phones"));
                 self.ring_reg(Zone::Bottom, r.rect, Action::Nearby);
                 if r.clicked() {
                     self.actions.push(if self.nearby_is_open() { Action::CloseNearby } else { Action::Nearby });
                 }
-                let label = format!("Settings   {}", self.keymap.label(keymap::Command::Settings));
-                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Gear), "Settings", &self.keymap.label(keymap::Command::Settings), self.settings.is_some());
+                let label = trf!("Settings   {}", self.keymap.label(keymap::Command::Settings));
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Gear), tr!("Settings"), &self.keymap.label(keymap::Command::Settings), self.settings.is_some());
                 let r = r.on_hover_text(label);
                 self.ring_reg(Zone::Bottom, r.rect, Action::OpenSettings);
                 if r.clicked() {
@@ -5656,28 +5656,28 @@ impl App {
                     .filter(|p| self.specials.get(&p.1) == Some(&shell::Special::Home))
                     .map(|p| p.1.clone());
                 if let Some(h) = home.clone() {
-                    let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Home), "Home", "", cur == h);
-                    self.side_register(&r, SideTarget::Dir(h.clone(), false), "Home");
+                    let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Home), tr!("Home"), "", cur == h);
+                    self.side_register(&r, SideTarget::Dir(h.clone(), false), tr!("Home"));
                     if r.clicked() {
                         self.actions.push(Action::Navigate(h));
                     }
                 }
                 let showing = self.search.as_ref().and_then(|s| s.title.clone());
-                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Clock), "Recent", "", showing.as_deref() == Some("Recent"));
-                self.side_register(&r, SideTarget::Recent, "Recent");
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Clock), tr!("Recent"), "", showing.as_deref() == Some(tr!("Recent")));
+                self.side_register(&r, SideTarget::Recent, tr!("Recent"));
                 if r.clicked() {
                     self.actions.push(Action::ShowRecent);
                 }
                 let n = self.starred.len();
-                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Star), "Starred", &if n > 0 { n.to_string() } else { String::new() }, showing.as_deref() == Some("Starred"));
-                self.side_register(&r, SideTarget::Starred, "Starred");
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Star), tr!("Starred"), &if n > 0 { n.to_string() } else { String::new() }, showing.as_deref() == Some(tr!("Starred")));
+                self.side_register(&r, SideTarget::Starred, tr!("Starred"));
                 if r.clicked() {
                     self.actions.push(Action::ShowStarred);
                 }
                 let all = fs::drives_dir();
-                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Drive), "Drives", "", cur == all && showing.is_none())
-                    .on_hover_text(format!("All drives and their free space ({})", self.keymap.label(keymap::Command::Drives)));
-                self.side_register(&r, SideTarget::Dir(all.clone(), false), "Drives");
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Drive), tr!("Drives"), "", cur == all && showing.is_none())
+                    .on_hover_text(trf!("All drives and their free space ({})", self.keymap.label(keymap::Command::Drives)));
+                self.side_register(&r, SideTarget::Dir(all.clone(), false), tr!("Drives"));
                 if r.clicked() {
                     self.actions.push(Action::Navigate(all.clone()));
                 }
@@ -5685,7 +5685,7 @@ impl App {
                     self.actions.push(Action::NewTab(all));
                 }
 
-                if self.section(ui, "Favorites") {
+                if self.section(ui, tr!("Favorites"), tr!("Favorites")) {
                     let places: Vec<(String, PathBuf)> = self
                         .places
                         .iter()
@@ -5718,24 +5718,24 @@ impl App {
                     }
                 }
 
-                if self.section(ui, "Saved views") {
+                if self.section(ui, tr!("Saved views"), tr!("Saved views")) {
                     for (k, v) in self.views.clone().into_iter().enumerate() {
                         let is_default = self.default_view.as_ref() == Some(&v.name);
                         let meta = if is_default {
-                            "startup".to_owned()
+                            tr!("startup").to_owned()
                         } else if v.tabs.len() > 1 {
-                            format!("{} tabs", v.tabs.len())
+                            trf!("{} tabs", v.tabs.len())
                         } else {
                             String::new()
                         };
                         let hover = if !v.tabs.is_empty() {
                             let names: Vec<String> =
                                 v.tabs.iter().map(|d| d.display().to_string()).collect();
-                            format!("Opens {} tab(s):\n{}", v.tabs.len(), names.join("\n"))
+                            trf!("Opens {} tab(s):\n{}", v.tabs.len(), names.join("\n"))
                         } else if let Some(f) = &v.folder {
-                            format!("Opens {}", f.display())
+                            trf!("Opens {}", f.display())
                         } else {
-                            "Layout only (keeps the current folders)".to_owned()
+                            tr!("Layout only (keeps the current folders)").to_owned()
                         };
                         let resp = side_item(ui, &pal, SideIcon::Glyph(Glyph::Views), &v.name, &meta, false)
                             .on_hover_text(hover);
@@ -5746,37 +5746,37 @@ impl App {
                         resp.context_menu(|ui| {
                             menu_look(ui);
                             if is_default {
-                                if ui.button("Don't open at startup").clicked() {
+                                if ui.button(tr!("Don't open at startup")).clicked() {
                                     self.actions.push(Action::SetDefaultView(None));
                                     ui.close();
                                 }
-                            } else if ui.button("Open at startup").clicked() {
+                            } else if ui.button(tr!("Open at startup")).clicked() {
                                 self.actions
                                     .push(Action::SetDefaultView(Some(v.name.clone())));
                                 ui.close();
                             }
-                            if ui.button("Update with current settings").clicked() {
+                            if ui.button(tr!("Update with current settings")).clicked() {
                                 self.actions.push(Action::UpdateView(k));
                                 ui.close();
                             }
-                            if ui.button("Rename").clicked() {
+                            if ui.button(tr!("Rename")).clicked() {
                                 self.actions.push(Action::RenameViewDialog(k));
                                 ui.close();
                             }
-                            if ui.button("Delete").clicked() {
+                            if ui.button(tr!("Delete")).clicked() {
                                 self.actions.push(Action::DeleteView(k));
                                 ui.close();
                             }
                         });
                     }
-                    let r = side_item_muted(ui, &pal, Glyph::Plus, "Save current view");
-                    self.side_register(&r, SideTarget::SaveView, "Save current view");
+                    let r = side_item_muted(ui, &pal, Glyph::Plus, tr!("Save current view"));
+                    self.side_register(&r, SideTarget::SaveView, tr!("Save current view"));
                     if r.clicked() {
                         self.actions.push(Action::SaveViewDialog);
                     }
                 }
 
-                if self.section(ui, "Drives") {
+                if self.section(ui, tr!("Drives"), tr!("Drives")) {
                     let root = fs::root();
                     let drives: Vec<PathBuf> = if cfg!(windows) {
                         self.loader
@@ -5813,7 +5813,7 @@ impl App {
                                 1.5,
                                 fill,
                             );
-                            r.clone().on_hover_text(format!(
+                            r.clone().on_hover_text(trf!(
                                 "{} free of {}",
                                 fs::format_size(i.free),
                                 fs::format_size(i.total)
@@ -5852,87 +5852,87 @@ impl App {
         if let Some(e) = &sel {
             let p = e.path.clone();
             let a = self.active;
-            add("Selection", format!("Open {}", e.name), "Enter".into(), vec![Action::Activate { col: a, path: p.clone(), is_dir: e.is_dir, mouse: false }]);
-            add("Selection", "Full-screen preview".into(), k(C::QuickLook), vec![Action::QuickLook]);
+            add(tr!("Selection"), trf!("Open {}", e.name), tr!("Enter").into(), vec![Action::Activate { col: a, path: p.clone(), is_dir: e.is_dir, mouse: false }]);
+            add(tr!("Selection"), tr!("Full-screen preview").into(), k(C::QuickLook), vec![Action::QuickLook]);
             if !e.is_dir && shell::NATIVE {
-                add("Selection", "Open with…".into(), String::new(), vec![Action::OpenWith(p.clone())]);
+                add(tr!("Selection"), tr!("Open with…").into(), String::new(), vec![Action::OpenWith(p.clone())]);
             }
             if e.is_dir {
-                add("Selection", "Open in new tab".into(), String::new(), vec![Action::NewTab(p.clone())]);
+                add(tr!("Selection"), tr!("Open in new tab").into(), String::new(), vec![Action::NewTab(p.clone())]);
                 if !self.pins.contains(&p) && !at_root {
-                    add("Selection", "Add to Favorites".into(), String::new(), vec![Action::Pin(p.clone())]);
+                    add(tr!("Selection"), tr!("Add to Favorites").into(), String::new(), vec![Action::Pin(p.clone())]);
                 }
                 for (i, (name, _)) in theme::FOLDER_COLORS.iter().enumerate() {
-                    add("Folder color", format!("Color folder {name}"), String::new(), vec![Action::FolderColor(Some(i as u8))]);
+                    add(tr!("Folder color"), trf!("Color folder {}", crate::i18n::color(name)), String::new(), vec![Action::FolderColor(Some(i as u8))]);
                 }
-                add("Folder color", "Remove folder color".into(), String::new(), vec![Action::FolderColor(None)]);
+                add(tr!("Folder color"), tr!("Remove folder color").into(), String::new(), vec![Action::FolderColor(None)]);
             }
             let t = if e.is_dir { p.clone() } else { dir.clone() };
-            add("Selection", "Open in Terminal".into(), String::new(), vec![Action::OpenTerminal(t)]);
+            add(tr!("Selection"), tr!("Open in Terminal").into(), String::new(), vec![Action::OpenTerminal(t)]);
             if !at_root {
-                add("Selection", "Rename".into(), k(C::Rename), vec![Action::Rename]);
-                add("Selection", format!("Delete ({})", crate::ops::TRASH_NAME), k(C::Delete), vec![Action::Delete { permanent: false }]);
-                add("Selection", "Delete permanently".into(), k(C::DeletePermanently), vec![Action::Delete { permanent: true }]);
-                add("Selection", "Cut".into(), "Ctrl+X".into(), vec![Action::Cut]);
-                add("Selection", "Copy".into(), "Ctrl+C".into(), vec![Action::Copy]);
-                add("Selection", "Compress to ZIP file".into(), k(C::Compress), vec![Action::Compress]);
-                add("Selection", "Send to a nearby device\u{2026}".into(), k(C::SendNearby), vec![Action::SendNearby]);
+                add(tr!("Selection"), tr!("Rename").into(), k(C::Rename), vec![Action::Rename]);
+                add(tr!("Selection"), trf!("Delete ({TRASH_NAME})"), k(C::Delete), vec![Action::Delete { permanent: false }]);
+                add(tr!("Selection"), tr!("Delete permanently").into(), k(C::DeletePermanently), vec![Action::Delete { permanent: true }]);
+                add(tr!("Selection"), tr!("Cut").into(), tr!("Ctrl+X").into(), vec![Action::Cut]);
+                add(tr!("Selection"), tr!("Copy").into(), tr!("Ctrl+C").into(), vec![Action::Copy]);
+                add(tr!("Selection"), tr!("Compress to ZIP file").into(), k(C::Compress), vec![Action::Compress]);
+                add(tr!("Selection"), tr!("Send to a nearby device\u{2026}").into(), k(C::SendNearby), vec![Action::SendNearby]);
                 if self.selection().iter().any(|p| !p.is_dir() && crate::archive::is_archive(p)) {
-                    let to = format!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(&p));
-                    let to = if nsel > 1 { "Extract each to its own folder".to_owned() } else { to };
-                    add("Selection", "Extract here".into(), k(C::ExtractHere), vec![Action::Extract { here: true }]);
-                    add("Selection", to, k(C::ExtractToFolder), vec![Action::Extract { here: false }]);
-                    add("Selection", "Extract to\u{2026} (choose where)".into(), k(C::ExtractTo), vec![Action::ExtractDialog]);
+                    let to = trf!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(&p));
+                    let to = if nsel > 1 { tr!("Extract each to its own folder").to_owned() } else { to };
+                    add(tr!("Selection"), tr!("Extract here").into(), k(C::ExtractHere), vec![Action::Extract { here: true }]);
+                    add(tr!("Selection"), to, k(C::ExtractToFolder), vec![Action::Extract { here: false }]);
+                    add(tr!("Selection"), tr!("Extract to\u{2026} (choose where)").into(), k(C::ExtractTo), vec![Action::ExtractDialog]);
                 }
                 if self.split {
-                    add("Selection", "Copy to other pane".into(), k(C::CopyToOther), vec![Action::CopyToOther { mv: false }]);
-                    add("Selection", "Move to other pane".into(), k(C::MoveToOther), vec![Action::CopyToOther { mv: true }]);
+                    add(tr!("Selection"), tr!("Copy to other pane").into(), k(C::CopyToOther), vec![Action::CopyToOther { mv: false }]);
+                    add(tr!("Selection"), tr!("Move to other pane").into(), k(C::MoveToOther), vec![Action::CopyToOther { mv: true }]);
                 }
             }
-            add("Selection", if nsel > 1 { "Copy paths".into() } else { "Copy path".into() }, k(C::CopyPath), vec![Action::CopySelectedPaths]);
-            add("Selection", "Properties".into(), k(C::Properties), vec![Action::Properties(p.clone())]);
+            add(tr!("Selection"), if nsel > 1 { tr!("Copy paths").into() } else { tr!("Copy path").into() }, k(C::CopyPath), vec![Action::CopySelectedPaths]);
+            add(tr!("Selection"), tr!("Properties").into(), k(C::Properties), vec![Action::Properties(p.clone())]);
         }
 
         // This folder.
         if !at_root {
             if self.can_paste() {
-                add("Folder", "Paste".into(), "Ctrl+V".into(), vec![Action::Paste(dir.clone())]);
+                add(tr!("Folder"), tr!("Paste").into(), tr!("Ctrl+V").into(), vec![Action::Paste(dir.clone())]);
             }
-            add("Folder", "New folder".into(), k(C::NewFolder), vec![Action::NewFolder(dir.clone())]);
+            add(tr!("Folder"), tr!("New folder").into(), k(C::NewFolder), vec![Action::NewFolder(dir.clone())]);
             if !fs::is_drives(&dir) {
-                add("Folder", format!("Open this folder in {SYSTEM_FM}"), String::new(), vec![Action::OpenInExplorer(dir.clone())]);
+                add(tr!("Folder"), trf!("Open this folder in {}", system_fm()), String::new(), vec![Action::OpenInExplorer(dir.clone())]);
             }
-            add("Folder", "New text document".into(), String::new(), vec![Action::NewTextFile(dir.clone())]);
+            add(tr!("Folder"), tr!("New text document").into(), String::new(), vec![Action::NewTextFile(dir.clone())]);
         }
-        add("Folder", "Select all".into(), k(C::SelectAll), vec![Action::SelectAll]);
-        add("Select", "Select by pattern (*.jpg)…".into(), k(C::SelectPattern), vec![Action::SelectPatternDialog]);
-        add("Select", "Invert selection".into(), k(C::InvertSelection), vec![Action::InvertSelection]);
-        add("Select", if self.selection_mode { "Leave selection mode".into() } else { "Selection mode (select without Ctrl)".into() }, k(C::SelectionMode), vec![Action::ToggleSelectionMode]);
-        add("Select", "Mark item".into(), k(C::ToggleMark), vec![Action::MarkCursor { advance: false }]);
+        add(tr!("Folder"), tr!("Select all").into(), k(C::SelectAll), vec![Action::SelectAll]);
+        add(tr!("Select"), tr!("Select by pattern (*.jpg)…").into(), k(C::SelectPattern), vec![Action::SelectPatternDialog]);
+        add(tr!("Select"), tr!("Invert selection").into(), k(C::InvertSelection), vec![Action::InvertSelection]);
+        add(tr!("Select"), if self.selection_mode { tr!("Leave selection mode").into() } else { tr!("Selection mode (select without Ctrl)").into() }, k(C::SelectionMode), vec![Action::ToggleSelectionMode]);
+        add(tr!("Select"), tr!("Mark item").into(), k(C::ToggleMark), vec![Action::MarkCursor { advance: false }]);
         if let Some(u) = self.undo_stack.last() {
-            add("Edit", format!("Undo {}", u.label), k(C::Undo), vec![Action::Undo]);
+            add(tr!("Edit"), trf!("Undo {}", u.label), k(C::Undo), vec![Action::Undo]);
         }
-        add("Folder", "Sort Downloads by your folder rules…".into(), k(C::SortByRules), vec![Action::SortByRules]);
-        add("Folder", "Edit folder rules".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Rules)]);
+        add(tr!("Folder"), tr!("Sort Downloads by your folder rules…").into(), k(C::SortByRules), vec![Action::SortByRules]);
+        add(tr!("Folder"), tr!("Edit folder rules").into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Rules)]);
         if let Some(u) = self.auto_undo.last() {
-            add("Edit", format!("Undo the automatic {}", u.label), String::new(), vec![Action::UndoAutoSort]);
+            add(tr!("Edit"), trf!("Undo the automatic {}", u.label), String::new(), vec![Action::UndoAutoSort]);
         }
         if !self.ops.jobs.is_empty() {
-            add("Edit", "Cancel all file operations".into(), String::new(), vec![Action::CancelAllOps]);
+            add(tr!("Edit"), tr!("Cancel all file operations").into(), String::new(), vec![Action::CancelAllOps]);
         }
-        add("Folder", "Refresh".into(), k(C::Refresh), vec![Action::Refresh]);
-        add("Folder", "Open in Terminal here".into(), String::new(), vec![Action::OpenTerminal(dir.clone())]);
-        add("Folder", "Copy this folder's path".into(), String::new(), vec![Action::CopyPath(dir.clone())]);
-        add("Search", "Search / filter this folder".into(), k(C::Search), vec![Action::FocusSearch]);
-        add("Search", "Search everywhere".into(), k(C::GlobalSearch), vec![Action::GlobalSearch]);
+        add(tr!("Folder"), tr!("Refresh").into(), k(C::Refresh), vec![Action::Refresh]);
+        add(tr!("Folder"), tr!("Open in Terminal here").into(), String::new(), vec![Action::OpenTerminal(dir.clone())]);
+        add(tr!("Folder"), tr!("Copy this folder's path").into(), String::new(), vec![Action::CopyPath(dir.clone())]);
+        add(tr!("Search"), tr!("Search / filter this folder").into(), k(C::Search), vec![Action::FocusSearch]);
+        add(tr!("Search"), tr!("Search everywhere").into(), k(C::GlobalSearch), vec![Action::GlobalSearch]);
 
         // Sorting (this folder).
         let cur = self.sort_for(&dir);
         for key in SortKey::ALL {
             let label = if cur.key == key {
-                format!("Sort by {}: {}", key.label(), key.direction(!cur.ascending))
+                trf!("Sort by {}: {}", key.label(), key.direction(!cur.ascending))
             } else {
-                format!("Sort by {} ({})", key.label(), key.direction(key.natural_ascending()))
+                trf!("Sort by {} ({})", key.label(), key.direction(key.natural_ascending()))
             };
             let keys = match key {
                 SortKey::Name => k(C::SortName),
@@ -5941,127 +5941,128 @@ impl App {
                 SortKey::Size => k(C::SortSize),
                 SortKey::Created => String::new(),
             };
-            add("Sort", label, keys, vec![Action::SortIn(dir.clone(), key)]);
+            add(tr!("Sort"), label, keys, vec![Action::SortIn(dir.clone(), key)]);
         }
         for key in SortKey::ALL.into_iter().filter(|x| *x != cur.key) {
             let label = match cur.level_of(key) {
-                Some((_, asc)) => format!("Then by {}: {}", key.label(), key.direction(!asc)),
-                None => format!("Then by {}", key.label()),
+                Some((_, asc)) => trf!("Then by {}: {}", key.label(), key.direction(!asc)),
+                None => trf!("Then by {}", key.label()),
             };
-            add("Sort", label, "Shift+click title".into(), vec![Action::SortThen(dir.clone(), key)]);
+            add(tr!("Sort"), label, tr!("Shift+click title").into(), vec![Action::SortThen(dir.clone(), key)]);
         }
         if cur.then.iter().any(|t| t.is_some()) {
-            add("Sort", "Clear further sort levels".into(), String::new(), SortKey::ALL.iter().map(|&x| Action::SortDrop(dir.clone(), x)).collect());
+            add(tr!("Sort"), tr!("Clear further sort levels").into(), String::new(), SortKey::ALL.iter().map(|&x| Action::SortDrop(dir.clone(), x)).collect());
         }
-        add("Sort", "Use this sort for all folders".into(), String::new(), vec![Action::SortAll(dir.clone())]);
+        add(tr!("Sort"), tr!("Use this sort for all folders").into(), String::new(), vec![Action::SortAll(dir.clone())]);
 
         // Filters for this folder.
         for (label, f) in [
-            ("Only folders", "type:folder"),
-            ("Only files", "type:file"),
-            ("Only pictures", "type:image"),
-            ("Only documents", "type:doc"),
-            ("Only videos", "type:video"),
-            ("Only music", "type:audio"),
-            ("Only archives", "type:archive"),
-            ("Changed today", "date:today"),
-            ("Changed this week", "date:week"),
-            ("Changed this month", "date:month"),
-            ("Larger than 100 MB", "size:>100MB"),
-            ("Smaller than 1 MB", "size:<1MB"),
+            (tr!("Only folders"), "type:folder"),
+            (tr!("Only files"), "type:file"),
+            (tr!("Only pictures"), "type:image"),
+            (tr!("Only documents"), "type:doc"),
+            (tr!("Only videos"), "type:video"),
+            (tr!("Only music"), "type:audio"),
+            (tr!("Only archives"), "type:archive"),
+            (tr!("Changed today"), "date:today"),
+            (tr!("Changed this week"), "date:week"),
+            (tr!("Changed this month"), "date:month"),
+            (tr!("Larger than 100 MB"), "size:>100MB"),
+            (tr!("Smaller than 1 MB"), "size:<1MB"),
         ] {
-            add("Filter", format!("{label}  ({f})"), String::new(), vec![Action::SetFilter(f.to_owned())]);
+            add(tr!("Filter"), format!("{label}  ({f})"), String::new(), vec![Action::SetFilter(f.to_owned())]);
         }
         if !self.columns[self.active].filter.is_empty() {
-            add("Filter", "Clear filter".into(), "Esc".into(), vec![Action::ClearFilter]);
+            add(tr!("Filter"), tr!("Clear filter").into(), tr!("Esc").into(), vec![Action::ClearFilter]);
         }
 
         // Places.
         for (name, p) in self.places.clone() {
-            add("Go to", name, String::new(), vec![Action::Navigate(p)]);
+            add(tr!("Go to"), name, String::new(), vec![Action::Navigate(p)]);
         }
         for p in self.pins.clone() {
-            add("Go to", fs::display_name(&p), String::new(), vec![Action::Navigate(p)]);
+            add(tr!("Go to"), fs::display_name(&p), String::new(), vec![Action::Navigate(p)]);
         }
         if cfg!(windows) {
             if let Some(l) = self.loader.get(&fs::root()) {
                 for e in l.entries.iter() {
-                    add("Go to", format!("Drive {}", e.name), String::new(), vec![Action::Navigate(e.path.clone())]);
+                    add(tr!("Go to"), trf!("Drive {}", e.name), String::new(), vec![Action::Navigate(e.path.clone())]);
                 }
             }
         }
         for (i, view) in self.views.iter().enumerate() {
-            add("Saved view", format!("Open view {}", view.name), String::new(), vec![Action::ApplyView(i)]);
+            add(tr!("Saved view"), trf!("Open view {}", view.name), String::new(), vec![Action::ApplyView(i)]);
         }
-        add("Saved view", "Save current view…".into(), String::new(), vec![Action::SaveViewDialog]);
-        add("Go to", "Drives: free space on all drives".into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
-        add("Go to", "Back".into(), k(C::Back), vec![Action::Back]);
-        add("Go to", "Forward".into(), k(C::Forward), vec![Action::Forward]);
-        add("Go to", "Parent folder".into(), k(C::Up), vec![Action::Up]);
-        add("Go to", "Type a path".into(), k(C::EditPath), vec![Action::EditPath]);
-        add("Go to", "Sidebar".into(), k(C::FocusSidebar), vec![Action::FocusSidebar]);
-        add("View", if self.info_mode { "Info panel off (big preview)".into() } else { "Info panel: photo and audio details".into() }, k(C::InfoPanel), vec![Action::ToggleInfo]);
-        add("Sort", "Sort menu…".into(), k(C::SortMenu), vec![Action::SortPicker]);
+        add(tr!("Saved view"), tr!("Save current view…").into(), String::new(), vec![Action::SaveViewDialog]);
+        add(tr!("Go to"), tr!("Drives: free space on all drives").into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
+        add(tr!("Go to"), tr!("Back").into(), k(C::Back), vec![Action::Back]);
+        add(tr!("Go to"), tr!("Forward").into(), k(C::Forward), vec![Action::Forward]);
+        add(tr!("Go to"), tr!("Parent folder").into(), k(C::Up), vec![Action::Up]);
+        add(tr!("Go to"), tr!("Type a path").into(), k(C::EditPath), vec![Action::EditPath]);
+        add(tr!("Go to"), tr!("Sidebar").into(), k(C::FocusSidebar), vec![Action::FocusSidebar]);
+        add(tr!("View"), if self.info_mode { tr!("Info panel off (big preview)").into() } else { tr!("Info panel: photo and audio details").into() }, k(C::InfoPanel), vec![Action::ToggleInfo]);
+        add(tr!("Sort"), tr!("Sort menu…").into(), k(C::SortMenu), vec![Action::SortPicker]);
         {
             let dir = self.current_dir();
             let mixed = self.sort_for(&dir).mix_folders;
-            add("Sort", if mixed { "Folders first".into() } else { "Mix folders with files (no folders first)".into() }, String::new(), vec![Action::ToggleFoldersFirst(dir)]);
+            add(tr!("Sort"), if mixed { tr!("Folders first").into() } else { tr!("Mix folders with files (no folders first)").into() }, String::new(), vec![Action::ToggleFoldersFirst(dir)]);
         }
-        add("Sort", if self.sort_global { "Sort only the folder in front".into() } else { "Sort all folders the same way".into() }, String::new(), vec![Action::SetSortGlobal(!self.sort_global)]);
-        add("View", if self.show_term { "Hide the terminal".into() } else { "Terminal panel".into() }, k(C::Terminal), vec![Action::ToggleTerminal]);
-        add("Go to", "Recent files and folders".into(), String::new(), vec![Action::ShowRecent]);
-        add("Go to", "Starred".into(), String::new(), vec![Action::ShowStarred]);
-        add("Selection", "Star / unstar".into(), k(C::ToggleStar), vec![Action::ToggleStar]);
-        add("Go to", "Top bar (tabs, buttons, path, search)".into(), k(C::FocusTop), vec![Action::FocusZone(Zone::Top)]);
-        add("Go to", "Bottom bar (operations, F-keys)".into(), k(C::FocusBottom), vec![Action::FocusZone(Zone::Bottom)]);
+        add(tr!("Sort"), if self.sort_global { tr!("Sort only the folder in front").into() } else { tr!("Sort all folders the same way").into() }, String::new(), vec![Action::SetSortGlobal(!self.sort_global)]);
+        add(tr!("View"), if self.show_term { tr!("Hide the terminal").into() } else { tr!("Terminal panel").into() }, k(C::Terminal), vec![Action::ToggleTerminal]);
+        add(tr!("Go to"), tr!("Recent files and folders").into(), String::new(), vec![Action::ShowRecent]);
+        add(tr!("Go to"), tr!("Starred").into(), String::new(), vec![Action::ShowStarred]);
+        add(tr!("Selection"), tr!("Star / unstar").into(), k(C::ToggleStar), vec![Action::ToggleStar]);
+        add(tr!("Go to"), tr!("Top bar (tabs, buttons, path, search)").into(), k(C::FocusTop), vec![Action::FocusZone(Zone::Top)]);
+        add(tr!("Go to"), tr!("Bottom bar (operations, F-keys)").into(), k(C::FocusBottom), vec![Action::FocusZone(Zone::Bottom)]);
 
         // Layout and look.
-        add("View", "Columns layout".into(), k(C::ColumnsView), vec![Action::SetView(ViewMode::Columns)]);
-        add("View", "Details layout".into(), k(C::DetailsView), vec![Action::SetView(ViewMode::Details)]);
-        add("View", "Thumbnails layout".into(), k(C::GridView), vec![Action::SetView(ViewMode::Grid)]);
-        add("View", "Wider column".into(), k(C::WiderColumn), vec![Action::ColumnWidth(40.0)]);
-        add("View", "Narrower column".into(), k(C::NarrowerColumn), vec![Action::ColumnWidth(-40.0)]);
-        add("View", "Fit column to content".into(), k(C::FitColumn), vec![Action::FitColumns(false)]);
-        add("View", "Fit all columns to content".into(), k(C::FitAllColumns), vec![Action::FitColumns(true)]);
-        add("View", "Reset column widths".into(), String::new(), vec![Action::ResetColumnWidths]);
-        add("View", "Bigger pictures (thumbnails, rows)".into(), "Ctrl+Plus".into(), vec![Action::ThumbSize(1.25)]);
-        add("View", "Smaller pictures (thumbnails, rows)".into(), "Ctrl+Minus".into(), vec![Action::ThumbSize(0.8)]);
-        add("View", if self.list_thumbs { "Hide small thumbnails in lists".into() } else { "Show small thumbnails in lists".into() }, String::new(), vec![Action::ToggleListThumbs]);
-        add("View", if self.show_preview { "Hide preview pane".into() } else { "Show preview pane".into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
-        add("View", if self.split { "Close split view".into() } else { "Split view".into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
-        add("View", if self.show_hidden { "Hide hidden files".into() } else { "Show hidden files".into() }, k(C::ToggleHidden), vec![Action::ToggleHidden]);
+        add(tr!("View"), tr!("Columns layout").into(), k(C::ColumnsView), vec![Action::SetView(ViewMode::Columns)]);
+        add(tr!("View"), tr!("Details layout").into(), k(C::DetailsView), vec![Action::SetView(ViewMode::Details)]);
+        add(tr!("View"), tr!("Thumbnails layout").into(), k(C::GridView), vec![Action::SetView(ViewMode::Grid)]);
+        add(tr!("View"), tr!("Wider column").into(), k(C::WiderColumn), vec![Action::ColumnWidth(40.0)]);
+        add(tr!("View"), tr!("Narrower column").into(), k(C::NarrowerColumn), vec![Action::ColumnWidth(-40.0)]);
+        add(tr!("View"), tr!("Fit column to content").into(), k(C::FitColumn), vec![Action::FitColumns(false)]);
+        add(tr!("View"), tr!("Fit all columns to content").into(), k(C::FitAllColumns), vec![Action::FitColumns(true)]);
+        add(tr!("View"), tr!("Reset column widths").into(), String::new(), vec![Action::ResetColumnWidths]);
+        add(tr!("View"), tr!("Bigger pictures (thumbnails, rows)").into(), tr!("Ctrl+Plus").into(), vec![Action::ThumbSize(1.25)]);
+        add(tr!("View"), tr!("Smaller pictures (thumbnails, rows)").into(), tr!("Ctrl+Minus").into(), vec![Action::ThumbSize(0.8)]);
+        add(tr!("View"), if self.list_thumbs { tr!("Hide small thumbnails in lists").into() } else { tr!("Show small thumbnails in lists").into() }, String::new(), vec![Action::ToggleListThumbs]);
+        add(tr!("View"), if self.show_preview { tr!("Hide preview pane").into() } else { tr!("Show preview pane").into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
+        add(tr!("View"), if self.split { tr!("Close split view").into() } else { tr!("Split view").into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
+        add(tr!("View"), if self.show_hidden { tr!("Hide hidden files").into() } else { tr!("Show hidden files").into() }, k(C::ToggleHidden), vec![Action::ToggleHidden]);
         let fields = match self.view {
             ViewMode::Columns => self.miller_fields.clone(),
             ViewMode::Details | ViewMode::Grid => self.details_fields.clone(),
         };
         for f in Field::ALL {
-            let verb = if fields.contains(&f) { "Hide" } else { "Show" };
-            add("View", format!("{verb} field {}", f.label()), String::new(), vec![Action::ToggleField(f)]);
+            let name = f.label();
+            let label = if fields.contains(&f) { trf!("Hide field {name}") } else { trf!("Show field {name}") };
+            add(tr!("View"), label, String::new(), vec![Action::ToggleField(f)]);
         }
         for t in ThemeChoice::ALL {
-            add("View", format!("Theme: {}", t.label()), String::new(), vec![Action::SetTheme(t)]);
+            add(tr!("View"), trf!("Theme: {}", t.label()), String::new(), vec![Action::SetTheme(t)]);
         }
         for (i, (name, ..)) in theme::ACCENTS.iter().enumerate() {
-            add("View", format!("Accent color: {name}"), String::new(), vec![Action::SetAccent(theme::AccentChoice::Preset(i))]);
+            add(tr!("View"), trf!("Accent color: {}", crate::i18n::color(name)), String::new(), vec![Action::SetAccent(theme::AccentChoice::Preset(i))]);
         }
         for l in Look::ALL {
-            add("View", format!("Design: {}", l.label()), String::new(), vec![Action::SetLook(l)]);
+            add(tr!("View"), trf!("Design: {}", l.label()), String::new(), vec![Action::SetLook(l)]);
         }
-        add("Search", "Search list: is it ready?".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Search)]);
-        add("View", "Customize the design".into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Appearance)]);
-        add("View", "Tabs in the title bar on/off".into(), String::new(), vec![Action::ToggleTitlebar]);
-        add("Search", if self.search_new_tab { "Open searches in this tab".into() } else { "Open searches in a new tab".into() }, String::new(), vec![Action::ToggleSearchTab]);
+        add(tr!("Search"), tr!("Search list: is it ready?").into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Search)]);
+        add(tr!("View"), tr!("Customize the design").into(), String::new(), vec![Action::OpenSettingsAt(SettingsPage::Appearance)]);
+        add(tr!("View"), tr!("Tabs in the title bar on/off").into(), String::new(), vec![Action::ToggleTitlebar]);
+        add(tr!("Search"), if self.search_new_tab { tr!("Open searches in this tab").into() } else { tr!("Open searches in a new tab").into() }, String::new(), vec![Action::ToggleSearchTab]);
 
         // Tabs and app.
-        add("Tabs", "New tab".into(), k(C::NewTab), vec![Action::NewTab(dir.clone())]);
-        add("Tabs", "Close tab".into(), k(C::CloseTab), vec![Action::CloseTab(self.tab)]);
+        add(tr!("Tabs"), tr!("New tab").into(), k(C::NewTab), vec![Action::NewTab(dir.clone())]);
+        add(tr!("Tabs"), tr!("Close tab").into(), k(C::CloseTab), vec![Action::CloseTab(self.tab)]);
         let n = self.tabs.len();
-        add("Tabs", "Next tab".into(), k(C::NextTab), vec![Action::SwitchTab((self.tab + 1) % n)]);
-        add("Tabs", "Previous tab".into(), k(C::PrevTab), vec![Action::SwitchTab((self.tab + n - 1) % n)]);
-        add("App", "Settings and keyboard shortcuts".into(), k(C::Settings), vec![Action::OpenSettings]);
-        add("App", "Nearby devices (send and receive files)".into(), String::new(), vec![Action::Nearby]);
-        add("App", "User guide".into(), String::new(), vec![Action::OpenGuide]);
-        add("App", "Check for updates".into(), String::new(), vec![Action::CheckUpdates]);
+        add(tr!("Tabs"), tr!("Next tab").into(), k(C::NextTab), vec![Action::SwitchTab((self.tab + 1) % n)]);
+        add(tr!("Tabs"), tr!("Previous tab").into(), k(C::PrevTab), vec![Action::SwitchTab((self.tab + n - 1) % n)]);
+        add(tr!("App"), tr!("Settings and keyboard shortcuts").into(), k(C::Settings), vec![Action::OpenSettings]);
+        add(tr!("App"), tr!("Nearby devices (send and receive files)").into(), String::new(), vec![Action::Nearby]);
+        add(tr!("App"), tr!("User guide").into(), String::new(), vec![Action::OpenGuide]);
+        add(tr!("App"), tr!("Check for updates").into(), String::new(), vec![Action::CheckUpdates]);
         v
     }
 
@@ -6143,9 +6144,9 @@ impl App {
         let mut v = Vec::new();
         for (k, c) in SortKey::ALL.into_iter().zip(['n', 'd', 'c', 't', 's']) {
             let (note, active) = if cur.key == k {
-                (format!("{}  ·  again: {}", k.direction(cur.ascending), k.direction(!cur.ascending)), true)
+                (trf!("{}  ·  again: {}", k.direction(cur.ascending), k.direction(!cur.ascending)), true)
             } else if let Some((n, asc)) = cur.level_of(k) {
-                (format!("level {n} now ({})", k.direction(asc)), false)
+                (trf!("level {n} now ({})", k.direction(asc)), false)
             } else {
                 (k.direction(k.natural_ascending()).to_owned(), false)
             };
@@ -6153,18 +6154,18 @@ impl App {
         }
         v.push((
             'f',
-            if cur.mix_folders { "Folders first: off (mixed with files)".into() } else { "Folders first: on".into() },
+            if cur.mix_folders { tr!("Folders first: off (mixed with files)").into() } else { tr!("Folders first: on").into() },
             String::new(),
             vec![Action::ToggleFoldersFirst(dir.clone())],
             true,
             !cur.mix_folders,
         ));
         if !self.sort_global {
-            v.push(('a', "Use this order for all folders".into(), String::new(), vec![Action::SortAll(dir.clone())], false, false));
+            v.push(('a', tr!("Use this order for all folders").into(), String::new(), vec![Action::SortAll(dir.clone())], false, false));
         }
         v.push((
             'g',
-            if self.sort_global { "Setting: sort each folder on its own".into() } else { "Setting: always sort all folders together".into() },
+            if self.sort_global { tr!("Setting: sort each folder on its own").into() } else { tr!("Setting: always sort all folders together").into() },
             String::new(),
             vec![Action::SetSortGlobal(!self.sort_global)],
             true,
@@ -6178,11 +6179,11 @@ impl App {
             // Setting: sorting changes every folder.
             self.sort = new;
             self.folder_sorts.clear();
-            self.status = Some((format!("All folders sorted by {}", new.describe()), false));
+            self.status = Some((trf!("All folders sorted by {}", new.describe()), false));
             return;
         }
         // Sorting applies to one folder only, and is remembered for it.
-        self.status = Some((format!("Sorted by {}", new.describe()), false));
+        self.status = Some((trf!("Sorted by {}", new.describe()), false));
         self.folder_sorts.retain(|(p, _)| p != &dir);
         if new != self.sort {
             self.folder_sorts.push((dir, new));
@@ -6332,18 +6333,18 @@ impl App {
             .frame(egui::Frame::new().fill(pal.chrome).stroke(Stroke::new(1.0, pal.border)).corner_radius(10.0).inner_margin(egui::Margin::same(14)))
             .show(ctx, |ui| {
                 ui.set_width(520.0);
-                ui.label(RichText::new(if global { "Sort all folders".to_owned() } else { format!("Sort “{}”", fs::display_name(&dir)) }).size(theme::TEXT_L).strong());
+                ui.label(RichText::new(if global { tr!("Sort all folders").to_owned() } else { trf!("Sort “{}”", fs::display_name(&dir)) }).size(theme::TEXT_L).strong());
                 ui.add_space(theme::SP_S);
 
                 // The chain: one pill per level, in order.
-                ui.label(RichText::new("ORDER").size(theme::TEXT_XS).color(pal.muted));
+                ui.label(RichText::new(tr!("ORDER")).size(theme::TEXT_XS).color(pal.muted));
                 ui.add_space(2.0);
                 let mut pill_rects: Vec<Rect> = Vec::new();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     for (x, (k, asc)) in levels.iter().enumerate() {
                         if x > 0 {
-                            ui.label(RichText::new("then").size(theme::TEXT_S).color(pal.muted));
+                            ui.label(RichText::new(tr!("then")).size(theme::TEXT_S).color(pal.muted));
                         }
                         let focused = p.pill == Some(x);
                         let text = format!("{}  {}", k.label(), k.direction(*asc));
@@ -6373,7 +6374,7 @@ impl App {
                             }
                             paint_glyph(painter, xr.shrink(4.0), Glyph::Close, if on_x { pal.text } else { pal.muted });
                         }
-                        let resp = resp.on_hover_text("Click: flip the direction. Drag: change the order. Keys: Left/Right pick, Space flips, Shift+Left/Right moves, Delete removes.");
+                        let resp = resp.on_hover_text(tr!("Click: flip the direction. Drag: change the order. Keys: Left/Right pick, Space flips, Shift+Left/Right moves, Delete removes."));
                         if resp.drag_started() {
                             p.drag = Some(x);
                         }
@@ -6391,7 +6392,7 @@ impl App {
                     if levels.len() < 3 {
                         let rest: Vec<SortKey> = SortKey::ALL.into_iter().filter(|k| !levels.iter().any(|l| l.0 == *k)).collect();
                         let resp = ui.add(
-                            egui::Button::new(RichText::new("+ then by").size(theme::TEXT_M).color(pal.accent))
+                            egui::Button::new(RichText::new(tr!("+ then by")).size(theme::TEXT_M).color(pal.accent))
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::new(1.0, pal.accent))
                                 .corner_radius(14.0)
@@ -6442,7 +6443,7 @@ impl App {
                 }
 
                 ui.add_space(theme::SP_M);
-                ui.label(RichText::new("SORT BY").size(theme::TEXT_XS).color(pal.muted));
+                ui.label(RichText::new(tr!("SORT BY")).size(theme::TEXT_XS).color(pal.muted));
                 ui.add_space(2.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (k, (c, label, note, _, _, active)) in rows.iter().enumerate() {
@@ -6481,7 +6482,7 @@ impl App {
                     }
                 }
                 ui.add_space(theme::SP_S);
-                ui.label(RichText::new("Letter: sort by it (again: reverse) · Shift+letter: add it as a level · Left/Right: pick a level, Space flips, Shift+Left/Right moves, Delete removes · Esc closes").size(theme::TEXT_S).color(pal.muted));
+                ui.label(RichText::new(tr!("Letter: sort by it (again: reverse) · Shift+letter: add it as a level · Left/Right: pick a level, Space flips, Shift+Left/Right moves, Delete removes · Esc closes")).size(theme::TEXT_S).color(pal.muted));
             });
         if modal.should_close() && p.drag.is_none() {
             self.sort_picker = None;
@@ -6619,13 +6620,13 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     paint_glyph(ui.painter(), r, Glyph::Search, pal.accent);
-                    ui.label(RichText::new("Search everywhere").size(theme::TEXT_L).strong().color(pal.accent));
+                    ui.label(RichText::new(tr!("Search everywhere")).size(theme::TEXT_L).strong().color(pal.accent));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(if cfg!(windows) {
-                                "Your folders first, then every drive"
+                                tr!("Your folders first, then every drive")
                             } else {
-                                "Your home folder first, then the whole disk"
+                                tr!("Your home folder first, then the whole disk")
                             })
                             .size(theme::TEXT_S)
                             .color(pal.muted),
@@ -6636,7 +6637,7 @@ impl App {
                 let te = ui.add(
                     egui::TextEdit::singleline(&mut b.query)
                         .id(Id::unique("global_query"))
-                        .hint_text("Type a name…  (or ext:pdf, date:week, size:>10MB)")
+                        .hint_text(tr!("Type a name…  (or ext:pdf, date:week, size:>10MB)"))
                         .desired_width(f32::INFINITY)
                         .margin(vec2(12.0, 10.0))
                         .font(FontId::proportional(22.0)),
@@ -6657,7 +6658,7 @@ impl App {
                 // Quick filters.
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    for (label, token) in SEARCH_CHIPS {
+                    for (label, token) in search_chips() {
                         let on = b.query.split_whitespace().any(|w| w.eq_ignore_ascii_case(token));
                         if chip(ui, &pal, label, on).on_hover_text(token).clicked() {
                             b.query = toggle_token(&b.query, token);
@@ -6681,7 +6682,7 @@ impl App {
                 let Some(s) = b.search.as_mut() else {
                     ui.add_space(theme::SP_XS);
                     ui.label(
-                        RichText::new("Folders whose name matches come first, then files; closer before deeper.")
+                        RichText::new(tr!("Folders whose name matches come first, then files; closer before deeper."))
                             .size(theme::TEXT_S)
                             .color(pal.muted),
                     );
@@ -6689,9 +6690,9 @@ impl App {
                 };
                 s.poll();
                 let status = if s.done {
-                    format!("{} results  ·  {:.2} s", s.count(), s.elapsed.as_secs_f32())
+                    trf!("{} results  ·  {:.2} s", s.count(), s.elapsed.as_secs_f32())
                 } else {
-                    format!("{} found…  {} items checked", s.count(), s.scanned())
+                    trf!("{} found…  {} items checked", s.count(), s.scanned())
                 };
                 ui.horizontal(|ui| {
                     if !s.done {
@@ -6739,7 +6740,7 @@ impl App {
                 }
                 ui.add_space(theme::SP_S);
                 ui.label(
-                    RichText::new("Up/Down choose   Enter show in folder   Ctrl+Enter open   Shift+Enter all results in a tab   Esc close")
+                    RichText::new(tr!("Up/Down choose   Enter show in folder   Ctrl+Enter open   Shift+Enter all results in a tab   Esc close"))
                         .size(theme::TEXT_S)
                         .color(pal.muted),
                 );
@@ -6778,7 +6779,7 @@ impl App {
                         let te = ui.add(
                             egui::TextEdit::singleline(&mut p.query)
                                 .id(Id::unique("palette_query"))
-                                .hint_text("Type a command: sort, filter, go to, color, theme…")
+                                .hint_text(tr!("Type a command: sort, filter, go to, color, theme…"))
                                 .desired_width(f32::INFINITY)
                                 .font(FontId::proportional(theme::TEXT_L)),
                         );
@@ -6796,7 +6797,7 @@ impl App {
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 if items.is_empty() {
-                                    ui.label(RichText::new("No matching command").color(pal.muted));
+                                    ui.label(RichText::new(tr!("No matching command")).color(pal.muted));
                                 }
                                 for (k, it) in items.iter().enumerate() {
                                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -6841,7 +6842,7 @@ impl App {
                             });
                         ui.add_space(theme::SP_XS);
                         ui.label(
-                            RichText::new("Up/Down choose   Enter run   Esc close")
+                            RichText::new(tr!("Up/Down choose   Enter run   Esc close"))
                                 .small()
                                 .color(pal.muted),
                         );
@@ -6947,7 +6948,7 @@ impl App {
         if unpin {
             if let SideTarget::Dir(p, true) = target {
                 self.apply(Action::Unpin(p));
-                self.status = Some(("Removed from Favorites".to_owned(), false));
+                self.status = Some((tr!("Removed from Favorites").to_owned(), false));
             }
             return;
         }
@@ -6964,7 +6965,19 @@ impl App {
     }
 
     /// A collapsible sidebar heading. Returns whether the section is open.
-    fn section(&mut self, ui: &mut Ui, name: &'static str) -> bool {
+    /// Speak another language from now on.
+    fn set_language(&mut self, choice: LangChoice) {
+        self.language = choice;
+        crate::i18n::set(choice.lang());
+        // The names of the sidebar's folders are kept as text.
+        for (name, p) in &mut self.places {
+            if let Some(k) = self.specials.get(p) {
+                *name = k.label().to_owned();
+            }
+        }
+    }
+
+    fn section(&mut self, ui: &mut Ui, name: &'static str, title: &str) -> bool {
         let pal = self.pal;
         let open = !self.collapsed.contains(name);
         ui.add_space(theme::SP_M);
@@ -6973,7 +6986,7 @@ impl App {
         ui.painter().text(
             rect.left_center() + vec2(8.0, 0.0),
             Align2::LEFT_CENTER,
-            name.to_uppercase(),
+            title.to_uppercase(),
             FontId::proportional(theme::TEXT_S),
             col,
         );
@@ -7002,21 +7015,21 @@ impl App {
         }
         r.context_menu(|ui| {
             menu_look(ui);
-            if ui.button("Open in new tab").clicked() {
+            if ui.button(tr!("Open in new tab")).clicked() {
                 self.actions.push(Action::NewTab(p.to_path_buf()));
                 ui.close();
             }
-            if self.split && ui.button("Open in other pane").clicked() {
+            if self.split && ui.button(tr!("Open in other pane")).clicked() {
                 let other = 1 - self.pane;
                 self.actions.push(Action::FocusPane(other));
                 self.actions.push(Action::Navigate(p.to_path_buf()));
                 ui.close();
             }
-            if pinned && ui.button("Remove from Favorites").clicked() {
+            if pinned && ui.button(tr!("Remove from Favorites")).clicked() {
                 self.actions.push(Action::Unpin(p.to_path_buf()));
                 ui.close();
             }
-            if ui.button("Copy path").clicked() {
+            if ui.button(tr!("Copy path")).clicked() {
                 self.actions.push(Action::CopyPath(p.to_path_buf()));
                 ui.close();
             }
@@ -7123,8 +7136,8 @@ impl App {
             egui::Modal::new(Id::unique("whats_new")).frame(frame).show(ctx, |ui| {
                 ui.set_width(440.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(RichText::new("Updated").size(theme::TEXT_S).color(pal.muted));
-                ui.label(RichText::new(format!("What's new in CircleBack {}", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_XL).strong().color(pal.text));
+                ui.label(RichText::new(tr!("Updated")).size(theme::TEXT_S).color(pal.muted));
+                ui.label(RichText::new(trf!("What's new in CircleBack {}", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_XL).strong().color(pal.text));
                 ui.add_space(theme::SP_S);
                 notes_list(ui, &pal, &notes);
                 ui.add_space(theme::SP_M);
@@ -7157,12 +7170,12 @@ impl App {
         egui::Modal::new(Id::unique("update_prompt")).frame(frame).show(ctx, |ui| {
             ui.set_width(440.0);
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(RichText::new("Update available").size(theme::TEXT_S).color(pal.muted));
-            ui.label(RichText::new(format!("CircleBack {} is {}", rel.version, if ready { "ready to install" } else { "out" })).size(theme::TEXT_XL).strong().color(pal.text));
-            ui.label(RichText::new(format!("You have {}.", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_M).color(pal.muted));
+            ui.label(RichText::new(tr!("Update available")).size(theme::TEXT_S).color(pal.muted));
+            ui.label(RichText::new(if ready { trf!("CircleBack {} is ready to install", rel.version) } else { trf!("CircleBack {} is out", rel.version) }).size(theme::TEXT_XL).strong().color(pal.text));
+            ui.label(RichText::new(trf!("You have {}.", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_M).color(pal.muted));
             ui.add_space(theme::SP_S);
             if rel.notes.is_empty() {
-                ui.label(RichText::new("No list of changes came with this version.").size(theme::TEXT_S).color(pal.muted));
+                ui.label(RichText::new(tr!("No list of changes came with this version.")).size(theme::TEXT_S).color(pal.muted));
             } else {
                 notes_list(ui, &pal, &rel.notes);
             }
@@ -7172,27 +7185,27 @@ impl App {
                 ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
                 ui.spacing_mut().interact_size.y = 28.0;
                 let label = if rel.asset.is_none() {
-                    "Open the download page"
+                    tr!("Open the download page")
                 } else if cfg!(windows) {
-                    "Update and restart"
+                    tr!("Update and restart")
                 } else {
-                    "Update now"
+                    tr!("Update now")
                 };
                 if ui.add(primary_button(ui, label)).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     go = true;
                 }
-                let later_label = if ready && cfg!(windows) { "When I close CircleBack" } else { "Later" };
+                let later_label = if ready && cfg!(windows) { tr!("When I close CircleBack") } else { tr!("Later") };
                 if ui.button(later_label).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     later = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.link("Release page").clicked() {
+                    if ui.link(tr!("Release page")).clicked() {
                         let _ = open::that_detached(&rel.page);
                     }
                 });
             });
             if !ready && rel.asset.is_some() {
-                set_hint(ui, &pal, "CircleBack downloads the new version, closes, updates and opens again. Your tabs and settings stay.");
+                set_hint(ui, &pal, tr!("CircleBack downloads the new version, closes, updates and opens again. Your tabs and settings stay."));
             }
         });
         if go {
@@ -7232,25 +7245,25 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(RichText::new(if c.dir { "This folder already exists" } else { "This file already exists" }).size(theme::TEXT_S).color(pal.muted));
+                ui.label(RichText::new(if c.dir { tr!("This folder already exists") } else { tr!("This file already exists") }).size(theme::TEXT_S).color(pal.muted));
                 ui.add(egui::Label::new(RichText::new(format!("\u{201c}{name}\u{201d}")).size(theme::TEXT_XL).strong().color(pal.text)).truncate());
-                ui.label(RichText::new(format!("in {folder}")).size(theme::TEXT_M).color(pal.muted));
+                ui.label(RichText::new(trf!("in {folder}")).size(theme::TEXT_M).color(pal.muted));
                 ui.add_space(theme::SP_S);
                 let describe = |size: u64, t: Option<std::time::SystemTime>| {
-                    let what = if c.dir { "Folder".to_owned() } else { fs::format_size(size) };
-                    format!("{what} · modified {}", fs::format_time(t))
+                    let what = if c.dir { tr!("Folder").to_owned() } else { fs::format_size(size) };
+                    trf!("{what} · modified {}", fs::format_time(t))
                 };
                 egui::Grid::new("conflict_rows").num_columns(2).spacing(vec2(theme::SP_M, theme::SP_XS)).show(ui, |ui| {
                     let rows = [
-                        ("New", describe(c.src_size, c.src_modified), newer(c.src_modified, c.dst_modified), format!("from {from}")),
-                        ("Existing", describe(c.dst_size, c.dst_modified), newer(c.dst_modified, c.src_modified), String::new()),
+                        (tr!("New##conflict"), describe(c.src_size, c.src_modified), newer(c.src_modified, c.dst_modified), trf!("from {from}")),
+                        (tr!("Existing"), describe(c.dst_size, c.dst_modified), newer(c.dst_modified, c.src_modified), String::new()),
                     ];
                     for (label, what, is_newer, place) in rows {
                         ui.label(RichText::new(label).size(theme::TEXT_S).color(pal.muted));
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(what).size(theme::TEXT_M).color(pal.text));
                             if is_newer {
-                                ui.label(RichText::new("newer").size(theme::TEXT_S).strong().color(pal.accent));
+                                ui.label(RichText::new(tr!("newer")).size(theme::TEXT_S).strong().color(pal.accent));
                             }
                             if !place.is_empty() {
                                 ui.label(RichText::new(place).size(theme::TEXT_S).color(pal.muted));
@@ -7260,9 +7273,9 @@ impl App {
                     }
                 });
                 if same {
-                    ui.label(RichText::new("Same size and date: probably the same file.").size(theme::TEXT_S).color(pal.muted));
+                    ui.label(RichText::new(tr!("Same size and date: probably the same file.")).size(theme::TEXT_S).color(pal.muted));
                 } else if c.dir {
-                    ui.label(RichText::new("Folders are not merged: Replace swaps the whole folder.").size(theme::TEXT_S).color(pal.muted));
+                    ui.label(RichText::new(tr!("Folders are not merged: Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
                 }
                 ui.add_space(theme::SP_M);
                 ui.horizontal(|ui| {
@@ -7271,18 +7284,18 @@ impl App {
                     ui.spacing_mut().interact_size.y = 28.0;
                     let all = self.conflict_all;
                     use crate::ops::Choice;
-                    if ui.add(primary_button(ui, "Replace  R")).on_hover_text(format!("The existing item goes to the {}", crate::ops::TRASH_NAME)).clicked() {
+                    if ui.add(primary_button(ui, tr!("Replace  R"))).on_hover_text(trf!("The existing item goes to the {TRASH_NAME}")).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::Replace, all));
                     }
-                    if ui.button("Keep both  K").on_hover_text("The new one gets \u{201c}- Copy\u{201d} in its name").clicked() {
+                    if ui.button(tr!("Keep both  K")).on_hover_text(tr!("The new one gets \u{201c}- Copy\u{201d} in its name")).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::KeepBoth, all));
                     }
-                    if ui.button("Skip  S").clicked() {
+                    if ui.button(tr!("Skip  S")).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::Skip, all));
                     }
                 });
                 ui.add_space(theme::SP_XS);
-                ui.checkbox(&mut self.conflict_all, RichText::new("Do the same for every other clash in this job  (A, or Shift+key)").size(theme::TEXT_S));
+                ui.checkbox(&mut self.conflict_all, RichText::new(tr!("Do the same for every other clash in this job  (A, or Shift+key)")).size(theme::TEXT_S));
                 ui.add_space(theme::SP_S);
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -7293,10 +7306,10 @@ impl App {
                     };
                     ui.add(egui::Label::new(RichText::new(format!("{title}{pct}")).size(theme::TEXT_S).color(pal.muted)).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if mini_button(ui, "Cancel  Esc").on_hover_text("Stop this operation").clicked() {
+                        if mini_button(ui, tr!("Cancel  Esc")).on_hover_text(tr!("Stop this operation")).clicked() {
                             act = Some(Action::CancelOp(id));
                         }
-                        if mini_button(ui, "Later").on_hover_text("Hide this question; the job waits. Answer it from the Operations panel.").clicked() {
+                        if mini_button(ui, tr!("Later")).on_hover_text(tr!("Hide this question; the job waits. Answer it from the Operations panel.")).clicked() {
                             later = true;
                         }
                     });
@@ -7319,13 +7332,13 @@ impl App {
         let mut regs: Vec<(Rect, Action)> = Vec::new();
         let n = self.ops.jobs.len();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Operations").strong().size(theme::TEXT_M).color(pal.text));
+            ui.label(RichText::new(tr!("Operations")).strong().size(theme::TEXT_M).color(pal.text));
             if n > 1 {
-                ui.label(small(format!("{n} jobs"), pal.muted));
+                ui.label(small(trf!("{n} jobs"), pal.muted));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if n > 1 {
-                    let r = mini_button(ui, "Cancel all");
+                    let r = mini_button(ui, tr!("Cancel all"));
                     regs.push((r.rect, Action::CancelAllOps));
                     if r.clicked() {
                         acts.push(Action::CancelAllOps);
@@ -7360,9 +7373,9 @@ impl App {
                 let right = 250.0;
                 let w = (ui.available_width() - right).max(80.0);
                 let text = if p.started.is_none() {
-                    "Waiting".to_owned()
+                    tr!("Waiting").to_owned()
                 } else if p.scanning {
-                    "Counting…".to_owned()
+                    tr!("Counting…").to_owned()
                 } else {
                     format!("{:.0}%", frac * 100.0)
                 };
@@ -7374,25 +7387,25 @@ impl App {
                         let rate = p.done_bytes as f64 / secs;
                         if rate > 0.0 {
                             let left = (p.total_bytes - p.done_bytes.min(p.total_bytes)) as f64 / rate;
-                            info = format!(
+                            info = trf!(
                                 "{}/s · {} left",
                                 fs::format_size(rate as u64),
-                                if left < 60.0 { format!("{left:.0} s") } else { format!("{:.0} min", left / 60.0) }
+                                if left < 60.0 { format!("{left:.0} s") } else { trf!("{:.0} min", left / 60.0) }
                             );
                         }
                     }
                     if p.total_items > 1 && info.is_empty() {
-                        info = format!("{} of {}", p.done_items, p.total_items);
+                        info = trf!("{} of {}", p.done_items, p.total_items);
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let r = mini_button(ui, "Cancel").on_hover_text("Stop this operation");
+                    let r = mini_button(ui, tr!("Cancel")).on_hover_text(tr!("Stop this operation"));
                     regs.push((r.rect, Action::CancelOp(id)));
                     if r.clicked() {
                         acts.push(Action::CancelOp(id));
                     }
                     if p.started.is_some() {
-                        let label = if paused { "Resume" } else { "Pause" };
+                        let label = if paused { tr!("Resume") } else { tr!("Pause") };
                         let r = mini_button(ui, label);
                         regs.push((r.rect, Action::PauseOp(id, !paused)));
                         if r.clicked() {
@@ -7400,9 +7413,9 @@ impl App {
                         }
                     }
                     let note = if paused {
-                        "Paused".to_owned()
+                        tr!("Paused").to_owned()
                     } else if p.conflict.is_some() {
-                        "Waiting for your answer".to_owned()
+                        tr!("Waiting for your answer").to_owned()
                     } else {
                         info
                     };
@@ -7417,8 +7430,8 @@ impl App {
                 // only a reminder, with a way back to it if it was put off.
                 let name = c.dst.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 ui.horizontal(|ui| {
-                    ui.label(small(format!("\u{201c}{name}\u{201d} already exists"), pal.text));
-                    let r = mini_button(ui, "Answer…");
+                    ui.label(small(trf!("\u{201c}{name}\u{201d} already exists"), pal.text));
+                    let r = mini_button(ui, tr!("Answer…"));
                     regs.push((r.rect, Action::ShowConflict));
                     if r.clicked() {
                         acts.push(Action::ShowConflict);
@@ -7427,7 +7440,7 @@ impl App {
             }
         }
         if n > 5 {
-            ui.label(small(format!("…and {} more waiting", n - 5), pal.muted));
+            ui.label(small(trf!("…and {} more waiting", n - 5), pal.muted));
         }
         if acts.iter().any(|a| matches!(a, Action::AnswerConflict(..))) {
             self.conflict_all = false;
@@ -7447,20 +7460,20 @@ impl App {
         // Header.
         let head = Rect::from_min_size(full.min, vec2(full.width(), 28.0));
         let mut h = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(10.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        h.label(RichText::new("Terminal").size(theme::TEXT_M).strong().color(if self.term_focus { pal.accent } else { pal.text }));
+        h.label(RichText::new(tr!("Terminal")).size(theme::TEXT_M).strong().color(if self.term_focus { pal.accent } else { pal.text }));
         if let Some(t) = &self.term {
             h.label(RichText::new(t.dir.display().to_string()).size(theme::TEXT_S).color(pal.muted));
         }
         let mut restart = false;
         let mut close = false;
         h.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if mini_button(ui, "Hide").on_hover_text(format!("Hide the terminal ({})", self.keymap.label(keymap::Command::Terminal))).clicked() {
+            if mini_button(ui, tr!("Hide")).on_hover_text(trf!("Hide the terminal ({})", self.keymap.label(keymap::Command::Terminal))).clicked() {
                 close = true;
             }
-            if mini_button(ui, "Restart").clicked() {
+            if mini_button(ui, tr!("Restart")).clicked() {
                 restart = true;
             }
-            ui.checkbox(&mut self.term_follow, RichText::new("Follow folder").size(theme::TEXT_S));
+            ui.checkbox(&mut self.term_follow, RichText::new(tr!("Follow folder")).size(theme::TEXT_S));
         });
         ui.painter().hline(full.x_range(), head.bottom(), Stroke::new(1.0, pal.border));
         let body = Rect::from_min_max(egui::pos2(full.left() + 8.0, head.bottom() + 4.0), full.max - vec2(8.0, 4.0));
@@ -7487,7 +7500,7 @@ impl App {
         }
         let input = std::mem::take(&mut self.term_input);
         let Some(t) = self.term.as_mut() else {
-            ui.painter().text(body.left_top(), Align2::LEFT_TOP, format!("Could not start a shell: {}", self.term_error.clone().unwrap_or_default()), FontId::proportional(theme::TEXT_M), ui.visuals().error_fg_color);
+            ui.painter().text(body.left_top(), Align2::LEFT_TOP, trf!("Could not start a shell: {}", self.term_error.clone().unwrap_or_default()), FontId::proportional(theme::TEXT_M), ui.visuals().error_fg_color);
             if close {
                 self.show_term = false;
                 self.term_focus = false;
@@ -7529,7 +7542,7 @@ impl App {
         let fg = if ui.visuals().dark_mode { Color32::from_gray(215) } else { Color32::from_gray(30) };
         t.paint(ui.painter(), body, &font, cw, lh, fg, pal.chrome, self.term_focus.then_some(pal.accent));
         if t.exited {
-            ui.painter().text(body.left_bottom() - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, "The shell has ended. Press Enter for a new one.", FontId::proportional(theme::TEXT_S), pal.muted);
+            ui.painter().text(body.left_bottom() - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, tr!("The shell has ended. Press Enter for a new one."), FontId::proportional(theme::TEXT_S), pal.muted);
         }
         if respawn {
             self.term = None;
@@ -7554,9 +7567,9 @@ impl App {
                     .filter(|e| self.show_hidden || !e.hidden)
                     .count();
                 if view.len() != total {
-                    ui.label(small(format!("{} of {} items", view.len(), total), pal.text));
+                    ui.label(small(trf!("{} of {} items", view.len(), total), pal.text));
                 } else {
-                    ui.label(small(format!("{} items", view.len()), pal.text));
+                    ui.label(small(trf!("{} items", view.len()), pal.text));
                 }
                 let marked = &self.columns[a].marked;
                 let (mut n, mut files, mut bytes) = (0usize, 0usize, 0u64);
@@ -7577,18 +7590,18 @@ impl App {
                 }
                 if n > 0 {
                     let t = if files > 0 {
-                        format!("{n} selected · {}", fs::format_size(bytes))
+                        trf!("{n} selected · {}", fs::format_size(bytes))
                     } else {
-                        format!("{n} selected")
+                        trf!("{n} selected")
                     };
                     ui.label(small(t, pal.accent));
                 }
             } else {
                 ui.spinner();
-                ui.label(small("Loading…".to_owned(), pal.muted));
+                ui.label(small(tr!("Loading…").to_owned(), pal.muted));
             }
             if self.selection_mode {
-                let t = if ui.available_width() > 400.0 { "SELECTION MODE · Space marks · Esc ends" } else { "SELECTION MODE" };
+                let t = if ui.available_width() > 400.0 { tr!("SELECTION MODE · Space marks · Esc ends") } else { tr!("SELECTION MODE") };
                 let r = ui.add(
                     egui::Button::new(small(t.to_owned(), pal.accent))
                         .fill(pal.tint(0.16))
@@ -7601,7 +7614,7 @@ impl App {
             }
             let filter = self.columns[a].filter.clone();
             if !filter.is_empty() {
-                ui.label(small(format!("Filter: {filter}  (Esc clears)"), pal.text));
+                ui.label(small(trf!("Filter: {filter}  (Esc clears)"), pal.text));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // The logo, in the accent color; hover shows the version.
@@ -7612,19 +7625,19 @@ impl App {
                     if click {
                         let r = ui
                             .add(egui::Button::new(small(text, pal.accent)).fill(pal.tint(0.16)).corner_radius(4.0))
-                            .on_hover_text("Download and install the new version from GitHub. Right-click: what's new, or later");
+                            .on_hover_text(tr!("Download and install the new version from GitHub. Right-click: what's new, or later"));
                         self.ring_reg(Zone::Bottom, r.rect, Action::UpdateNow);
                         if r.clicked() {
                             self.actions.push(Action::UpdateNow);
                         }
                         r.context_menu(|ui| {
-                            if ui.button("What's new").clicked() {
+                            if ui.button(tr!("What's new")).clicked() {
                                 if let Some(rel) = self.updater.release() {
                                     let _ = open::that_detached(&rel.page);
                                 }
                                 ui.close();
                             }
-                            if ui.button("Later").clicked() {
+                            if ui.button(tr!("Later")).clicked() {
                                 self.updater.dismiss();
                                 ui.close();
                             }
@@ -7636,10 +7649,10 @@ impl App {
                 self.sorted_badge(ui);
                 ui.label(small(
                     match self.view {
-                        _ if self.at_overview() => "Drives",
-                        ViewMode::Columns => "Columns",
-                        ViewMode::Details => "Details",
-                        ViewMode::Grid => "Thumbnails",
+                        _ if self.at_overview() => tr!("Drives"),
+                        ViewMode::Columns => tr!("Columns"),
+                        ViewMode::Details => tr!("Details"),
+                        ViewMode::Grid => tr!("Thumbnails"),
                     }
                     .to_owned(),
                     pal.muted,
@@ -7654,7 +7667,7 @@ impl App {
                 if let Some(root) = Drives::root_of(&dir) {
                     self.drives.refresh(std::slice::from_ref(&root));
                     if let Some(d) = self.drives.get(&root) {
-                        let free = format!(
+                        let free = trf!(
                             "{} {} free of {}",
                             fs::display_name(&root),
                             fs::format_size(d.free),
@@ -7677,7 +7690,7 @@ impl App {
     /// Function-key bar of the split view.
     fn fkey_bar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let arrow = if self.pane == 0 { "to right" } else { "to left" };
+        let right = self.pane == 0;
         use keymap::Command as C;
         let km = &self.keymap;
         // Prefer a function key, as on the classic F-key bar.
@@ -7690,12 +7703,12 @@ impl App {
                 .unwrap_or_default()
         };
         let keys = [
-            (key(C::Rename), "Rename".to_owned(), Action::Rename),
-            (key(C::CopyToOther), format!("Copy {arrow}"), Action::CopyToOther { mv: false }),
-            (key(C::MoveToOther), format!("Move {arrow}"), Action::CopyToOther { mv: true }),
-            (key(C::NewFolder), "New folder".to_owned(), Action::NewFolder(self.current_dir())),
-            (key(C::Delete), "Delete".to_owned(), Action::Delete { permanent: false }),
-            ("Tab".to_owned(), "Switch pane".to_owned(), Action::FocusPane(1 - self.pane)),
+            (key(C::Rename), tr!("Rename").to_owned(), Action::Rename),
+            (key(C::CopyToOther), if right { trf!("Copy to right") } else { trf!("Copy to left") }, Action::CopyToOther { mv: false }),
+            (key(C::MoveToOther), if right { trf!("Move to right") } else { trf!("Move to left") }, Action::CopyToOther { mv: true }),
+            (key(C::NewFolder), tr!("New folder").to_owned(), Action::NewFolder(self.current_dir())),
+            (key(C::Delete), tr!("Delete").to_owned(), Action::Delete { permanent: false }),
+            (tr!("Tab").to_owned(), tr!("Switch pane").to_owned(), Action::FocusPane(1 - self.pane)),
         ];
         let n = keys.len() as f32;
         let full = ui.available_rect_before_wrap();
@@ -7790,7 +7803,7 @@ impl App {
             _ => {}
         }
         let pal = self.pal;
-        let hint = format!(
+        let hint = trf!(
             "Up/Down next  ·  Enter open  ·  {} or Esc close",
             self.keymap.label(keymap::Command::QuickLook)
         );
@@ -7835,6 +7848,7 @@ impl App {
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
             ask_to_run: !self.run_without_asking,
+            language: self.language,
         };
         let mut tb = self.toolbar.clone();
         let mut ab = self.action_bar;
@@ -7842,7 +7856,8 @@ impl App {
         let mut lks = self.looks;
         let mut rules = self.rules.clone();
         let buttons_left = self.buttons_left;
-        egui::Window::new("Settings")
+        egui::Window::new(tr!("Settings"))
+            .id(Id::unique("settings_window"))
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
@@ -7857,15 +7872,15 @@ impl App {
                 // The X sits on the side chosen for the window buttons.
                 ui.horizontal(|ui| {
                     if buttons_left {
-                        if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
+                        if close_x(ui, &pal).on_hover_text(tr!("Close (Esc)")).clicked() {
                             open = false;
                         }
                         ui.add_space(theme::SP_XS);
                     }
-                    ui.label(RichText::new("Settings").size(theme::TEXT_XL).strong().color(pal.text));
+                    ui.label(RichText::new(tr!("Settings")).size(theme::TEXT_XL).strong().color(pal.text));
                     if !buttons_left {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if close_x(ui, &pal).on_hover_text("Close (Esc)").clicked() {
+                            if close_x(ui, &pal).on_hover_text(tr!("Close (Esc)")).clicked() {
                                 open = false;
                             }
                         });
@@ -7880,15 +7895,15 @@ impl App {
                     ui.spacing_mut().item_spacing.x = theme::SP_XS;
                     ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
                     for (p, label) in [
-                        (SettingsPage::General, "General"),
-                        (SettingsPage::Search, "Search"),
-                        (SettingsPage::Appearance, "Design"),
-                        (SettingsPage::Toolbar, "Top bar"),
-                        (SettingsPage::Rules, "Folder rules"),
-                        (SettingsPage::Keys, "Shortcuts"),
-                        (SettingsPage::Help, "Help and guide"),
+                        (SettingsPage::General, tr!("General")),
+                        (SettingsPage::Search, tr!("Search")),
+                        (SettingsPage::Appearance, tr!("Design")),
+                        (SettingsPage::Toolbar, tr!("Top bar")),
+                        (SettingsPage::Rules, tr!("Folder rules")),
+                        (SettingsPage::Keys, tr!("Shortcuts")),
+                        (SettingsPage::Help, tr!("Help and guide")),
                     ] {
-                        if ui.selectable_label(st.page == p, label).on_hover_text("Ctrl+Tab switches pages").clicked() {
+                        if ui.selectable_label(st.page == p, label).on_hover_text(tr!("Ctrl+Tab switches pages")).clicked() {
                             st.page = p;
                             st.capture = None;
                         }
@@ -7955,42 +7970,42 @@ impl App {
                 if st.page == SettingsPage::Help {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         ui.set_max_width(620.0);
-                        set_heading(ui, "CircleBack user guide");
+                        set_heading(ui, tr!("CircleBack user guide"));
                         ui.add(egui::Label::new(
-                            "A full tour with screenshots: columns and the details layout, \
+                            tr!("A full tour with screenshots: columns and the details layout, \
                              search and filters, split view, tabs and saved views, previews, \
-                             sorting, folder colors and every keyboard shortcut.",
+                             sorting, folder colors and every keyboard shortcut."),
                         ).wrap());
                         ui.add_space(theme::SP_S);
                         ui.horizontal(|ui| {
-                            if ui.button("Open the user guide").clicked() {
+                            if ui.button(tr!("Open the user guide")).clicked() {
                                 self.actions.push(Action::OpenGuide);
                             }
                             ui.add_space(theme::SP_S);
-                            if ui.link("Online version (GitHub)").clicked() {
+                            if ui.link(tr!("Online version (GitHub)")).clicked() {
                                 let _ = open::that_detached(GUIDE_URL);
                             }
                         });
-                        set_hint(ui, &pal, "The guide is built into CircleBack and opens in your browser, no internet needed.");
-                        set_heading(ui, "Quick tips");
+                        set_hint(ui, &pal, tr!("The guide is built into CircleBack and opens in your browser, no internet needed."));
+                        set_heading(ui, tr!("Quick tips"));
                         ui.spacing_mut().item_spacing.y = theme::SP_XS + 2.0;
                         for t in [
-                            "Ctrl+K opens the command palette: every action, sort, filter, place and setting, searchable.",
-                            "Left closes the open folder; Left in the first column moves to the sidebar (Up/Down, Enter).",
-                            "Start typing in any folder to filter it; Enter then searches all subfolders.",
-                            "Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders.",
-                            "Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files.",
-                            "Filters: type ext:pdf, size:>10MB, date:today or type:image in the search box.",
-                            "Sort by a field, then Shift+click another column title to sort within it.",
-                            "Ctrl+Tab and Ctrl+Shift+Tab move between tabs; Ctrl+T opens one, Ctrl+W closes it.",
-                            "Right-click a folder for Folder color, Compress to ZIP, Open in Terminal and more.",
+                            tr!("Ctrl+K opens the command palette: every action, sort, filter, place and setting, searchable."),
+                            tr!("Left closes the open folder; Left in the first column moves to the sidebar (Up/Down, Enter)."),
+                            tr!("Start typing in any folder to filter it; Enter then searches all subfolders."),
+                            tr!("Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders."),
+                            tr!("Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files."),
+                            tr!("Filters: type ext:pdf, size:>10MB, date:today or type:image in the search box."),
+                            tr!("Sort by a field, then Shift+click another column title to sort within it."),
+                            tr!("Ctrl+Tab and Ctrl+Shift+Tab move between tabs; Ctrl+T opens one, Ctrl+W closes it."),
+                            tr!("Right-click a folder for Folder color, Compress to ZIP, Open in Terminal and more."),
                         ] {
                             ui.horizontal_top(|ui| {
                                 ui.label(RichText::new("•").color(pal.accent));
                                 ui.add(egui::Label::new(t).wrap());
                             });
                         }
-                        set_heading(ui, "About");
+                        set_heading(ui, tr!("About"));
                         ui.label(RichText::new(format!("CircleBack {}", env!("CARGO_PKG_VERSION"))).color(pal.muted));
                         ui.add_space(theme::SP_L);
                     });
@@ -7999,17 +8014,17 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut st.filter)
-                            .hint_text("Find a command or key")
+                            .hint_text(tr!("Find a command or key"))
                             .desired_width(240.0),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Reset all").clicked() {
+                        if ui.button(tr!("Reset all")).clicked() {
                             acts.push(Box::new(|k: &mut Keymap| k.reset_all()));
                         }
                     });
                 });
                 ui.label(
-                    RichText::new("Click + to add a key, click a key to remove it.")
+                    RichText::new(tr!("Click + to add a key, click a key to remove it."))
                         .small()
                         .color(pal.muted),
                 );
@@ -8038,7 +8053,7 @@ impl App {
                                         for k in keys {
                                             if ui
                                                 .add(egui::Button::new(RichText::new(k.label()).monospace()))
-                                                .on_hover_text("Click to remove")
+                                                .on_hover_text(tr!("Click to remove"))
                                                 .clicked()
                                             {
                                                 acts.push(Box::new(move |m: &mut Keymap| m.unbind(c, k)));
@@ -8046,28 +8061,28 @@ impl App {
                                         }
                                         if st.capture == Some(c) {
                                             ui.label(
-                                                RichText::new("Press a key…  (Esc cancels)")
+                                                RichText::new(tr!("Press a key…  (Esc cancels)"))
                                                     .color(pal.accent),
                                             );
-                                        } else if mini_button(ui, "+").on_hover_text("Add a key").clicked() {
+                                        } else if mini_button(ui, "+").on_hover_text(tr!("Add a key")).clicked() {
                                             st.capture = Some(c);
                                         }
                                     });
                                     if self.keymap.is_default(c) {
                                         ui.label("");
-                                    } else if mini_button(ui, "Reset").clicked() {
+                                    } else if mini_button(ui, tr!("Reset")).clicked() {
                                         acts.push(Box::new(move |m: &mut Keymap| m.reset(c)));
                                     }
                                     ui.end_row();
                                 }
                             });
                         ui.add_space(theme::SP_M);
-                        ui.label(RichText::new("Fixed keys").strong());
+                        ui.label(RichText::new(tr!("Fixed keys")).strong());
                         egui::Grid::new("fixed_keys")
                             .num_columns(2)
                             .spacing(vec2(12.0, 4.0))
                             .show(ui, |ui| {
-                                for (k, what) in keymap::FIXED {
+                                for (k, what) in keymap::fixed() {
                                     ui.label(RichText::new(k).monospace().color(pal.muted));
                                     ui.label(RichText::new(what).color(pal.muted));
                                     ui.end_row();
@@ -8105,6 +8120,9 @@ impl App {
         self.custom_titlebar = g.custom_titlebar;
         self.buttons_left = g.buttons_left;
         self.run_without_asking = !g.ask_to_run;
+        if g.language != self.language {
+            self.set_language(g.language);
+        }
         if let Some(m) = msg {
             self.status = Some(m);
         }
@@ -8152,7 +8170,7 @@ impl App {
         let Some(e) = entry else {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Nothing selected").color(pal.muted));
+                ui.label(RichText::new(tr!("Nothing selected")).color(pal.muted));
             });
             return;
         };
@@ -8204,13 +8222,13 @@ impl App {
                 let drive = if at_drives { self.drives.get(&e.path).map(|d| (d.free, d.total)) } else { None };
                 let sub = if at_drives {
                     match drive {
-                        Some((free, total)) => format!("Drive · {} free of {}", fs::format_size(free), fs::format_size(total)),
-                        None => "Drive".to_owned(),
+                        Some((free, total)) => trf!("Drive · {} free of {}", fs::format_size(free), fs::format_size(total)),
+                        None => tr!("Drive").to_owned(),
                     }
                 } else if e.is_dir {
                     match count {
-                        Some(n) => format!("Folder · {n} items"),
-                        None => "Folder".to_owned(),
+                        Some(n) => trf!("Folder · {n} items"),
+                        None => tr!("Folder").to_owned(),
                     }
                 } else {
                     format!("{} · {}", fs::kind_label(&e), fs::format_size(e.size))
@@ -8226,20 +8244,20 @@ impl App {
         // mode (F11) the preview is small and the details get the room.
         let mut rows: Vec<(&'static str, String)> = if at_drives {
             // A drive: how full it is, not dates.
-            let mut v = vec![("Path", e.path.display().to_string())];
+            let mut v = vec![(tr!("Path"), e.path.display().to_string())];
             if let Some(d) = self.drives.get(&e.path) {
                 let used = d.total.saturating_sub(d.free);
                 let pct = if d.total > 0 { used as f64 * 100.0 / d.total as f64 } else { 0.0 };
-                v.push(("Capacity", fs::format_size(d.total)));
-                v.push(("Used", format!("{} ({pct:.0}%)", fs::format_size(used))));
-                v.push(("Free", fs::format_size(d.free)));
+                v.push((tr!("Capacity"), fs::format_size(d.total)));
+                v.push((tr!("Used"), format!("{} ({pct:.0}%)", fs::format_size(used))));
+                v.push((tr!("Free"), fs::format_size(d.free)));
             }
             v
         } else {
             vec![
-                ("Modified", fs::format_time(e.modified)),
-                ("Created", fs::format_time(e.created)),
-                ("Location", e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
+                (tr!("Modified"), fs::format_time(e.modified)),
+                (tr!("Created"), fs::format_time(e.created)),
+                (tr!("Location"), e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
             ]
         };
         // Empty values (no date known) are left out.
@@ -8252,10 +8270,10 @@ impl App {
             }
         }
         if let Some(m) = self.git.mark(&self.ctx, e.path.parent().unwrap_or(Path::new("")), &e.path) {
-            rows.push(("Git", m.label().to_owned()));
+            rows.push((tr!("Git"), m.label().to_owned()));
         }
         if self.starred.contains(&e.path) {
-            rows.push(("Starred", "yes".to_owned()));
+            rows.push((tr!("Starred"), tr!("yes").to_owned()));
         }
         let body = ui.available_rect_before_wrap();
         let want = rows.len() as f32 * 19.0 + 26.0 + if loading { 19.0 } else { 0.0 };
@@ -8293,7 +8311,7 @@ impl App {
                         ui.end_row();
                     }
                     if loading {
-                        ui.label(RichText::new("Reading details…").size(theme::TEXT_S).color(pal.muted));
+                        ui.label(RichText::new(tr!("Reading details…")).size(theme::TEXT_S).color(pal.muted));
                         ui.end_row();
                     }
                 });
@@ -8368,24 +8386,22 @@ impl App {
         ui.painter()
             .hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, pal.divider));
         let where_ = if global {
-            "everywhere".to_owned()
+            tr!("everywhere").to_owned()
         } else {
-            format!("in {}", fs::display_name(&s.root))
+            trf!("in {}", fs::display_name(&s.root))
         };
         let status = if let Some(t) = &s.title {
-            format!("{t}  ·  {} items", s.count())
+            trf!("{t}  ·  {} items", s.count())
         } else if s.done {
-            format!(
-                "{} results for “{}” {}  ·  {:.2} s",
+            trf!(
+                "{} results for “{}” {where_}  ·  {:.2} s",
                 s.count(),
                 s.query,
-                where_,
                 s.elapsed.as_secs_f32()
             )
         } else {
-            format!(
-                "Searching {} for “{}”…  {} found, {} items checked",
-                where_,
+            trf!(
+                "Searching {where_} for “{}”…  {} found, {} items checked",
                 s.query,
                 s.count(),
                 s.scanned()
@@ -8412,7 +8428,7 @@ impl App {
         ui.painter().text(
             line1.right_center() - vec2(16.0, 0.0),
             Align2::RIGHT_CENTER,
-            "Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close",
+            tr!("Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close"),
             FontId::proportional(theme::TEXT_S),
             pal.muted,
         );
@@ -8430,7 +8446,7 @@ impl App {
         let (cur_sort, asc, cur_group) = (s.sort, s.ascending, s.group);
         let mut new_sort = None;
         let mut new_group = None;
-        bar.label(RichText::new("Sort").size(theme::TEXT_S).color(pal.muted));
+        bar.label(RichText::new(tr!("Sort")).size(theme::TEXT_S).color(pal.muted));
         for k in crate::search::ResultSort::ALL {
             let on = k == cur_sort;
             let label = if on && k != crate::search::ResultSort::Best {
@@ -8443,7 +8459,7 @@ impl App {
             }
         }
         bar.add_space(theme::SP_L);
-        bar.label(RichText::new("Group").size(theme::TEXT_S).color(pal.muted));
+        bar.label(RichText::new(tr!("Group")).size(theme::TEXT_S).color(pal.muted));
         for g in crate::search::Grouping::ALL {
             if chip(&mut bar, &pal, g.label(), g == cur_group).clicked() {
                 new_group = Some(g);
@@ -8464,7 +8480,7 @@ impl App {
         if s.rows.is_empty() {
             body_ui.add_space(theme::SP_L);
             body_ui.label(
-                RichText::new(if s.done { "    No matches" } else { "    Looking…" }).color(pal.muted),
+                RichText::new(if s.done { tr!("    No matches") } else { tr!("    Looking…") }).color(pal.muted),
             );
             return;
         }
@@ -8779,7 +8795,7 @@ impl App {
                                 }
                             }
                         }
-                        let g = g.on_hover_text("Drag to resize · Shift+drag: all columns · Double-click: fit to content (Shift: all)");
+                        let g = g.on_hover_text(tr!("Drag to resize · Shift+drag: all columns · Double-click: fit to content (Shift: all)"));
                         let _ = g;
                         ui.painter().vline(
                             rect.right(),
@@ -8872,7 +8888,7 @@ impl App {
                 painter.rect_filled(x, 4.0, pal.hover);
             }
             paint_glyph(&painter, x.shrink(3.0), Glyph::Close, if xr.hovered() { pal.text } else { pal.muted });
-            if xr.on_hover_text("Clear filter (Esc)").clicked() {
+            if xr.on_hover_text(tr!("Clear filter (Esc)")).clicked() {
                 self.actions.push(Action::FocusColumn(i));
                 self.actions.push(Action::ClearFilter);
             }
@@ -8920,9 +8936,9 @@ impl App {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
                 RichText::new(if self.columns[i].filter.is_empty() {
-                    "    Empty folder"
+                    tr!("    Empty folder")
                 } else {
-                    "    No matches here.\n    Enter searches subfolders."
+                    tr!("    No matches here.\n    Enter searches subfolders.")
                 })
                 .color(pal.muted),
             );
@@ -8932,7 +8948,7 @@ impl App {
                 body_ui.horizontal(|ui| {
                     ui.add_space(10.0 - ui.spacing().item_spacing.x);
                     ui.label(
-                        RichText::new(format!("Ctrl+V pastes here · {nf} new folder\nRight-click for more"))
+                        RichText::new(trf!("Ctrl+V pastes here · {nf} new folder\nRight-click for more"))
                             .size(theme::TEXT_S)
                             .color(pal.muted),
                     );
@@ -9155,10 +9171,10 @@ impl App {
         // What a folder shows in the Size slot: item count, or drive free space.
         let extra = if e.is_dir && fields.contains(&Field::Size) {
             if is_drive {
-                self.drives.get(&e.path).map(|d| format!("{} free", fs::format_size(d.free)))
+                self.drives.get(&e.path).map(|d| trf!("{} free", fs::format_size(d.free)))
             } else {
                 self.folder_count(&e.path).map(|n| {
-                    if chevron { n.to_string() } else { format!("{n} items") }
+                    if chevron { n.to_string() } else { trf!("{n} items") }
                 })
             }
         } else {
@@ -9266,7 +9282,7 @@ impl App {
                 painter.circle_filled(center, 3.2, c);
             }
             if resp.hovered() {
-                resp.clone().on_hover_text(format!("Git: {}", m.label()));
+                resp.clone().on_hover_text(trf!("Git: {}", m.label()));
             }
         }
         if self.starred.contains(&e.path) {
@@ -9381,8 +9397,8 @@ impl App {
         let at_root = fs::is_drives(&dir);
         if shell::NATIVE {
             if ui
-                .button("Show more options (Windows menu)")
-                .on_hover_text("Shift+right-click opens it directly")
+                .button(tr!("Show more options (Windows menu)"))
+                .on_hover_text(tr!("Shift+right-click opens it directly"))
                 .clicked()
             {
                 self.actions.push(Action::ShellMenu);
@@ -9390,7 +9406,7 @@ impl App {
             }
             ui.separator();
         }
-        if ui.button(if is_dir { "Open" } else { "Open" }).clicked() {
+        if ui.button(if is_dir { tr!("Open") } else { tr!("Open") }).clicked() {
             self.actions.push(Action::Activate {
                 col,
                 path: path.to_path_buf(),
@@ -9399,23 +9415,23 @@ impl App {
             });
             ui.close();
         }
-        if is_dir && ui.button("Open in new tab").clicked() {
+        if is_dir && ui.button(tr!("Open in new tab")).clicked() {
             self.actions.push(Action::NewTab(path.to_path_buf()));
             ui.close();
         }
-        if is_dir && self.split && ui.button("Open in other pane").clicked() {
+        if is_dir && self.split && ui.button(tr!("Open in other pane")).clicked() {
             self.actions.push(Action::FocusPane(1 - self.pane));
             self.actions.push(Action::Navigate(path.to_path_buf()));
             ui.close();
         }
         if is_dir && !at_root && !self.pins.iter().any(|p| p == path) {
-            if ui.button("Add to Favorites").clicked() {
+            if ui.button(tr!("Add to Favorites")).clicked() {
                 self.actions.push(Action::Pin(path.to_path_buf()));
                 ui.close();
             }
         }
         let starred = self.starred.contains(path);
-        if ui.button(if starred { "Remove star" } else { "Star" }).clicked() {
+        if ui.button(if starred { tr!("Remove star") } else { tr!("Star") }).clicked() {
             if starred {
                 self.starred.remove(path);
             } else {
@@ -9423,17 +9439,17 @@ impl App {
             }
             ui.close();
         }
-        if !is_dir && shell::NATIVE && ui.button("Open with...").clicked() {
+        if !is_dir && shell::NATIVE && ui.button(tr!("Open with...")).clicked() {
             self.actions.push(Action::OpenWith(path.to_path_buf()));
             ui.close();
         }
         #[cfg(target_os = "linux")]
         self.linux_item_menu(ui, path, is_dir);
-        if is_dir && ui.button(format!("Open in {SYSTEM_FM}")).clicked() {
+        if is_dir && ui.button(trf!("Open in {}", system_fm())).clicked() {
             self.actions.push(Action::OpenInExplorer(path.to_path_buf()));
             ui.close();
         }
-        if ui.button("Open in Terminal").clicked() {
+        if ui.button(tr!("Open in Terminal")).clicked() {
             let d = if is_dir { path.to_path_buf() } else { dir.clone() };
             self.actions.push(Action::OpenTerminal(d));
             ui.close();
@@ -9443,29 +9459,29 @@ impl App {
         }
         ui.separator();
         if !at_root {
-            if self.menu_item(ui, "Compress to ZIP file", keymap::Command::Compress).clicked() {
+            if self.menu_item(ui, tr!("Compress to ZIP file"), keymap::Command::Compress).clicked() {
                 self.actions.push(Action::Compress);
                 ui.close();
             }
-            if self.menu_item(ui, "Send to a nearby device\u{2026}", keymap::Command::SendNearby).clicked() {
+            if self.menu_item(ui, tr!("Send to a nearby device\u{2026}"), keymap::Command::SendNearby).clicked() {
                 self.actions.push(Action::SendNearby);
                 ui.close();
             }
             if !is_dir && crate::archive::is_archive(path) {
-                if self.menu_item(ui, "Extract here", keymap::Command::ExtractHere).clicked() {
+                if self.menu_item(ui, tr!("Extract here"), keymap::Command::ExtractHere).clicked() {
                     self.actions.push(Action::Extract { here: true });
                     ui.close();
                 }
                 let label = if self.selection().len() > 1 {
-                    "Extract each to its own folder".to_owned()
+                    tr!("Extract each to its own folder").to_owned()
                 } else {
-                    format!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(path))
+                    trf!("Extract to \u{201c}{}\u{201d}", crate::archive::stem(path))
                 };
                 if self.menu_item(ui, &label, keymap::Command::ExtractToFolder).clicked() {
                     self.actions.push(Action::Extract { here: false });
                     ui.close();
                 }
-                if self.menu_item(ui, "Extract to\u{2026}", keymap::Command::ExtractTo).clicked() {
+                if self.menu_item(ui, tr!("Extract to\u{2026}"), keymap::Command::ExtractTo).clicked() {
                     self.actions.push(Action::ExtractDialog);
                     ui.close();
                 }
@@ -9473,11 +9489,11 @@ impl App {
             ui.separator();
         }
         if !at_root {
-            if ui.add(egui::Button::new("Cut").shortcut_text("Ctrl+X")).clicked() {
+            if ui.add(egui::Button::new(tr!("Cut")).shortcut_text(tr!("Ctrl+X"))).clicked() {
                 self.actions.push(Action::Cut);
                 ui.close();
             }
-            if ui.add(egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
+            if ui.add(egui::Button::new(tr!("Copy")).shortcut_text(tr!("Ctrl+C"))).clicked() {
                 self.actions.push(Action::Copy);
                 ui.close();
             }
@@ -9485,7 +9501,7 @@ impl App {
         if ui
             .add_enabled(
                 self.can_paste() && !at_root,
-                egui::Button::new("Paste").shortcut_text("Ctrl+V"),
+                egui::Button::new(tr!("Paste")).shortcut_text(tr!("Ctrl+V")),
             )
             .clicked()
         {
@@ -9497,28 +9513,28 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if self.menu_item(ui, "Copy path", keymap::Command::CopyPath).clicked() {
+        if self.menu_item(ui, tr!("Copy path"), keymap::Command::CopyPath).clicked() {
             self.actions.push(Action::CopyPath(path.to_path_buf()));
             ui.close();
         }
         if !at_root {
-            if self.menu_item(ui, "Rename", keymap::Command::Rename).clicked() {
+            if self.menu_item(ui, tr!("Rename"), keymap::Command::Rename).clicked() {
                 self.actions.push(Action::Rename);
                 ui.close();
             }
-            if self.menu_item(ui, "Delete", keymap::Command::Delete).clicked() {
+            if self.menu_item(ui, tr!("Delete"), keymap::Command::Delete).clicked() {
                 self.actions.push(Action::Delete { permanent: false });
                 ui.close();
             }
             ui.separator();
-            if self.menu_item(ui, "New folder", keymap::Command::NewFolder).clicked() {
+            if self.menu_item(ui, tr!("New folder"), keymap::Command::NewFolder).clicked() {
                 self.actions.push(Action::NewFolder(dir));
                 ui.close();
             }
         }
         {
             ui.separator();
-            if self.menu_item(ui, "Properties", keymap::Command::Properties).clicked() {
+            if self.menu_item(ui, tr!("Properties"), keymap::Command::Properties).clicked() {
                 self.actions.push(Action::Properties(path.to_path_buf()));
                 ui.close();
             }
@@ -9533,10 +9549,10 @@ impl App {
 
     fn sort_menu(&mut self, ui: &mut Ui, dir: &Path) {
         let cur = self.sort_for(dir);
-        ui.menu_button("Sort by", |ui| {
+        ui.menu_button(tr!("Sort by"), |ui| {
             menu_look(ui);
             let pal = self.pal;
-            menu_caption(ui, &pal, "This folder");
+            menu_caption(ui, &pal, tr!("This folder"));
             for k in SortKey::ALL {
                 let arrow = if cur.key == k {
                     format!("  ({})", k.direction(cur.ascending))
@@ -9548,8 +9564,8 @@ impl App {
                 }
             }
             ui.separator();
-            menu_caption(ui, &pal, "Then by")
-                .on_hover_text("Orders items that tie on the levels above. Shift+click a column title in Details does the same.");
+            menu_caption(ui, &pal, tr!("Then by"))
+                .on_hover_text(tr!("Orders items that tie on the levels above. Shift+click a column title in Details does the same."));
             for k in SortKey::ALL.into_iter().filter(|k| *k != cur.key) {
                 let level = cur.level_of(k);
                 let text = match level {
@@ -9569,19 +9585,19 @@ impl App {
                 }
             }
             if cur.then.iter().any(|t| t.is_some()) {
-                if ui.button("Clear further levels").clicked() {
+                if ui.button(tr!("Clear further levels")).clicked() {
                     for k in SortKey::ALL {
                         self.actions.push(Action::SortDrop(dir.to_path_buf(), k));
                     }
                 }
             }
             ui.separator();
-            if menu_toggle(ui, &pal, "Folders first", !cur.mix_folders, "").clicked() {
+            if menu_toggle(ui, &pal, tr!("Folders first"), !cur.mix_folders, "").clicked() {
                 self.actions.push(Action::ToggleFoldersFirst(dir.to_path_buf()));
             }
             ui.separator();
             if ui
-                .add_enabled(cur != self.sort || !self.folder_sorts.is_empty(), egui::Button::new("Use for all folders"))
+                .add_enabled(cur != self.sort || !self.folder_sorts.is_empty(), egui::Button::new(tr!("Use for all folders")))
                 .clicked()
             {
                 self.actions.push(Action::SortAll(dir.to_path_buf()));
@@ -9593,7 +9609,7 @@ impl App {
     /// A "Color" submenu with swatches for the selected folders.
     fn color_menu(&mut self, ui: &mut Ui, path: &Path) {
         let current = self.folder_colors.get(path).copied();
-        ui.menu_button("Folder color", |ui| {
+        ui.menu_button(tr!("Folder color"), |ui| {
             menu_look(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -9606,14 +9622,14 @@ impl App {
                         p.circle_stroke(r.center(), 10.0, Stroke::new(1.5, ui.visuals().strong_text_color()));
                     }
                     p.circle_filled(r.center(), 7.5, c);
-                    if resp.on_hover_text(*name).clicked() {
+                    if resp.on_hover_text(crate::i18n::color(name)).clicked() {
                         self.actions.push(Action::FolderColor(Some(k)));
                         ui.close();
                     }
                 }
             });
             if ui
-                .add_enabled(current.is_some(), egui::Button::new("No color"))
+                .add_enabled(current.is_some(), egui::Button::new(tr!("No color")))
                 .clicked()
             {
                 self.actions.push(Action::FolderColor(None));
@@ -9634,12 +9650,12 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     if retrying {
                         ui.spinner();
-                        ui.label("Trying again…");
-                    } else if ui.button("Try again").clicked() {
+                        ui.label(tr!("Trying again…"));
+                    } else if ui.button(tr!("Try again")).clicked() {
                         self.actions.push(Action::RetryDir(dir.to_path_buf()));
                     }
                     if !fs::is_drives(dir)
-                        && ui.button(format!("Open in {SYSTEM_FM}")).on_hover_text("Look at this folder with the system's own file manager").clicked()
+                        && ui.button(trf!("Open in {}", system_fm())).on_hover_text(tr!("Look at this folder with the system's own file manager")).clicked()
                     {
                         self.actions.push(Action::OpenInExplorer(dir.to_path_buf()));
                     }
@@ -9652,20 +9668,20 @@ impl App {
         menu_look(ui);
         let at_root = fs::is_drives(dir);
         if ui
-            .add_enabled(self.can_paste() && !at_root, egui::Button::new("Paste"))
+            .add_enabled(self.can_paste() && !at_root, egui::Button::new(tr!("Paste")))
             .clicked()
         {
             self.actions.push(Action::Paste(dir.to_path_buf()));
             ui.close();
         }
         ui.add_enabled_ui(!at_root, |ui| {
-            ui.menu_button("New", |ui| {
+            ui.menu_button(tr!("New"), |ui| {
                 menu_look(ui);
-                if ui.button("Folder").clicked() {
+                if ui.button(tr!("Folder")).clicked() {
                     self.actions.push(Action::NewFolder(dir.to_path_buf()));
                     ui.close();
                 }
-                if ui.button("Text document").clicked() {
+                if ui.button(tr!("Text document")).clicked() {
                     self.actions.push(Action::NewTextFile(dir.to_path_buf()));
                     ui.close();
                 }
@@ -9673,26 +9689,26 @@ impl App {
         });
         ui.separator();
         self.sort_menu(ui, dir);
-        if self.rules.folder().as_deref() == Some(dir) && self.menu_item(ui, "Sort by your folder rules\u{2026}", keymap::Command::SortByRules).clicked() {
+        if self.rules.folder().as_deref() == Some(dir) && self.menu_item(ui, tr!("Sort by your folder rules\u{2026}"), keymap::Command::SortByRules).clicked() {
             self.actions.push(Action::SortByRules);
             ui.close();
         }
-        if ui.button("Refresh").clicked() {
+        if ui.button(tr!("Refresh")).clicked() {
             self.actions.push(Action::Refresh);
             ui.close();
         }
         ui.separator();
-        if ui.button("Open in Terminal").clicked() {
+        if ui.button(tr!("Open in Terminal")).clicked() {
             self.actions.push(Action::OpenTerminal(dir.to_path_buf()));
             ui.close();
         }
-        if ui.button("Copy path").clicked() {
+        if ui.button(tr!("Copy path")).clicked() {
             self.actions.push(Action::CopyPath(dir.to_path_buf()));
             ui.close();
         }
         if !at_root || !cfg!(windows) {
             ui.separator();
-            if ui.button("Properties").clicked() {
+            if ui.button(tr!("Properties")).clicked() {
                 self.actions.push(Action::Properties(dir.to_path_buf()));
                 ui.close();
             }
@@ -9782,7 +9798,7 @@ impl App {
                 );
             }
         }
-        let resp = resp.on_hover_text("Click to sort, Shift+click to add as a further sort level");
+        let resp = resp.on_hover_text(tr!("Click to sort, Shift+click to add as a further sort level"));
         if resp.clicked() {
             let shift = ui.input(|i| i.modifiers.shift);
             self.actions.push(if shift {
@@ -9822,7 +9838,7 @@ impl App {
             egui::pos2(name_right, header.bottom()),
         );
         let id = ui.scope_id().with("hdr_name");
-        self.sort_header(ui, name_rect, "Name", SortKey::Name, false, id);
+        self.sort_header(ui, name_rect, tr!("Name"), SortKey::Name, false, id);
         self.field_headers(ui, header, &slots, "dh");
         // Drag the left edge of a column title to resize that column; the
         // Name column takes what is left. Double-click: automatic width.
@@ -9849,7 +9865,7 @@ impl App {
             if g.double_clicked() {
                 self.field_w.remove(&f);
             }
-            g.on_hover_text("Drag to resize · Double-click: automatic width");
+            g.on_hover_text(tr!("Drag to resize · Double-click: automatic width"));
         }
         ui.advance_cursor_after_rect(header);
 
@@ -9879,9 +9895,9 @@ impl App {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
                 RichText::new(if self.columns[a].filter.is_empty() {
-                    "      Empty folder"
+                    tr!("      Empty folder")
                 } else {
-                    "      No matches here. Press Enter to search subfolders."
+                    tr!("      No matches here. Press Enter to search subfolders.")
                 })
                 .color(self.pal.muted),
             );
@@ -9939,9 +9955,9 @@ impl App {
         hui.spacing_mut().slider_width = 140.0;
         let r = hui
             .add(egui::Slider::new(&mut size, MIN_THUMB..=MAX_THUMB).show_value(false))
-            .on_hover_text("Thumbnail size: Ctrl+mouse wheel, or Ctrl+Plus and Ctrl+Minus");
+            .on_hover_text(tr!("Thumbnail size: Ctrl+mouse wheel, or Ctrl+Plus and Ctrl+Minus"));
         self.ring_reg(Zone::Top, r.rect, Action::ThumbSize(1.25));
-        hui.label(RichText::new("Size").size(theme::TEXT_S).color(pal.muted));
+        hui.label(RichText::new(tr!("Size")).size(theme::TEXT_S).color(pal.muted));
         if size != self.thumb_size {
             self.thumb_size = size.round();
         }
@@ -9983,9 +9999,9 @@ impl App {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
                 RichText::new(if self.columns[a].filter.is_empty() {
-                    "      Empty folder"
+                    tr!("      Empty folder")
                 } else {
-                    "      No matches here. Press Enter to search subfolders."
+                    tr!("      No matches here. Press Enter to search subfolders.")
                 })
                 .color(pal.muted),
             );
@@ -10177,7 +10193,7 @@ impl App {
             ui.set_width(380.0);
             match dialog {
                 Dialog::Rename { from, name, focus } => {
-                    ui.heading("Rename");
+                    ui.heading(tr!("Rename"));
                     ui.add_space(theme::SP_S);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
@@ -10193,7 +10209,7 @@ impl App {
                     }
                 }
                 Dialog::NewFolder { dir, name, focus } => {
-                    ui.heading("New folder");
+                    ui.heading(tr!("New folder"));
                     ui.add_space(theme::SP_S);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
@@ -10210,17 +10226,17 @@ impl App {
                     startup,
                     focus,
                 } => {
-                    ui.heading("Save view");
+                    ui.heading(tr!("Save view"));
                     ui.add_space(theme::SP_S);
                     ui.label(
                         RichText::new(
-                            "Saves the layout, visible columns, sort order and hidden-files setting.",
+                            tr!("Saves the layout, visible columns, sort order and hidden-files setting."),
                         )
                         .weak(),
                     );
                     ui.add_space(theme::SP_XS);
-                    ui.checkbox(with_folder, "Also reopen the current tabs and folders");
-                    ui.checkbox(startup, "Open this view when CircleBack starts");
+                    ui.checkbox(with_folder, tr!("Also reopen the current tabs and folders"));
+                    ui.checkbox(startup, tr!("Open this view when CircleBack starts"));
                     ui.add_space(theme::SP_XS);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
@@ -10230,7 +10246,7 @@ impl App {
                     }
                 }
                 Dialog::RenameView { index, name, focus } => {
-                    ui.heading("Rename view");
+                    ui.heading(tr!("Rename view"));
                     ui.add_space(theme::SP_S);
                     let (ok, cancel) = name_prompt(ui, name, focus);
                     close = cancel;
@@ -10242,12 +10258,12 @@ impl App {
                 Dialog::BatchRename { paths, items, spec, focus } => {
                     use crate::batch::{self, Mode};
                     ui.set_width(560.0);
-                    ui.heading(format!("Rename {} items", paths.len()));
+                    ui.heading(trf!("Rename {} items", paths.len()));
                     ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut spec.mode, Mode::Replace, "Find and replace");
-                        ui.selectable_value(&mut spec.mode, Mode::Template, "Template and numbers");
-                        ui.label(RichText::new("Ctrl+Tab switches").weak().size(theme::TEXT_S));
+                        ui.selectable_value(&mut spec.mode, Mode::Replace, tr!("Find and replace"));
+                        ui.selectable_value(&mut spec.mode, Mode::Template, tr!("Template and numbers"));
+                        ui.label(RichText::new(tr!("Ctrl+Tab switches")).weak().size(theme::TEXT_S));
                     });
                     if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
                         spec.mode = if spec.mode == Mode::Replace { Mode::Template } else { Mode::Replace };
@@ -10257,29 +10273,29 @@ impl App {
                     let first = match spec.mode {
                         Mode::Replace => {
                             let r = egui::Grid::new("batch_replace").num_columns(2).show(ui, |ui| {
-                                ui.label("Find");
+                                ui.label(tr!("Find"));
                                 let f = ui.add(egui::TextEdit::singleline(&mut spec.find).desired_width(f32::INFINITY));
                                 ui.end_row();
-                                ui.label("Replace with");
+                                ui.label(tr!("Replace with"));
                                 ui.add(egui::TextEdit::singleline(&mut spec.replace).desired_width(f32::INFINITY));
                                 ui.end_row();
                                 f
                             }).inner;
-                            ui.checkbox(&mut spec.case_sensitive, "Match case");
+                            ui.checkbox(&mut spec.case_sensitive, tr!("Match case"));
                             r
                         }
                         Mode::Template => {
                             let r = egui::Grid::new("batch_tpl").num_columns(2).show(ui, |ui| {
-                                ui.label("Name");
+                                ui.label(tr!("Name"));
                                 let f = ui.add(egui::TextEdit::singleline(&mut spec.template).desired_width(f32::INFINITY));
                                 ui.end_row();
-                                ui.label("Start at");
+                                ui.label(tr!("Start at"));
                                 ui.add(egui::DragValue::new(&mut spec.start).range(0..=999_999));
                                 ui.end_row();
                                 f
                             }).inner;
-                            ui.label(RichText::new("{name} old name · {ext} extension · {date} modified date · ### number, padded").weak().size(theme::TEXT_S));
-                            ui.checkbox(&mut spec.keep_ext, "Keep the extension");
+                            ui.label(RichText::new(tr!("{name} old name · {ext} extension · {date} modified date · ### number, padded")).weak().size(theme::TEXT_S));
+                            ui.checkbox(&mut spec.keep_ext, tr!("Keep the extension"));
                             r
                         }
                     };
@@ -10312,7 +10328,7 @@ impl App {
                     ui.add_space(theme::SP_S);
                     let can = changed > 0 && bad == 0;
                     ui.horizontal(|ui| {
-                        let ok = ui.add_enabled(can, primary_button(ui, &format!("Rename {changed}"))).clicked()
+                        let ok = ui.add_enabled(can, primary_button(ui, &trf!("Rename {changed}"))).clicked()
                             || (can && ui.input(|i| i.key_pressed(Key::Enter)));
                         if ok {
                             close = true;
@@ -10322,20 +10338,20 @@ impl App {
                                 .collect();
                             submit = Some(Op::RenameMany { pairs });
                         }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        if ui.button(tr!("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             close = true;
                         }
                         if bad > 0 {
-                            ui.label(RichText::new(format!("{bad} names need fixing")).color(ui.visuals().error_fg_color));
+                            ui.label(RichText::new(trf!("{bad} names need fixing")).color(ui.visuals().error_fg_color));
                         }
                     });
                 }
                 Dialog::SelectPattern { pattern, add, focus } => {
-                    ui.heading("Select by pattern");
+                    ui.heading(tr!("Select by pattern"));
                     ui.add_space(theme::SP_S);
-                    ui.label(RichText::new("For example *.jpg, or several: *.jpg *.png. Without * it matches part of the name.").weak());
+                    ui.label(RichText::new(tr!("For example *.jpg, or several: *.jpg *.png. Without * it matches part of the name.")).weak());
                     ui.add_space(theme::SP_XS);
-                    ui.checkbox(add, "Add to the current selection");
+                    ui.checkbox(add, tr!("Add to the current selection"));
                     let resp = ui.add(egui::TextEdit::singleline(pattern).desired_width(f32::INFINITY));
                     if *focus {
                         resp.request_focus();
@@ -10345,8 +10361,8 @@ impl App {
                     let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
                     ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
-                        ok |= ui.add(primary_button(ui, "Select")).clicked();
-                        cancel |= ui.button("Cancel").clicked();
+                        ok |= ui.add(primary_button(ui, tr!("Select"))).clicked();
+                        cancel |= ui.button(tr!("Cancel")).clicked();
                     });
                     if ok && !pattern.trim().is_empty() {
                         close = true;
@@ -10357,26 +10373,26 @@ impl App {
                 }
                 #[cfg(unix)]
                 Dialog::RunFile { path, script, never_ask } => {
-                    ui.heading(format!("Run \u{201c}{}\u{201d}?", fs::display_name(path)));
+                    ui.heading(trf!("Run \u{201c}{}\u{201d}?", fs::display_name(path)));
                     ui.add_space(theme::SP_S);
                     ui.add(egui::Label::new(if *script {
-                        "This is an executable script. Run it, or open it as a document?"
+                        tr!("This is an executable script. Run it, or open it as a document?")
                     } else {
-                        "This is a program. Only run programs you trust."
+                        tr!("This is a program. Only run programs you trust.")
                     }).wrap());
                     ui.add_space(theme::SP_XS);
-                    ui.checkbox(never_ask, "Don't ask again (Settings > General can turn it back on)");
+                    ui.checkbox(never_ask, tr!("Don't ask again (Settings > General can turn it back on)"));
                     ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
-                        if ui.add(primary_button(ui, "Run")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if ui.add(primary_button(ui, tr!("Run"))).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                             close = true;
                             act = Some(Action::RunFile(path.clone(), *never_ask));
                         }
-                        if *script && ui.button("Open as document").clicked() {
+                        if *script && ui.button(tr!("Open as document")).clicked() {
                             close = true;
                             act = Some(Action::OpenAsDocument(path.clone()));
                         }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        if ui.button(tr!("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             close = true;
                         }
                     });
@@ -10390,29 +10406,29 @@ impl App {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);
                 }
                 Dialog::ConfirmDelete { paths, no_trash } => {
-                    ui.heading("Delete permanently?");
+                    ui.heading(tr!("Delete permanently?"));
                     ui.add_space(theme::SP_S);
                     if *no_trash {
-                        let what = if paths.len() == 1 { "This item" } else { "These items" };
-                        ui.label(format!(
-                            "{what} can't be moved to the {}: this drive has none, or you can't create one on it.",
-                            crate::ops::TRASH_NAME
-                        ));
+                        ui.label(if paths.len() == 1 {
+                            trf!("This item can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.")
+                        } else {
+                            trf!("These items can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.")
+                        });
                         ui.add_space(theme::SP_XS);
                     }
                     for p in paths.iter().take(6) {
                         ui.label(p.display().to_string());
                     }
                     if paths.len() > 6 {
-                        ui.label(format!("…and {} more", paths.len() - 6));
+                        ui.label(trf!("…and {} more", paths.len() - 6));
                     }
                     ui.label(
-                        RichText::new("This cannot be undone.").color(ui.visuals().warn_fg_color),
+                        RichText::new(tr!("This cannot be undone.")).color(ui.visuals().warn_fg_color),
                     );
                     ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
                         if ui
-                            .add(egui::Button::new(RichText::new("Delete").color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28)))
+                            .add(egui::Button::new(RichText::new(tr!("Delete")).color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28)))
                             .clicked()
                             || ui.input(|i| i.key_pressed(Key::Enter))
                         {
@@ -10421,7 +10437,7 @@ impl App {
                                 paths: paths.clone(),
                             });
                         }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
+                        if ui.button(tr!("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape))
                         {
                             close = true;
                         }
@@ -10454,7 +10470,7 @@ impl App {
             if startup {
                 self.default_view = Some(name.clone());
             }
-            self.status = Some((format!("Saved view {name}"), false));
+            self.status = Some((trf!("Saved view {name}"), false));
         }
         if let Some((k, name)) = view_renamed {
             if let Some(v) = self.views.get_mut(k) {
@@ -10506,7 +10522,7 @@ fn name_prompt(ui: &mut Ui, name: &mut String, focus: &mut bool) -> (bool, bool)
     ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
         ok |= ui.add(primary_button(ui, "OK")).clicked();
-        cancel |= ui.button("Cancel").clicked();
+        cancel |= ui.button(tr!("Cancel")).clicked();
     });
     (ok && !name.trim().is_empty(), cancel)
 }
@@ -10659,12 +10675,12 @@ fn icon_button(ui: &mut Ui, pal: &Palette, g: Glyph, enabled: bool, on: bool) ->
 /// Segment of the view switcher.
 /// The Top bar page of Settings: show, hide and reorder the toolbar items.
 fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag: &mut Option<usize>, sel: &mut Option<usize>, action_bar: &mut bool) {
-    ui.label(RichText::new("Action bar").size(theme::TEXT_L).strong());
+    ui.label(RichText::new(tr!("Action bar")).size(theme::TEXT_L).strong());
     ui.add_space(theme::SP_XS);
-    ui.checkbox(action_bar, "Show the action bar above the files");
-    set_hint(ui, pal, "New folder, plus Cut, Copy, Paste, Rename, Delete and Star for the selection, with their names.");
-    set_heading(ui, "Top bar");
-    set_hint(ui, pal, "Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here.");
+    ui.checkbox(action_bar, tr!("Show the action bar above the files"));
+    set_hint(ui, pal, tr!("New folder, plus Cut, Copy, Paste, Rename, Delete and Star for the selection, with their names."));
+    set_heading(ui, tr!("Top bar"));
+    set_hint(ui, pal, tr!("Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here."));
     ui.add_space(theme::SP_S);
     let mut moved: Option<(usize, usize)> = None;
     if let Some(k) = *sel {
@@ -10702,11 +10718,11 @@ fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag
                     *sel = Some(k);
                 }
                 if fixed {
-                    ui.label(RichText::new("always shown").size(theme::TEXT_S).color(pal.muted));
+                    ui.label(RichText::new(tr!("always shown")).size(theme::TEXT_S).color(pal.muted));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let d = icon_button(ui, pal, Glyph::ArrowDown, k + 1 < tb.len(), false).on_hover_text("Move down (Alt+Down)");
-                    let u = icon_button(ui, pal, Glyph::ArrowUp, k > 0, false).on_hover_text("Move up (Alt+Up)");
+                    let d = icon_button(ui, pal, Glyph::ArrowDown, k + 1 < tb.len(), false).on_hover_text(tr!("Move down (Alt+Down)"));
+                    let u = icon_button(ui, pal, Glyph::ArrowUp, k > 0, false).on_hover_text(tr!("Move up (Alt+Up)"));
                     if u.clicked() {
                         moved = Some((k, k - 1));
                     }
@@ -10754,7 +10770,7 @@ fn toolbar_page(ui: &mut Ui, pal: &Palette, tb: &mut Vec<(ToolItem, bool)>, drag
         *sel = Some(b);
     }
     ui.add_space(theme::SP_M);
-    if ui.button("Reset the top bar").clicked() {
+    if ui.button(tr!("Reset the top bar")).clicked() {
         *tb = ToolItem::DEFAULT.to_vec();
         *sel = None;
     }
@@ -10774,40 +10790,40 @@ fn close_x(ui: &mut Ui, pal: &Palette) -> egui::Response {
 
 /// Make CircleBack open folders instead of File Explorer / GNOME Files.
 fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg: &mut Option<(String, bool)>) {
-    set_heading(ui, "Default file manager");
+    set_heading(ui, tr!("Default file manager"));
     let mut on = *cached.get_or_insert_with(crate::default_fm::is_default);
-    let other = if cfg!(windows) { "File Explorer" } else { "GNOME Files" };
-    if ui.checkbox(&mut on, format!("Open folders in CircleBack instead of {other}")).changed() {
+    let other = if cfg!(windows) { tr!("File Explorer") } else { "GNOME Files" };
+    if ui.checkbox(&mut on, trf!("Open folders in CircleBack instead of {other}")).changed() {
         let r = if on { crate::default_fm::enable() } else { crate::default_fm::disable() };
         match r {
             Ok(()) => {
                 *cached = Some(on);
                 *msg = Some((
                     if on {
-                        "CircleBack is now the default file manager".to_owned()
+                        tr!("CircleBack is now the default file manager").to_owned()
                     } else {
-                        format!("{other} is the default file manager again")
+                        trf!("{other} is the default file manager again")
                     },
                     false,
                 ));
             }
-            Err(e) => *msg = Some((format!("Could not change the default: {e}"), true)),
+            Err(e) => *msg = Some((trf!("Could not change the default: {e}"), true)),
         }
     }
     set_hint(
         ui,
         pal,
         if cfg!(windows) {
-            "Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
+            tr!("Folders you open from the desktop, shortcuts and other programs, and Win+E, open \
              in CircleBack. Only your own account is changed and no administrator rights are \
              needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again. \
              \"Open in File Explorer\" (right-click a folder, or Ctrl+K) still reaches Explorer, and \
              running CircleBack.exe --restore-explorer gives folders back to Explorer without \
-             opening CircleBack."
+             opening CircleBack.")
         } else {
-            "Folders you open from Activities, other apps and \"Show in folder\" in browsers \
+            tr!("Folders you open from Activities, other apps and \"Show in folder\" in browsers \
              open in CircleBack. Only your own account is changed (no root needed). Untick to go \
-             back to GNOME Files. If you move the circleback program, tick it again."
+             back to GNOME Files. If you move the circleback program, tick it again.")
         },
     );
 }
@@ -10835,33 +10851,33 @@ fn notes_list(ui: &mut Ui, pal: &Palette, notes: &[crate::update::Notes]) {
 /// Settings > General > Updates: the version, Check now and the options.
 fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
     use crate::update::State;
-    set_heading(ui, "Updates");
+    set_heading(ui, tr!("Updates"));
     ui.horizontal(|ui| {
         ui.label(format!("CircleBack {}", env!("CARGO_PKG_VERSION")));
         ui.add_space(theme::SP_S);
         let (line, err) = match &up.state {
             State::Idle => (String::new(), false),
-            State::Checking => ("Checking GitHub…".to_owned(), false),
-            State::UpToDate => ("This is the latest version.".to_owned(), false),
+            State::Checking => (tr!("Checking GitHub…").to_owned(), false),
+            State::UpToDate => (tr!("This is the latest version.").to_owned(), false),
             State::Available(r) if r.asset.is_none() => (
-                format!("Version {} is out. Download it from the release page.", r.version),
+                trf!("Version {} is out. Download it from the release page.", r.version),
                 false,
             ),
-            State::Available(r) => (format!("Version {} is available.", r.version), false),
+            State::Available(r) => (trf!("Version {} is available.", r.version), false),
             State::Downloading { rel, got, .. } => {
                 let total = rel.asset.as_ref().map(|a| a.size).unwrap_or(0).max(1);
-                (format!("Downloading {}: {}%", rel.version, got * 100 / total), false)
+                (trf!("Downloading {}: {}%", rel.version, got * 100 / total), false)
             }
             State::Ready { rel, .. } => (
                 if cfg!(windows) {
-                    format!("Version {} is downloaded. It installs when you close CircleBack.", rel.version)
+                    trf!("Version {} is downloaded. It installs when you close CircleBack.", rel.version)
                 } else {
-                    format!("Version {} is downloaded.", rel.version)
+                    trf!("Version {} is downloaded.", rel.version)
                 },
                 false,
             ),
-            State::Installing(r) => (format!("Installing {}…", r.version), false),
-            State::Installed(r) => (format!("Version {} is installed. Restart CircleBack to use it.", r.version), false),
+            State::Installing(r) => (trf!("Installing {}…", r.version), false),
+            State::Installed(r) => (trf!("Version {} is installed. Restart CircleBack to use it.", r.version), false),
             State::Failed(e) => (e.clone(), true),
         };
         if matches!(up.state, State::Checking | State::Downloading { .. } | State::Installing(_)) {
@@ -10873,14 +10889,14 @@ fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
     });
     ui.horizontal(|ui| {
         let busy = up.busy();
-        if ui.add_enabled(!busy, egui::Button::new("Check now")).clicked() {
+        if ui.add_enabled(!busy, egui::Button::new(tr!("Check now"))).clicked() {
             up.check(true);
         }
         let label = match &up.state {
-            State::Available(r) if r.asset.is_none() => Some("Open the release page"),
-            State::Available(_) | State::Downloading { then_install: false, .. } => Some("Update now"),
-            State::Ready { .. } => Some(if cfg!(windows) { "Install and restart now" } else { "Install now" }),
-            State::Installed(_) => Some("Restart CircleBack"),
+            State::Available(r) if r.asset.is_none() => Some(tr!("Open the release page")),
+            State::Available(_) | State::Downloading { then_install: false, .. } => Some(tr!("Update now")),
+            State::Ready { .. } => Some(if cfg!(windows) { tr!("Install and restart now") } else { tr!("Install now") }),
+            State::Installed(_) => Some(tr!("Restart CircleBack")),
             _ => None,
         };
         if let Some(l) = label {
@@ -10892,97 +10908,97 @@ fn update_section(ui: &mut Ui, pal: &Palette, up: &mut crate::update::Updater) {
             }
         }
         if let Some(r) = up.release() {
-            if ui.link("What's new").clicked() {
+            if ui.link(tr!("What's new")).clicked() {
                 let _ = open::that_detached(&r.page);
             }
         }
     });
     if let Some(r) = up.release().filter(|r| !r.notes.is_empty()).cloned() {
         ui.add_space(theme::SP_XS);
-        ui.label(RichText::new("What's new").size(theme::TEXT_S).strong().color(pal.muted));
+        ui.label(RichText::new(tr!("What's new")).size(theme::TEXT_S).strong().color(pal.muted));
         notes_list(ui, pal, &r.notes);
         ui.add_space(theme::SP_XS);
     }
-    ui.checkbox(&mut up.auto_check, "Check for updates when CircleBack starts (once a day)");
+    ui.checkbox(&mut up.auto_check, tr!("Check for updates when CircleBack starts (once a day)"));
     if cfg!(windows) {
         ui.add_enabled(
             up.auto_check,
-            egui::Checkbox::new(&mut up.background, "Download updates in the background and install them when I close CircleBack"),
+            egui::Checkbox::new(&mut up.background, tr!("Download updates in the background and install them when I close CircleBack")),
         );
     }
     set_hint(
         ui,
         pal,
         if cfg!(windows) {
-            "Updates come from the Releases page of github.com/nannolo45/circleback. \
-             CircleBack Setup replaces this copy in place and keeps your settings."
+            tr!("Updates come from the Releases page of github.com/nannolo45/circleback. \
+             CircleBack Setup replaces this copy in place and keeps your settings.")
         } else {
-            "Updates come from the Releases page of github.com/nannolo45/circleback. \
-             The RPM installs with dnf after you approve it with your password."
+            tr!("Updates come from the Releases page of github.com/nannolo45/circleback. \
+             The RPM installs with dnf after you approve it with your password.")
         },
     );
 }
 
 fn install_section(ui: &mut Ui, pal: &Palette, msg: &mut Option<(String, bool)>) {
     use crate::install;
-    set_heading(ui, "Install");
+    set_heading(ui, tr!("Install"));
     if let Some(dir) = install::installer_dir() {
-        ui.label(format!("Installed with CircleBack Setup in {}.", dir.display()));
+        ui.label(trf!("Installed with CircleBack Setup in {}.", dir.display()));
         set_hint(
             ui,
             pal,
-            "Updates install from the Updates section above (or run a newer setup by hand). \
-             To remove CircleBack, use Windows Settings > Apps.",
+            tr!("Updates install from the Updates section above (or run a newer setup by hand). \
+             To remove CircleBack, use Windows Settings > Apps."),
         );
         return;
     }
     let installed = install::is_installed_copy();
     let has_lnk = install::has_shortcut();
     if installed && has_lnk {
-        ui.label(format!(
+        ui.label(trf!(
             "Installed for your account in {} with a Start menu shortcut.",
             install::install_dir().map(|d| d.display().to_string()).unwrap_or_default()
         ));
         ui.horizontal(|ui| {
-            if ui.button("Remove the Start menu shortcut").clicked() {
+            if ui.button(tr!("Remove the Start menu shortcut")).clicked() {
                 *msg = Some(match install::remove_shortcut() {
-                    Ok(()) => ("Start menu shortcut removed".to_owned(), false),
-                    Err(e) => (format!("Could not remove the shortcut: {e}"), true),
+                    Ok(()) => (tr!("Start menu shortcut removed").to_owned(), false),
+                    Err(e) => (trf!("Could not remove the shortcut: {e}"), true),
                 });
             }
         });
     } else {
-        let label = if installed { "Add to the Start menu" } else { "Install for this user" };
+        let label = if installed { tr!("Add to the Start menu") } else { tr!("Install for this user") };
         if ui.button(label).clicked() {
             match install::install() {
                 Ok(exe) if installed => {
                     let _ = exe;
-                    *msg = Some(("Added to the Start menu".to_owned(), false));
+                    *msg = Some((tr!("Added to the Start menu").to_owned(), false));
                 }
                 Ok(exe) => {
                     // Continue in the installed copy.
                     match std::process::Command::new(&exe).spawn() {
                         Ok(_) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                        Err(e) => *msg = Some((format!("Installed, but could not start it: {e}"), true)),
+                        Err(e) => *msg = Some((trf!("Installed, but could not start it: {e}"), true)),
                     }
                 }
-                Err(e) => *msg = Some((format!("Could not install: {e}"), true)),
+                Err(e) => *msg = Some((trf!("Could not install: {e}"), true)),
             }
         }
     }
     set_hint(
         ui,
         pal,
-        "Copies CircleBack to your user folder (no administrator rights) and adds it to the \
+        tr!("Copies CircleBack to your user folder (no administrator rights) and adds it to the \
          Start menu, so Windows lets you pin it to the taskbar and Start, and the download \
-         can be deleted. To pin: open Start, find CircleBack, right-click it, Pin to taskbar.",
+         can be deleted. To pin: open Start, find CircleBack, right-click it, Pin to taskbar."),
     );
 }
 
 /// The Design page of Settings: pick a look and change its own settings.
 fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [LookPrefs; 5]) {
     use theme::{AccentChoice, Edge, PreviewAt, SelStyle, Side};
-    set_heading(ui, "Design");
+    set_heading(ui, tr!("Design"));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::SP_M;
         let n = Look::ALL.len() as f32;
@@ -11053,21 +11069,21 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
     let p = &mut looks[l.index()];
     ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
-        set_heading(ui, &format!("Customize {}", l.label()));
+        set_heading(ui, &trf!("Customize {}", l.label()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Reset to defaults").clicked() {
+            if ui.button(tr!("Reset to defaults")).clicked() {
                 *p = LookPrefs::defaults(l);
             }
         });
     });
-    set_hint(ui, pal, "Every design keeps its own settings, so you can switch back and forth.");
+    set_hint(ui, pal, tr!("Every design keeps its own settings, so you can switch back and forth."));
     ui.add_space(theme::SP_XS);
     egui::Grid::new("look_grid")
         .num_columns(2)
         .spacing(vec2(theme::SP_L, theme::SP_S))
         .min_col_width(150.0)
         .show(ui, |ui| {
-            ui.label("Theme");
+            ui.label(tr!("Theme"));
             ui.horizontal(|ui| {
                 for t in ThemeChoice::ALL {
                     ui.radio_value(&mut p.mode, t, t.label());
@@ -11075,14 +11091,14 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
             });
             ui.end_row();
 
-            ui.label("Accent color");
+            ui.label(tr!("Accent color"));
             ui.horizontal(|ui| {
                 let dark = ui.ctx().theme() == egui::Theme::Dark;
                 let mut choices: Vec<(AccentChoice, Color32, String)> =
-                    vec![(AccentChoice::Theme, LookPrefs { accent: AccentChoice::Theme, ..*p }.accent_color(l, dark), format!("{} default", l.label()))];
+                    vec![(AccentChoice::Theme, LookPrefs { accent: AccentChoice::Theme, ..*p }.accent_color(l, dark), trf!("{} default", l.label()))];
                 for (i, (name, d, li)) in theme::ACCENTS.iter().enumerate() {
                     let c = if dark { *d } else { *li };
-                    choices.push((AccentChoice::Preset(i), Color32::from_rgb(c[0], c[1], c[2]), (*name).to_owned()));
+                    choices.push((AccentChoice::Preset(i), Color32::from_rgb(c[0], c[1], c[2]), crate::i18n::color(name).to_owned()));
                 }
                 for (choice, c, name) in choices {
                     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
@@ -11102,13 +11118,13 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
                     }
                 };
                 ui.add_space(theme::SP_XS);
-                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).on_hover_text("Any color").changed() {
+                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).on_hover_text(tr!("Any color")).changed() {
                     p.accent = AccentChoice::Custom(rgb);
                 }
             });
             ui.end_row();
 
-            ui.label("Selected row");
+            ui.label(tr!("Selected row"));
             ui.horizontal(|ui| {
                 for s in SelStyle::ALL {
                     ui.radio_value(&mut p.sel, s, s.label());
@@ -11116,122 +11132,129 @@ fn appearance_page(ui: &mut Ui, pal: &Palette, look: &mut Look, looks: &mut [Loo
             });
             ui.end_row();
 
-            ui.label("Corner radius");
+            ui.label(tr!("Corner radius"));
             ui.add(egui::Slider::new(&mut p.radius, 0.0..=14.0).suffix(" px").fixed_decimals(0));
             ui.end_row();
 
-            ui.label("Space between panels");
+            ui.label(tr!("Space between panels"));
             ui.add(egui::Slider::new(&mut p.gap, 0.0..=20.0).suffix(" px").fixed_decimals(0))
-                .on_hover_text("0 joins the panels; more turns each panel into a rounded tile");
+                .on_hover_text(tr!("0 joins the panels; more turns each panel into a rounded tile"));
             ui.end_row();
 
             if l == Look::Glass {
-                ui.label("Clearness");
+                ui.label(tr!("Clearness"));
                 ui.add(egui::Slider::new(&mut p.clarity, 5.0..=80.0).suffix(" %").fixed_decimals(0))
-                    .on_hover_text("How much of your wallpaper shows through the glass. More looks bolder, less is easier to read.");
+                    .on_hover_text(tr!("How much of your wallpaper shows through the glass. More looks bolder, less is easier to read."));
                 ui.end_row();
             }
 
-            ui.label("Lines");
-            ui.checkbox(&mut p.bold_rules, "Bold ink lines between panels");
+            ui.label(tr!("Lines"));
+            ui.checkbox(&mut p.bold_rules, tr!("Bold ink lines between panels"));
             ui.end_row();
 
-            ui.label("Folder title");
-            ui.checkbox(&mut p.title_header, "Big folder name above the files");
+            ui.label(tr!("Folder title"));
+            ui.checkbox(&mut p.title_header, tr!("Big folder name above the files"));
             ui.end_row();
 
-            ui.label("Font");
+            ui.label(tr!("Font"));
             let font = match l {
                 Look::Classic => "Segoe UI",
                 Look::Swiss => "Inter and Inter Display",
                 Look::Fluent => "Segoe UI Variable",
-                Look::Bento => "Space Grotesk",
+                Look::Bento => theme::bento_font(),
                 Look::Glass => if cfg!(windows) { "Segoe UI" } else { "Inter" },
             };
-            ui.checkbox(&mut p.theme_font, format!("Use the design's font ({font}); off: the system font"));
+            ui.checkbox(&mut p.theme_font, trf!("Use the design's font ({font}); off: the system font"));
             ui.end_row();
         });
 
-    set_heading(ui, "Layout");
+    set_heading(ui, tr!("Layout"));
     egui::Grid::new("look_layout")
         .num_columns(2)
         .spacing(vec2(theme::SP_L, theme::SP_S))
         .min_col_width(150.0)
         .show(ui, |ui| {
-            ui.label("Sidebar");
+            ui.label(tr!("Sidebar"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut p.sidebar, Side::Left, "Left");
-                ui.radio_value(&mut p.sidebar, Side::Right, "Right");
+                ui.radio_value(&mut p.sidebar, Side::Left, tr!("Left"));
+                ui.radio_value(&mut p.sidebar, Side::Right, tr!("Right"));
             });
             ui.end_row();
-            ui.label("Preview pane");
+            ui.label(tr!("Preview pane"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut p.preview, PreviewAt::Right, "Right");
-                ui.radio_value(&mut p.preview, PreviewAt::Bottom, "Below the files");
+                ui.radio_value(&mut p.preview, PreviewAt::Right, tr!("Right"));
+                ui.radio_value(&mut p.preview, PreviewAt::Bottom, tr!("Below the files"));
             });
             ui.end_row();
-            ui.label("Top bar (path, search, views)");
+            ui.label(tr!("Top bar (path, search, views)"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut p.toolbar, Edge::Top, "Top");
-                ui.radio_value(&mut p.toolbar, Edge::Bottom, "Bottom");
+                ui.radio_value(&mut p.toolbar, Edge::Top, tr!("Top"));
+                ui.radio_value(&mut p.toolbar, Edge::Bottom, tr!("Bottom"));
             });
             ui.end_row();
         });
-    set_hint(ui, pal, "Layout choices also belong to the design they were made in.");
+    set_hint(ui, pal, tr!("Layout choices also belong to the design they were made in."));
 }
 
 /// The General page of Settings.
 fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
-    set_heading(ui, "Sorting");
-    ui.label("When you change the sort order, it applies to:");
-    ui.radio_value(&mut g.sort_global, false, "Only the folder you are in (each folder remembers its own)");
-    ui.radio_value(&mut g.sort_global, true, "All folders");
-    ui.add_space(theme::SP_XS);
-    ui.checkbox(&mut g.folders_first, "Folders first (off: folders sort in with the files)");
-    set_hint(ui, pal, "Ctrl+Shift+S opens the sort menu; G there switches the first choice, F folders first for the folder you are in.");
+    set_heading(ui, tr!("Language"));
+    egui::ComboBox::from_id_salt("language").width(220.0).selected_text(g.language.label()).show_ui(ui, |ui| {
+        for l in LangChoice::ALL {
+            ui.selectable_value(&mut g.language, l, l.label());
+        }
+    });
 
-    set_heading(ui, "Thumbnails");
-    ui.checkbox(&mut g.list_thumbs, "Show pictures of images and PDFs in Columns and Details");
+    set_heading(ui, tr!("Sorting"));
+    ui.label(tr!("When you change the sort order, it applies to:"));
+    ui.radio_value(&mut g.sort_global, false, tr!("Only the folder you are in (each folder remembers its own)"));
+    ui.radio_value(&mut g.sort_global, true, tr!("All folders"));
+    ui.add_space(theme::SP_XS);
+    ui.checkbox(&mut g.folders_first, tr!("Folders first (off: folders sort in with the files)"));
+    set_hint(ui, pal, tr!("Ctrl+Shift+S opens the sort menu; G there switches the first choice, F folders first for the folder you are in."));
+
+    set_heading(ui, tr!("Thumbnails"));
+    ui.checkbox(&mut g.list_thumbs, tr!("Show pictures of images and PDFs in Columns and Details"));
     ui.add_space(theme::SP_XS);
     egui::Grid::new("settings_sizes")
         .num_columns(2)
         .spacing(vec2(theme::SP_L, theme::SP_S))
         .min_col_width(220.0)
         .show(ui, |ui| {
-            ui.label("Row height in Columns and Details");
+            ui.label(tr!("Row height in Columns and Details"));
             ui.add(egui::Slider::new(&mut g.row_h, ROW_H..=MAX_ROW_H).suffix(" px").fixed_decimals(0));
             ui.end_row();
-            ui.label("Size in the Thumbnails layout");
+            ui.label(tr!("Size in the Thumbnails layout"));
             ui.add(egui::Slider::new(&mut g.thumb_size, MIN_THUMB..=MAX_THUMB).suffix(" px").fixed_decimals(0));
             ui.end_row();
         });
-    set_hint(ui, pal, "Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change these sizes in the layout you are in. Ctrl+3 shows the Thumbnails layout.");
+    set_hint(ui, pal, tr!("Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change these sizes in the layout you are in. Ctrl+3 shows the Thumbnails layout."));
 
-    set_heading(ui, "Browsing");
-    ui.checkbox(&mut g.show_hidden, "Show hidden files");
-    ui.checkbox(&mut g.git, "Show git status on icons");
-    ui.checkbox(&mut g.search_new_tab, "Open searches in a new tab");
-    ui.checkbox(&mut g.term_follow, "The terminal panel follows the folder in front");
+    set_heading(ui, tr!("Browsing"));
+    ui.checkbox(&mut g.show_hidden, tr!("Show hidden files"));
+    ui.checkbox(&mut g.git, tr!("Show git status on icons"));
+    ui.checkbox(&mut g.search_new_tab, tr!("Open searches in a new tab"));
+    ui.checkbox(&mut g.term_follow, tr!("The terminal panel follows the folder in front"));
     if cfg!(unix) {
-        ui.checkbox(&mut g.ask_to_run, "Ask before running a program (executable files, AppImages, scripts)");
+        ui.checkbox(&mut g.ask_to_run, tr!("Ask before running a program (executable files, AppImages, scripts)"));
     }
 
-    set_heading(ui, "Window");
-    ui.checkbox(&mut g.custom_titlebar, "Tabs in the title bar (CircleBack draws the window buttons)");
+    set_heading(ui, tr!("Window"));
+    ui.checkbox(&mut g.custom_titlebar, tr!("Tabs in the title bar (CircleBack draws the window buttons)"));
     ui.add_enabled_ui(g.custom_titlebar, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Close, minimize and maximize:");
-            ui.radio_value(&mut g.buttons_left, true, "On the left");
-            ui.radio_value(&mut g.buttons_left, false, "On the right");
+            ui.label(tr!("Close, minimize and maximize:"));
+            ui.radio_value(&mut g.buttons_left, true, tr!("On the left"));
+            ui.radio_value(&mut g.buttons_left, false, tr!("On the right"));
         });
     });
     set_hint(
         ui,
         pal,
         if cfg!(windows) {
-            "With tabs off, Windows draws its usual title bar, with Snap Layouts on the maximize button."
+            tr!("With tabs off, Windows draws its usual title bar, with Snap Layouts on the maximize button.")
         } else {
-            "With tabs off, the desktop draws its usual title bar and buttons."
+            tr!("With tabs off, the desktop draws its usual title bar and buttons.")
         },
     );
 }
@@ -11453,18 +11476,14 @@ fn multi_summary(ui: &mut Ui, count: usize, files: usize, bytes: u64) {
     ui.vertical_centered(|ui| {
         ui.add_space(40.0);
         ui.label(
-            RichText::new(format!("{count} items selected"))
+            RichText::new(trf!("{count} items selected"))
                 .strong()
                 .size(theme::TEXT_L),
         );
         ui.add_space(theme::SP_S);
         if files > 0 {
             ui.label(
-                RichText::new(format!(
-                    "{files} file{}, {}",
-                    if files == 1 { "" } else { "s" },
-                    fs::format_size(bytes)
-                ))
+                RichText::new(format!("{}, {}", crate::i18n::files(files as u64), fs::format_size(bytes)))
                 .weak(),
             );
         }
@@ -11611,13 +11630,13 @@ fn primary_button(ui: &Ui, text: &str) -> egui::Button<'static> {
 
 fn sort_label(key: SortKey) -> String {
     let name = match key {
-        SortKey::Name => "Name",
-        SortKey::Modified => "Modified",
-        SortKey::Created => "Created",
-        SortKey::Kind => "Type",
-        SortKey::Size => "Size",
+        SortKey::Name => tr!("Name"),
+        SortKey::Modified => tr!("Modified"),
+        SortKey::Created => tr!("Created"),
+        SortKey::Kind => tr!("Type"),
+        SortKey::Size => tr!("Size"),
     };
-    format!("Sort: {name}")
+    trf!("Sort: {name}")
 }
 
 /// A progress bar whose empty part shows on every background (egui's own
@@ -11760,8 +11779,8 @@ impl eframe::App for App {
             }
         }
         let prefs = self.prefs();
-        if self.fonts_for != (self.look, prefs.theme_font) {
-            self.fonts_for = (self.look, prefs.theme_font);
+        if self.fonts_for != (self.look, prefs.theme_font, crate::i18n::lang()) {
+            self.fonts_for = (self.look, prefs.theme_font, crate::i18n::lang());
             theme::load_fonts(&ctx, self.look, prefs.theme_font);
         }
         self.pal = Palette::of(&ctx, self.look, &prefs);
@@ -12133,16 +12152,16 @@ impl eframe::App for App {
                     let sc = keymap::Shortcut::from_event(key, m);
                     if sc.types_text() {
                         self.status = Some((
-                            format!("{} would type text; add Ctrl or Alt", sc.label()),
+                            trf!("{} would type text; add Ctrl or Alt", sc.label()),
                             true,
                         ));
                     } else {
                         let taken = self.keymap.bind(cmd, sc);
                         let msg = if taken.is_empty() {
-                            format!("{} now does \"{}\"", sc.label(), cmd.label())
+                            trf!("{} now does \"{}\"", sc.label(), cmd.label())
                         } else {
                             let from: Vec<&str> = taken.iter().map(|c| c.label()).collect();
-                            format!("{} moved from \"{}\" to \"{}\"", sc.label(), from.join(", "), cmd.label())
+                            trf!("{} moved from \"{}\" to \"{}\"", sc.label(), from.join(", "), cmd.label())
                         };
                         self.status = Some((msg, false));
                     }
@@ -12263,6 +12282,7 @@ impl eframe::App for App {
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
             run_without_asking: self.run_without_asking,
+            language: self.language,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),
             folder_colors: self.folder_colors.iter().map(|(p, c)| (p.clone(), *c)).collect(),

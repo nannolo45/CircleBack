@@ -24,10 +24,10 @@ impl Mark {
         match self {
             Mark::Modified => "modified",
             Mark::Added => "added",
-            Mark::Untracked => "new, not in git",
+            Mark::Untracked => tr!("new, not in git"),
             Mark::Deleted => "deleted",
             Mark::Conflict => "conflict",
-            Mark::Dirty => "has changes inside",
+            Mark::Dirty => tr!("has changes inside"),
         }
     }
 }

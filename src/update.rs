@@ -299,18 +299,18 @@ impl Updater {
             return None;
         }
         Some(match &self.state {
-            State::Available(_) => (format!("Update to {}", r.version), true),
+            State::Available(_) => (trf!("Update to {}", r.version), true),
             State::Downloading { got, then_install, .. } => {
                 let pct = r.asset.as_ref().filter(|a| a.size > 0).map(|a| got * 100 / a.size).unwrap_or(0);
                 if *then_install {
-                    (format!("Downloading CircleBack {} · {pct}%", r.version), false)
+                    (trf!("Downloading CircleBack {} · {pct}%", r.version), false)
                 } else {
-                    (format!("Update to {}", r.version), true)
+                    (trf!("Update to {}", r.version), true)
                 }
             }
-            State::Ready { .. } => (format!("Restart to update to {}", r.version), true),
-            State::Installing(_) => (format!("Installing CircleBack {}…", r.version), false),
-            State::Installed(_) => (format!("Restart into CircleBack {}", r.version), true),
+            State::Ready { .. } => (trf!("Restart to update to {}", r.version), true),
+            State::Installing(_) => (trf!("Installing CircleBack {}…", r.version), false),
+            State::Installed(_) => (trf!("Restart into CircleBack {}", r.version), true),
             _ => return None,
         })
     }
@@ -434,10 +434,10 @@ fn latest() -> Result<Option<Release>, String> {
     match code {
         200 => {}
         404 => return Ok(None),
-        403 | 429 => return Err("GitHub is limiting requests right now. Try again in an hour.".into()),
-        c => return Err(format!("GitHub answered with error {c}.")),
+        403 | 429 => return Err(tr!("GitHub is limiting requests right now. Try again in an hour.").into()),
+        c => return Err(trf!("GitHub answered with error {c}.")),
     }
-    let r: ApiRelease = serde_json::from_slice(&body).map_err(|e| format!("Unexpected answer from GitHub: {e}"))?;
+    let r: ApiRelease = serde_json::from_slice(&body).map_err(|e| trf!("Unexpected answer from GitHub: {e}"))?;
     if r.draft || r.prerelease {
         return Ok(None);
     }
@@ -571,7 +571,7 @@ fn work_dir() -> Result<PathBuf, String> {
     let d = std::env::temp_dir().join(format!("circleback-update-{}", unsafe { libc::getuid() }));
     #[cfg(not(unix))]
     let d = std::env::temp_dir().join("CircleBack-update");
-    std::fs::create_dir_all(&d).map_err(|e| format!("Could not create {}: {e}", d.display()))?;
+    std::fs::create_dir_all(&d).map_err(|e| trf!("Could not create {}: {e}", d.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -629,7 +629,7 @@ fn curl_to_file(url: &str, out: &Path, api: bool, cancel: Option<&AtomicBool>) -
     }
     c.arg("-o").arg(out).args(["-w", "%{http_code}"]).arg(url);
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = c.spawn().map_err(|e| format!("Could not run curl to reach GitHub: {e}"))?;
+    let mut child = c.spawn().map_err(|e| trf!("Could not run curl to reach GitHub: {e}"))?;
     if let Some(cancel) = cancel {
         loop {
             if let Some(_) = child.try_wait().map_err(|e| e.to_string())? {
@@ -638,7 +638,7 @@ fn curl_to_file(url: &str, out: &Path, api: bool, cancel: Option<&AtomicBool>) -
             if cancel.load(Ordering::Relaxed) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Cancelled".into());
+                return Err(tr!("Cancelled").into());
             }
             std::thread::sleep(Duration::from_millis(150));
         }
@@ -648,9 +648,9 @@ fn curl_to_file(url: &str, out: &Path, api: bool, cancel: Option<&AtomicBool>) -
     if code == 0 {
         let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
         return Err(if err.is_empty() {
-            "Could not reach GitHub.".into()
+            tr!("Could not reach GitHub.").into()
         } else {
-            format!("Could not reach GitHub ({}).", err.trim_start_matches("curl: "))
+            trf!("Could not reach GitHub ({}).", err.trim_start_matches("curl: "))
         });
     }
     Ok(code)
@@ -691,26 +691,26 @@ fn fetch_asset(a: &Asset, cancel: &AtomicBool, progress: impl Fn(u64) + Send + '
     })?;
     if code != 200 {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("Download failed: GitHub answered with error {code}."));
+        return Err(trf!("Download failed: GitHub answered with error {code}."));
     }
     if let Err(e) = verify(&part, a) {
         let _ = std::fs::remove_file(&part);
         return Err(e);
     }
     let _ = std::fs::remove_file(&dest);
-    std::fs::rename(&part, &dest).map_err(|e| format!("Could not save the update: {e}"))?;
+    std::fs::rename(&part, &dest).map_err(|e| trf!("Could not save the update: {e}"))?;
     Ok(dest)
 }
 
 fn verify(file: &Path, a: &Asset) -> Result<(), String> {
     let len = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
     if a.size > 0 && len != a.size {
-        return Err(format!("The download is incomplete ({len} of {} bytes). Try again.", a.size));
+        return Err(trf!("The download is incomplete ({len} of {} bytes). Try again.", a.size));
     }
     if let Some(want) = &a.sha256 {
-        let got = sha256_file(file).map_err(|e| format!("Could not read the download: {e}"))?;
+        let got = sha256_file(file).map_err(|e| trf!("Could not read the download: {e}"))?;
         if &got != want {
-            return Err("The download doesn't match the checksum GitHub lists for it. Try again.".into());
+            return Err(tr!("The download doesn't match the checksum GitHub lists for it. Try again.").into());
         }
     }
     Ok(())
@@ -744,7 +744,7 @@ fn run_installer(file: &Path, on_close: bool) -> Result<(), String> {
             .arg("/S")
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("Could not start CircleBack Setup: {e}"))
+            .map_err(|e| trf!("Could not start CircleBack Setup: {e}"))
     }
     #[cfg(not(windows))]
     {
@@ -756,15 +756,15 @@ fn run_installer(file: &Path, on_close: bool) -> Result<(), String> {
             .arg(file)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("Could not start pkexec: {e}"))?;
+            .map_err(|e| trf!("Could not start pkexec: {e}"))?;
         match o.status.code() {
             Some(0) => Ok(()),
             // pkexec: the password prompt was dismissed or refused.
-            Some(126) | Some(127) => Err("Update cancelled: administrator approval was not given.".into()),
+            Some(126) | Some(127) => Err(tr!("Update cancelled: administrator approval was not given.").into()),
             _ => {
                 let err = String::from_utf8_lossy(&o.stderr);
                 let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("dnf failed");
-                Err(format!("Could not install the update: {}", last.trim()))
+                Err(trf!("Could not install the update: {}", last.trim()))
             }
         }
     }

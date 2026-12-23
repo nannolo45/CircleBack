@@ -84,7 +84,7 @@ impl Props {
             can_chmod,
             free: free_space(path),
             tally,
-            error: meta.is_none().then(|| "This item can't be read.".to_owned()),
+            error: meta.is_none().then(|| tr!("This item can't be read.").to_owned()),
         }
     }
 
@@ -134,11 +134,11 @@ fn kind_of(path: &Path, is_dir: bool) -> String {
     }
     #[allow(unreachable_code)]
     if is_dir {
-        "Folder".to_owned()
+        tr!("Folder").to_owned()
     } else {
         match path.extension() {
-            Some(e) => format!("{} file", e.to_string_lossy().to_uppercase()),
-            None => "File".to_owned(),
+            Some(e) => trf!("{} file", e.to_string_lossy().to_uppercase()),
+            None => tr!("File").to_owned(),
         }
     }
 }
@@ -198,7 +198,7 @@ fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
 
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
-    Err("not available on this platform".into())
+    Err(tr!("not available on this platform").into())
 }
 
 /// "rwxr-xr-x" for 0o755.

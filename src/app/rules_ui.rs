@@ -34,7 +34,7 @@ impl App {
     /// Preview what the rules would do now (or set up rules first).
     pub(super) fn sort_by_rules(&mut self) {
         if !self.rules.rules.iter().any(|r| r.on) {
-            self.status = Some(("Add a rule first".to_owned(), false));
+            self.status = Some((tr!("Add a rule first").to_owned(), false));
             self.apply(Action::OpenSettingsAt(SettingsPage::Rules));
             return;
         }
@@ -74,7 +74,7 @@ impl App {
         self.auto_note = None;
         match self.auto_undo.pop() {
             Some(u) => self.start_undo(u),
-            None => self.status = Some(("No automatic sorting to undo".to_owned(), false)),
+            None => self.status = Some((tr!("No automatic sorting to undo").to_owned(), false)),
         }
     }
 
@@ -89,7 +89,7 @@ impl App {
             })
             .collect();
         self.organizer.leave_alone(back);
-        self.status = Some((format!("Undoing {}", u.label), false));
+        self.status = Some((trf!("Undoing {}", u.label), false));
         self.ops.submit(Op::Undo(u));
     }
 
@@ -105,11 +105,11 @@ impl App {
         let pal = self.pal;
         let r = ui
             .add(
-                egui::Button::new(RichText::new(format!("{text} · Undo")).size(theme::TEXT_S).color(pal.accent))
+                egui::Button::new(RichText::new(trf!("{text} · Undo")).size(theme::TEXT_S).color(pal.accent))
                     .fill(pal.tint(0.16))
                     .corner_radius(4.0),
             )
-            .on_hover_text("Your folder rules sorted new files. Click to put them back");
+            .on_hover_text(tr!("Your folder rules sorted new files. Click to put them back"));
         self.ring_reg(super::Zone::Bottom, r.rect, Action::UndoAutoSort);
         if r.clicked() {
             self.actions.push(Action::UndoAutoSort);
@@ -144,17 +144,17 @@ pub(super) fn page(
         }
         return;
     }
-    set_heading(ui, "Folder rules");
+    set_heading(ui, tr!("Folder rules"));
     ui.add(
         egui::Label::new(
-            "Rules move files out of the way by name, type, size or age. Nothing is replaced or deleted for good, \
-             folders and unfinished downloads are left alone, and every run can be undone.",
+            tr!("Rules move files out of the way by name, type, size or age. Nothing is replaced or deleted for good, \
+             folders and unfinished downloads are left alone, and every run can be undone."),
         )
         .wrap(),
     );
     ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
-        ui.label("Folder to sort");
+        ui.label(tr!("Folder to sort"));
         let text = st.folder_text.get_or_insert_with(|| folder.display().to_string());
         let r = ui.add(egui::TextEdit::singleline(text).desired_width(300.0));
         let mut new = None;
@@ -166,7 +166,7 @@ pub(super) fn page(
                 st.folder_error = None;
             }
         }
-        if set.folder.is_some() && ui.button("Use Downloads").clicked() {
+        if set.folder.is_some() && ui.button(tr!("Use Downloads")).clicked() {
             new = Some(None);
         }
         match new {
@@ -184,41 +184,41 @@ pub(super) fn page(
         }
     });
     if let Some(e) = &st.folder_error {
-        let t = format!("{e}. Still using {}", folder.display());
+        let t = trf!("{e}. Still using {}", folder.display());
         ui.label(RichText::new(t).color(ui.visuals().error_fg_color));
     }
-    ui.checkbox(&mut set.auto, "Sort new files by themselves while CircleBack is open");
+    ui.checkbox(&mut set.auto, tr!("Sort new files by themselves while CircleBack is open"));
     if let Some(p) = problem.filter(|_| set.auto) {
-        ui.label(RichText::new(format!("Not sorting: {p}")).color(ui.visuals().error_fg_color));
+        ui.label(RichText::new(trf!("Not sorting: {p}")).color(ui.visuals().error_fg_color));
     }
     set_hint(
         ui,
         pal,
-        "A new file is sorted a few seconds after it is complete. Files that are already in the folder, or that \
-         arrive while CircleBack is closed, wait until you sort them yourself.",
+        tr!("A new file is sorted a few seconds after it is complete. Files that are already in the folder, or that \
+         arrive while CircleBack is closed, wait until you sort them yourself."),
     );
     ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
         let any = set.rules.iter().any(|r| r.on);
-        if ui.add_enabled(any, primary_button(ui, "Preview and sort now\u{2026}")).clicked() {
+        if ui.add_enabled(any, primary_button(ui, tr!("Preview and sort now\u{2026}"))).clicked() {
             acts.push(Action::SortByRules);
         }
-        if can_undo && ui.button("Undo the last automatic sorting").clicked() {
+        if can_undo && ui.button(tr!("Undo the last automatic sorting")).clicked() {
             acts.push(Action::UndoAutoSort);
         }
     });
 
-    set_heading(ui, "Rules");
+    set_heading(ui, tr!("Rules"));
     if set.rules.is_empty() {
-        ui.label(RichText::new("No rules yet.").color(pal.muted));
+        ui.label(RichText::new(tr!("No rules yet.")).color(pal.muted));
     } else {
-        set_hint(ui, pal, "The first rule in the list that fits a file decides where it goes.");
+        set_hint(ui, pal, tr!("The first rule in the list that fits a file decides where it goes."));
     }
     ui.horizontal(|ui| {
-        if ui.button("Add a rule\u{2026}").clicked() {
+        if ui.button(tr!("Add a rule\u{2026}")).clicked() {
             st.edit = Some((None, Rule::default()));
         }
-        if set.rules.is_empty() && ui.button("Add the usual rules").on_hover_text("Images, Videos, Music, Documents, Archives and Programs, each into its own folder").clicked() {
+        if set.rules.is_empty() && ui.button(tr!("Add the usual rules")).on_hover_text(tr!("Images, Videos, Music, Documents, Archives and Programs, each into its own folder")).clicked() {
             set.rules = RuleSet::usual();
         }
     });
@@ -228,18 +228,18 @@ pub(super) fn page(
     for (k, r) in set.rules.iter_mut().enumerate() {
         ui.push_id(k, |ui| {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut r.on, "").on_hover_text("Use this rule");
+                ui.checkbox(&mut r.on, "").on_hover_text(tr!("Use this rule"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if close_x(ui, pal).on_hover_text("Remove this rule").clicked() {
+                    if close_x(ui, pal).on_hover_text(tr!("Remove this rule")).clicked() {
                         remove = Some(k);
                     }
-                    if ui.button("Edit").clicked() {
+                    if ui.button(tr!("Edit")).clicked() {
                         st.edit = Some((Some(k), r.clone()));
                     }
-                    if ui.add_enabled(k + 1 < n, egui::Button::new("Down")).clicked() {
+                    if ui.add_enabled(k + 1 < n, egui::Button::new(tr!("Down"))).clicked() {
                         swap = Some((k, k + 1));
                     }
-                    if ui.add_enabled(k > 0, egui::Button::new("Up")).clicked() {
+                    if ui.add_enabled(k > 0, egui::Button::new(tr!("Up"))).clicked() {
                         swap = Some((k - 1, k));
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -248,7 +248,7 @@ pub(super) fn page(
                         ui.add(egui::Label::new(RichText::new(r.title()).strong().color(c)).truncate());
                         let mut d = r.describe();
                         if !r.auto || r.by_hand_only() {
-                            d.push_str(" (only when you sort)");
+                            d.push_str(tr!(" (only when you sort)"));
                         }
                         ui.add(egui::Label::new(RichText::new(d).size(theme::TEXT_S).color(pal.muted)).truncate());
                     });
@@ -266,16 +266,16 @@ pub(super) fn page(
 
 /// Some(true): save, Some(false): cancel.
 fn editor(ui: &mut Ui, pal: &Palette, r: &mut Rule, new: bool, folder: &Path) -> Option<bool> {
-    set_heading(ui, if new { "New rule" } else { "Edit rule" });
+    set_heading(ui, if new { tr!("New rule") } else { tr!("Edit rule") });
     ui.horizontal(|ui| {
-        ui.label("Name");
-        ui.add(egui::TextEdit::singleline(&mut r.name).hint_text("Optional").desired_width(300.0));
+        ui.label(tr!("Name"));
+        ui.add(egui::TextEdit::singleline(&mut r.name).hint_text(tr!("Optional")).desired_width(300.0));
     });
     ui.add_space(theme::SP_S);
     ui.horizontal(|ui| {
-        ui.label("Files that fit");
-        ui.selectable_value(&mut r.any, false, "all of these");
-        ui.selectable_value(&mut r.any, true, "any of these");
+        ui.label(tr!("Files that fit"));
+        ui.selectable_value(&mut r.any, false, tr!("all of these"));
+        ui.selectable_value(&mut r.any, true, tr!("any of these"));
     });
     let mut remove = None;
     let many = r.conds.len() > 1;
@@ -283,7 +283,7 @@ fn editor(ui: &mut Ui, pal: &Palette, r: &mut Rule, new: bool, folder: &Path) ->
         ui.push_id(k, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if many && close_x(ui, pal).on_hover_text("Remove this condition").clicked() {
+                if many && close_x(ui, pal).on_hover_text(tr!("Remove this condition")).clicked() {
                     remove = Some(k);
                 }
                 condition(ui, c);
@@ -293,29 +293,29 @@ fn editor(ui: &mut Ui, pal: &Palette, r: &mut Rule, new: bool, folder: &Path) ->
     if let Some(k) = remove {
         r.conds.remove(k);
     }
-    if ui.button("Add a condition").clicked() {
+    if ui.button(tr!("Add a condition")).clicked() {
         r.conds.push(Cond::Name { op: NameOp::Contains, text: String::new() });
     }
 
     ui.add_space(theme::SP_M);
     ui.horizontal(|ui| {
-        ui.label("Then");
+        ui.label(tr!("Then"));
         let trash = r.act == Act::Trash;
-        if ui.selectable_label(!trash, "move to a folder").clicked() && trash {
+        if ui.selectable_label(!trash, tr!("move to a folder")).clicked() && trash {
             r.act = Act::Move(String::new());
         }
-        if ui.selectable_label(trash, format!("move to the {TRASH_NAME}")).clicked() && !trash {
+        if ui.selectable_label(trash, trf!("move to the {TRASH_NAME}")).clicked() && !trash {
             r.act = Act::Trash;
             // Throwing files away by itself has to be asked for.
             r.auto = false;
         }
     });
     if let Act::Move(t) = &mut r.act {
-        ui.add(egui::TextEdit::singleline(t).hint_text("Images, or a full path").desired_width(420.0));
+        ui.add(egui::TextEdit::singleline(t).hint_text(tr!("Images, or a full path")).desired_width(420.0));
         set_hint(
             ui,
             pal,
-            &format!(
+            &trf!(
                 "A plain name is a folder inside {}. Folders are made when needed. {{year}}, {{month}}, {{day}}, \
                  {{kind}} and {{ext}} are filled in from the file: Images/{{year}} gives Images/2026.",
                 fs::display_name(folder)
@@ -327,20 +327,20 @@ fn editor(ui: &mut Ui, pal: &Palette, r: &mut Rule, new: bool, folder: &Path) ->
         set_hint(
             ui,
             pal,
-            "\u{201c}Older than\u{201d} rules only run when you sort: files out of a ZIP or from another drive arrive \
-             with old dates and would be taken right away.",
+            tr!("\u{201c}Older than\u{201d} rules only run when you sort: files out of a ZIP or from another drive arrive \
+             with old dates and would be taken right away."),
         );
     } else {
-        ui.checkbox(&mut r.auto, "Also for new files, when automatic sorting is on");
+        ui.checkbox(&mut r.auto, tr!("Also for new files, when automatic sorting is on"));
     }
     ui.add_space(theme::SP_M);
     let problem = r.problem(folder);
     let mut done = None;
     ui.horizontal(|ui| {
-        if ui.add_enabled(problem.is_none(), primary_button(ui, "Save rule")).clicked() {
+        if ui.add_enabled(problem.is_none(), primary_button(ui, tr!("Save rule"))).clicked() {
             done = Some(true);
         }
-        if ui.button("Cancel").clicked() {
+        if ui.button(tr!("Cancel")).clicked() {
             done = Some(false);
         }
         if let Some(p) = problem {
@@ -352,11 +352,11 @@ fn editor(ui: &mut Ui, pal: &Palette, r: &mut Rule, new: bool, folder: &Path) ->
 
 fn condition(ui: &mut Ui, c: &mut Cond) {
     let kinds: [(&str, fn() -> Cond); 5] = [
-        ("Type", || Cond::Kind(Vec::new())),
-        ("Name", || Cond::Name { op: NameOp::Contains, text: String::new() }),
-        ("Extension", || Cond::Ext(String::new())),
-        ("Size", || Cond::Size { more: true, mb: 100.0 }),
-        ("Age", || Cond::Age { older: true, days: 30 }),
+        (tr!("Type"), || Cond::Kind(Vec::new())),
+        (tr!("Name"), || Cond::Name { op: NameOp::Contains, text: String::new() }),
+        (tr!("Extension"), || Cond::Ext(String::new())),
+        (tr!("Size"), || Cond::Size { more: true, mb: 100.0 }),
+        (tr!("Age"), || Cond::Age { older: true, days: 30 }),
     ];
     let now = match c {
         Cond::Kind(_) => 0,
@@ -391,21 +391,21 @@ fn condition(ui: &mut Ui, c: &mut Cond) {
                     ui.selectable_value(op, o, o.label());
                 }
             });
-            let hint = if *op == NameOp::Pattern { "invoice*.pdf; bill-??.pdf" } else { "invoice" };
+            let hint = if *op == NameOp::Pattern { "invoice*.pdf; bill-??.pdf" } else { tr!("invoice") };
             ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(220.0));
         }
         Cond::Ext(text) => {
             ui.add(egui::TextEdit::singleline(text).hint_text("pdf, epub, tar.gz").desired_width(220.0));
         }
         Cond::Size { more, mb } => {
-            ui.selectable_value(more, true, "larger than");
-            ui.selectable_value(more, false, "smaller than");
-            ui.add(egui::DragValue::new(mb).range(0.1..=1_000_000.0).max_decimals(1).suffix(" MB"));
+            ui.selectable_value(more, true, tr!("larger than"));
+            ui.selectable_value(more, false, tr!("smaller than"));
+            ui.add(egui::DragValue::new(mb).range(0.1..=1_000_000.0).max_decimals(1).suffix(tr!(" MB")));
         }
         Cond::Age { older, days } => {
-            ui.selectable_value(older, true, "older than");
-            ui.selectable_value(older, false, "newer than");
-            let unit = if *days == 1 { " day" } else { " days" };
+            ui.selectable_value(older, true, tr!("older than"));
+            ui.selectable_value(older, false, tr!("newer than"));
+            let unit = if *days == 1 { tr!(" day").to_owned() } else { trf!(" days##unit") };
             ui.add(egui::DragValue::new(days).range(1..=36_500).suffix(unit));
         }
     }
@@ -416,24 +416,24 @@ pub(super) fn sort_dialog(ui: &mut Ui, d: &mut SortDlg, close: &mut bool, act: &
     ui.set_width(620.0);
     let weak = ui.visuals().weak_text_color();
     let small = |t: String| RichText::new(t).size(theme::TEXT_S).color(weak);
-    ui.heading(format!("Sort {}", fs::display_name(&d.folder)));
+    ui.heading(trf!("Sort {}", fs::display_name(&d.folder)));
     ui.add_space(theme::SP_XS);
     let mut chosen = 0;
     match &mut d.steps {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Looking at the files\u{2026}");
+                ui.label(tr!("Looking at the files\u{2026}"));
             });
         }
         Some(Err(e)) => {
             ui.label(RichText::new(e.as_str()).color(ui.visuals().error_fg_color));
         }
         Some(Ok(v)) if v.is_empty() => {
-            ui.label("Nothing to sort: no file here fits a rule.");
+            ui.label(tr!("Nothing to sort: no file here fits a rule."));
         }
         Some(Ok(v)) => {
-            ui.label("This is what will happen. Untick a file to leave it where it is.");
+            ui.label(tr!("This is what will happen. Untick a file to leave it where it is."));
             ui.add_space(theme::SP_XS);
             egui::Frame::new()
                 .fill(ui.visuals().extreme_bg_color)
@@ -457,20 +457,20 @@ pub(super) fn sort_dialog(ui: &mut Ui, d: &mut SortDlg, close: &mut bool, act: &
                                 };
                                 cell(ui, w * 0.5, RichText::new(&name), format!("{name}, {}", fs::format_size(s.size)));
                                 let mut to = match &s.to {
-                                    None => format!("the {TRASH_NAME}"),
+                                    None => trf!("the {TRASH_NAME}"),
                                     Some(p) => p.strip_prefix(&d.folder).unwrap_or(p).display().to_string(),
                                 };
                                 if s.taken {
-                                    to.push_str(" (name taken, gets a number)");
+                                    to.push_str(tr!(" (name taken, gets a number)"));
                                 }
-                                cell(ui, w * 0.44, RichText::new(format!("to {to}")).color(weak), format!("Rule: {}", s.rule));
+                                cell(ui, w * 0.44, RichText::new(trf!("to {to}")).color(weak), trf!("Rule: {}", s.rule));
                             });
                         }
                     });
                 });
             chosen = v.iter().filter(|x| x.0).count();
             let bytes: u64 = v.iter().filter(|x| x.0).map(|x| x.1.size).sum();
-            ui.label(small(format!("{chosen} of {} files, {}. Ctrl+Z undoes it.", v.len(), fs::format_size(bytes))));
+            ui.label(small(trf!("{chosen} of {} files, {}. Ctrl+Z undoes it.", v.len(), fs::format_size(bytes))));
         }
     }
     ui.add_space(theme::SP_S);
@@ -478,15 +478,15 @@ pub(super) fn sort_dialog(ui: &mut Ui, d: &mut SortDlg, close: &mut bool, act: &
     let mut go = false;
     ui.horizontal(|ui| {
         if chosen > 0 {
-            let label = if chosen == 1 { "Sort 1 file".to_owned() } else { format!("Sort {chosen} files") };
+            let label = if chosen == 1 { tr!("Sort 1 file").to_owned() } else { trf!("Sort {chosen} files") };
             // Enter on a button or checkbox that has the focus belongs to it.
             let free = ui.ctx().memory(|m| m.focused().is_none());
             go = ui.add(primary_button(ui, &label)).clicked() || (enter && free);
         }
-        if ui.button(if chosen > 0 { "Cancel" } else { "Close" }).clicked() || esc {
+        if ui.button(if chosen > 0 { tr!("Cancel") } else { tr!("Close") }).clicked() || esc {
             *close = true;
         }
-        if ui.button("Edit the rules\u{2026}").clicked() {
+        if ui.button(tr!("Edit the rules\u{2026}")).clicked() {
             *close = true;
             *act = Some(Action::OpenSettingsAt(SettingsPage::Rules));
         }

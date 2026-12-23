@@ -1,6 +1,9 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate i18n_macro;
+
 mod app;
 mod archive;
 mod backdrop;
@@ -18,6 +21,7 @@ mod git;
 #[cfg(target_os = "linux")]
 mod gnome_search;
 mod guide;
+mod i18n;
 mod icons;
 mod index;
 mod info;
@@ -50,6 +54,8 @@ mod wl_activate;
 mod thumbs;
 
 fn main() -> eframe::Result {
+    // Until the settings are read, which may name another language.
+    i18n::set(i18n::LangChoice::System.lang());
     // Started by D-Bus to answer "show this folder/file" requests from other
     // apps while CircleBack is the default file manager. No window.
     #[cfg(target_os = "linux")]
@@ -87,8 +93,8 @@ fn main() -> eframe::Result {
     // start, or was moved while it was the default file manager).
     if std::env::args().nth(1).as_deref() == Some("--restore-explorer") {
         let text = match default_fm::disable() {
-            Ok(()) => "File Explorer opens folders and drives again.".to_owned(),
-            Err(e) => format!("Could not restore File Explorer: {e}"),
+            Ok(()) => tr!("File Explorer opens folders and drives again.").to_owned(),
+            Err(e) => trf!("Could not restore File Explorer: {e}"),
         };
         crash::message_box(&text);
         return Ok(());
@@ -147,7 +153,7 @@ fn main() -> eframe::Result {
     );
     if let Err(e) = &r {
         crash::log(&format!("could not start: {e}"));
-        crash::message_box(&format!("CircleBack could not start:\n{e}"));
+        crash::message_box(&trf!("CircleBack could not start:\n{e}"));
     }
     r
 }

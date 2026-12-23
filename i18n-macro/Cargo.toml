@@ -1,0 +1,9 @@
+[package]
+name = "i18n-macro"
+version = "0.1.0"
+description = "Puts the texts of lang/strings.txt into CircleBack at compile time"
+edition = "2024"
+publish = false
+
+[lib]
+proc-macro = true

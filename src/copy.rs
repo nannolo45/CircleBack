@@ -84,7 +84,7 @@ fn visit(tree: &mut Tree, src: &Path, dst: &Path, linked: bool, check: &dyn Fn()
             }
         };
         if meta.is_dir() && leads_back(src) {
-            let e = io::Error::other("the link leads back to a folder that holds it");
+            let e = io::Error::other(tr!("the link leads back to a folder that holds it"));
             tree.problems.push((src.to_path_buf(), e));
             return Ok(());
         }
@@ -118,7 +118,7 @@ fn visit(tree: &mut Tree, src: &Path, dst: &Path, linked: bool, check: &dyn Fn()
         });
     } else {
         // Reading a pipe or a device could wait forever.
-        let e = io::Error::other("it is a pipe, socket or device, not a file");
+        let e = io::Error::other(tr!("it is a pipe, socket or device, not a file"));
         tree.problems.push((src.to_path_buf(), e));
     }
     Ok(())

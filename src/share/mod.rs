@@ -449,9 +449,9 @@ fn pair_code(asker: &str, asked: &str, asker_nonce: &str, asked_nonce: &str) -> 
 /// "photo.jpg", or "photo.jpg and 3 more".
 fn title_of(names: &[String]) -> String {
     match names {
-        [] => "Nothing".to_owned(),
+        [] => tr!("Nothing").to_owned(),
         [one] => one.clone(),
-        [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+        [first, rest @ ..] => trf!("{first} and {} more", rest.len()),
     }
 }
 

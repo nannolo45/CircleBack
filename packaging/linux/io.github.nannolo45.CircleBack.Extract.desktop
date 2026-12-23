@@ -1,7 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=Extract with CircleBack
+Name[de]=Mit CircleBack entpacken
+Name[it]=Estrai con CircleBack
+Name[ru]=Распаковать в CircleBack
 Comment=Extract the archive into a folder next to it
+Comment[de]=Das Archiv in einen Ordner daneben entpacken
+Comment[it]=Estrai l'archivio in una cartella accanto
+Comment[ru]=Распаковать архив в папку рядом с ним
 Exec=circleback --extract %f
 Icon=io.github.nannolo45.CircleBack
 Terminal=false

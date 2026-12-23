@@ -37,7 +37,7 @@ impl App {
         }
         bg.context_menu(|ui| {
             menu_look(ui);
-            if self.menu_item(ui, "Refresh", keymap::Command::Refresh).clicked() {
+            if self.menu_item(ui, tr!("Refresh"), keymap::Command::Refresh).clicked() {
                 self.actions.push(Action::Refresh);
                 ui.close();
             }
@@ -72,7 +72,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
                     let filtered = !self.columns[a].filter.is_empty();
-                    ui.label(RichText::new(if filtered { "No drive matches. Press Enter to search everywhere." } else { "No drives found" }).color(pal.muted));
+                    ui.label(RichText::new(if filtered { tr!("No drive matches. Press Enter to search everywhere.") } else { tr!("No drives found") }).color(pal.muted));
                 });
             }
             for r in 0..view.len().div_ceil(cols) {
@@ -143,20 +143,20 @@ impl App {
                 // Never thinner than its round ends.
                 let w = if used > 0.0 { (bar.width() * used).max(bar.height()) } else { 0.0 };
                 painter.rect_filled(Rect::from_min_size(bar.min, vec2(w, bar.height())), 3.5, fill);
-                let pct = painter.layout_no_wrap(format!("{:.0}% used", used * 100.0), small.clone(), if i.nearly_full() { FULL } else { pal.muted });
+                let pct = painter.layout_no_wrap(trf!("{:.0}% used", used * 100.0), small.clone(), if i.nearly_full() { FULL } else { pal.muted });
                 let left = inner.right() - pct.size().x;
-                let free = format!("{} free of {}", fs::format_size(i.free), fs::format_size(i.total));
+                let free = trf!("{} free of {}", fs::format_size(i.free), fs::format_size(i.total));
                 line(egui::pos2(inner.left(), foot), left - inner.left() - theme::SP_S, free, small, pal.text);
                 painter.galley(egui::pos2(left, foot), pct, pal.muted);
             }
             None => {
-                let t = if answered { "Free space not known" } else { "Reading…" };
+                let t = if answered { tr!("Free space not known") } else { tr!("Reading…") };
                 line(egui::pos2(inner.left(), foot), inner.width(), t.to_owned(), small, pal.muted);
             }
         }
 
         let tip = match &info {
-            Some(i) if i.total > 0 => format!(
+            Some(i) if i.total > 0 => trf!(
                 "{}\nUsed: {}\nFree: {}\nCapacity: {}",
                 e.path.display(),
                 fs::format_size(i.total.saturating_sub(i.free)),
