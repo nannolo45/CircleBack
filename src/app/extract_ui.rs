@@ -120,21 +120,21 @@ impl App {
             .collect();
         let archives = archive::one_per_set(archives);
         let Some(first) = archives.first().cloned() else {
-            self.status = Some(("Select a zip, 7z or tar archive to extract".to_owned(), true));
+            self.status = Some((tr!("Select a zip, 7z or tar archive to extract").to_owned(), true));
             return;
         };
         let parent = first.parent().map(Path::to_path_buf).unwrap_or_default();
-        let mut places = vec![("Next to the archive".to_owned(), parent.clone())];
+        let mut places = vec![(tr!("Next to the archive").to_owned(), parent.clone())];
         let mut add = |label: String, p: PathBuf| {
             if p.is_dir() && !places.iter().any(|(_, q)| *q == p) {
                 places.push((label, p));
             }
         };
         let here = self.current_dir();
-        add(format!("This folder ({})", fs::display_name(&here)), here);
+        add(trf!("This folder ({})", fs::display_name(&here)), here);
         if self.split {
             if let Some(o) = self.other.as_ref().and_then(|o| o.columns.get(o.active)) {
-                add(format!("Other pane ({})", fs::display_name(&o.dir)), o.dir.clone());
+                add(trf!("Other pane ({})", fs::display_name(&o.dir)), o.dir.clone());
             }
         }
         for (name, p) in self.places.iter().take(6) {
@@ -144,7 +144,7 @@ impl App {
             add(fs::display_name(p), p.clone());
         }
         if let Some(h) = super::home_dir() {
-            add("Home".to_owned(), h);
+            add(tr!("Home").to_owned(), h);
         }
         let listing = Arc::new(Mutex::new(None));
         if archives.len() == 1 {
@@ -182,10 +182,10 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
     let stem = archive::stem(&d.archives[0]);
     if one {
         let n = archive::parts(&d.archives[0]).len();
-        let parts = if n > 1 { format!(" ({n} parts)") } else { String::new() };
-        ui.heading(format!("Extract \u{201c}{}\u{201d}{parts}", archive::whole_name(&d.archives[0])));
+        let parts = if n > 1 { trf!(" ({n} parts)") } else { String::new() };
+        ui.heading(trf!("Extract \u{201c}{}\u{201d}{parts}", archive::whole_name(&d.archives[0])));
     } else {
-        ui.heading(format!("Extract {} archives", d.archives.len()));
+        ui.heading(trf!("Extract {} archives", d.archives.len()));
     }
     ui.add_space(theme::SP_XS);
 
@@ -200,18 +200,18 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Reading the contents…").color(weak));
+                    ui.label(RichText::new(tr!("Reading the contents…")).color(weak));
                 });
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(format!("Can't read this archive: {e}")).color(ui.visuals().warn_fg_color));
+                ui.label(RichText::new(trf!("Can't read this archive: {e}")).color(ui.visuals().warn_fg_color));
             }
             Some(Ok(l)) if l.unknown => {
-                ui.label(RichText::new("The parts are joined first, so the contents show up once extracted.").color(weak));
+                ui.label(RichText::new(tr!("The parts are joined first, so the contents show up once extracted.")).color(weak));
             }
             Some(Ok(l)) => {
-                let items = if l.files == 1 { "1 file".to_owned() } else { format!("{} files", l.files) };
-                ui.label(RichText::new(format!("{items}, {} unpacked", fs::format_size(l.size))).color(weak));
+                let items = crate::i18n::files(l.files as u64);
+                ui.label(RichText::new(trf!("{items}, {} unpacked", fs::format_size(l.size))).color(weak));
                 egui::Frame::new()
                     .fill(ui.visuals().extreme_bg_color)
                     .corner_radius(6.0)
@@ -240,7 +240,7 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
                             },
                         );
                         if (l.entries.len() as u64) < l.files {
-                            ui.label(RichText::new(format!("…showing the first {}", l.entries.len())).size(theme::TEXT_S).color(weak));
+                            ui.label(RichText::new(trf!("…showing the first {}", l.entries.len())).size(theme::TEXT_S).color(weak));
                         }
                     });
             }
@@ -249,7 +249,7 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
     }
 
     // Destination.
-    ui.label("Extract to");
+    ui.label(tr!("Extract to"));
     // Arrow keys and Tab drive the picker while the path box has focus;
     // take them before the text box sees them.
     let step = std::mem::take(&mut d.step);
@@ -259,12 +259,12 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
     }
     let (field, browse_btn) = ui
         .horizontal(|ui| {
-            let b = ui.button(if d.browse.is_some() { "Hide folders" } else { "Browse\u{2026}" });
+            let b = ui.button(if d.browse.is_some() { tr!("Hide folders") } else { tr!("Browse\u{2026}") });
             let f = ui.add(
                 egui::TextEdit::singleline(&mut d.dest)
                     .id_salt("extract-dest")
                     .desired_width(f32::INFINITY)
-                    .hint_text("Type a folder, or click to pick one"),
+                    .hint_text(tr!("Type a folder, or click to pick one")),
             );
             (f, b)
         })
@@ -311,12 +311,12 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let up = b.dir.parent().map(Path::to_path_buf).or_else(|| (!fs::is_root(&b.dir)).then(fs::root));
-                    if ui.add_enabled(up.is_some(), egui::Button::new("Up one level")).on_hover_text("Parent folder").clicked() {
+                    if ui.add_enabled(up.is_some(), egui::Button::new(tr!("Up one level"))).on_hover_text(tr!("Parent folder")).clicked() {
                         picked = up;
                     }
                     ui.label(RichText::new(fs::display_name(&b.dir)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if super::mini_button(ui, "Close").clicked() {
+                        if super::mini_button(ui, tr!("Close")).clicked() {
                             close_browser = true;
                         }
                     });
@@ -325,7 +325,7 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
                 if let Some(e) = &b.error {
                     ui.label(RichText::new(e).color(ui.visuals().warn_fg_color));
                 } else if b.folders.is_empty() {
-                    ui.label(RichText::new("No folders here. Extract creates the folder you type.").size(theme::TEXT_S).color(weak));
+                    ui.label(RichText::new(tr!("No folders here. Extract creates the folder you type.")).size(theme::TEXT_S).color(weak));
                 }
                 egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                     for (k, (name, path)) in b.folders.iter().enumerate() {
@@ -360,7 +360,7 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
                 });
                 b.scroll_to = false;
                 ui.label(
-                    RichText::new("Click a folder to open it \u{b7} Up/Down arrows choose, Tab opens \u{b7} Enter extracts")
+                    RichText::new(tr!("Click a folder to open it \u{b7} Up/Down arrows choose, Tab opens \u{b7} Enter extracts"))
                         .size(theme::TEXT_S)
                         .color(weak),
                 );
@@ -392,33 +392,33 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
     }
     ui.add_space(theme::SP_XS);
     let label = if one {
-        format!("Put it in a new folder \u{201c}{stem}\u{201d}")
+        trf!("Put it in a new folder \u{201c}{stem}\u{201d}")
     } else {
-        "Put each archive in a new folder named after it".to_owned()
+        tr!("Put each archive in a new folder named after it").to_owned()
     };
     ui.checkbox(&mut d.new_folder, label);
     if d.new_folder && single_folder {
         ui.label(
-            RichText::new(format!("The archive already holds one folder \u{201c}{stem}\u{201d}: it won't be nested twice."))
+            RichText::new(trf!("The archive already holds one folder \u{201c}{stem}\u{201d}: it won't be nested twice."))
                 .size(theme::TEXT_S)
                 .color(weak),
         );
     }
-    ui.checkbox(&mut d.open_after, "Show the extracted files when done");
+    ui.checkbox(&mut d.open_after, tr!("Show the extracted files when done"));
 
     let dest = resolve(d.dest.trim());
     let problem = match &dest {
-        None => Some("Type a full folder path".to_owned()),
-        Some(p) if p.exists() && !p.is_dir() => Some("That is a file, not a folder".to_owned()),
+        None => Some(tr!("Type a full folder path").to_owned()),
+        Some(p) if p.exists() && !p.is_dir() => Some(tr!("That is a file, not a folder").to_owned()),
         _ => None,
     };
     let hint = match (&dest, &problem) {
         (_, Some(e)) => RichText::new(e.clone()).color(ui.visuals().warn_fg_color),
         (Some(p), None) => {
             let target = if d.new_folder && one { p.join(&stem) } else { p.clone() };
-            let mut t = format!("Goes to {}", target.display());
+            let mut t = trf!("Goes to {}", target.display());
             if !p.exists() {
-                t.push_str(" (the folder will be created)");
+                t.push_str(tr!(" (the folder will be created)"));
             }
             RichText::new(t).color(weak)
         }
@@ -442,9 +442,9 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
         d.focus = true;
     }
     ui.horizontal(|ui| {
-        ok |= ui.add_enabled(problem.is_none(), primary_button(ui, "Extract")).clicked();
-        cancel |= ui.button("Cancel").clicked();
-        ui.label(RichText::new("Enter extracts · Esc cancels").size(theme::TEXT_S).color(weak));
+        ok |= ui.add_enabled(problem.is_none(), primary_button(ui, tr!("Extract"))).clicked();
+        cancel |= ui.button(tr!("Cancel")).clicked();
+        ui.label(RichText::new(tr!("Enter extracts · Esc cancels")).size(theme::TEXT_S).color(weak));
     });
     if !field.has_focus() && !field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !ui.ctx().memory(|m| m.focused().is_some()) {
         ok = true;

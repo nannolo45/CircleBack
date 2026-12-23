@@ -841,7 +841,7 @@ pub fn launch(app: &AppInfo, paths: &[PathBuf]) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Couldn't start {}: {e}", app.name))
+        .map_err(|e| trf!("Couldn't start {}: {e}", app.name))
 }
 
 /// Select the files in GNOME Files. Asks Nautilus itself rather than the
@@ -890,7 +890,7 @@ pub fn set_wallpaper(p: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .success();
         if !ok && key == "picture-uri" {
-            return Err("gsettings refused the wallpaper".into());
+            return Err(tr!("gsettings refused the wallpaper").into());
         }
     }
     Ok(())

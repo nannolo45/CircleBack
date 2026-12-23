@@ -22,7 +22,7 @@ use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 
 use crate::fs::{self, Entry};
-use crate::ops::{Op, Submitter};
+use crate::ops::{Op, Submitter, TRASH_NAME};
 
 /// A new file must be left alone this long before the rules look at it.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -61,8 +61,9 @@ impl Kind {
         Kind::Other,
     ];
 
-    /// What `{kind}` becomes in a folder name, and the name in the UI.
-    pub fn label(self) -> &'static str {
+    /// What `{kind}` becomes in a folder name. The same in every language, so
+    /// files don't start going elsewhere when the language changes.
+    pub fn folder(self) -> &'static str {
         match self {
             Kind::Image => "Images",
             Kind::Video => "Videos",
@@ -71,6 +72,19 @@ impl Kind {
             Kind::Archive => "Archives",
             Kind::Program => "Programs",
             Kind::Other => "Other",
+        }
+    }
+
+    /// The name in the UI, and of the folder in a new usual rule.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Image => tr!("Images"),
+            Kind::Video => tr!("Videos"),
+            Kind::Audio => tr!("Music"),
+            Kind::Document => tr!("Documents"),
+            Kind::Archive => tr!("Archives"),
+            Kind::Program => tr!("Programs"),
+            Kind::Other => tr!("Other"),
         }
     }
 
@@ -103,10 +117,10 @@ impl NameOp {
     pub const ALL: [NameOp; 4] = [NameOp::Contains, NameOp::Starts, NameOp::Ends, NameOp::Pattern];
     pub fn label(self) -> &'static str {
         match self {
-            NameOp::Contains => "contains",
-            NameOp::Starts => "starts with",
-            NameOp::Ends => "ends with",
-            NameOp::Pattern => "matches",
+            NameOp::Contains => tr!("contains"),
+            NameOp::Starts => tr!("starts with"),
+            NameOp::Ends => tr!("ends with"),
+            NameOp::Pattern => tr!("matches"),
         }
     }
 }
@@ -174,15 +188,17 @@ impl Cond {
 
     pub fn describe(&self) -> String {
         match self {
-            Cond::Name { op, text } => format!("name {} \u{201c}{}\u{201d}", op.label(), text.trim()),
-            Cond::Kind(k) => k.iter().map(|k| k.label().to_lowercase()).collect::<Vec<_>>().join(" or "),
-            Cond::Ext(t) => exts(t).map(|e| format!(".{e}")).collect::<Vec<_>>().join(" or "),
-            Cond::Size { more, mb } => format!("{} than {mb} MB", if *more { "larger" } else { "smaller" }),
-            Cond::Age { older, days } => format!(
-                "{} than {days} day{}",
-                if *older { "older" } else { "newer" },
-                if *days == 1 { "" } else { "s" }
-            ),
+            Cond::Name { op, text } => trf!("name {} \u{201c}{}\u{201d}", op.label(), text.trim()),
+            Cond::Kind(k) => k.iter().map(|k| k.label().to_lowercase()).collect::<Vec<_>>().join(tr!(" or ")),
+            Cond::Ext(t) => exts(t).map(|e| format!(".{e}")).collect::<Vec<_>>().join(tr!(" or ")),
+            Cond::Size { more: true, mb } => trf!("larger than {mb} MB"),
+            Cond::Size { more: false, mb } => trf!("smaller than {mb} MB"),
+            Cond::Age { older, days } => match (*older, *days) {
+                (true, 1) => tr!("older than 1 day").to_owned(),
+                (true, days) => trf!("older than {days} days"),
+                (false, 1) => tr!("newer than 1 day").to_owned(),
+                (false, days) => trf!("newer than {days} days"),
+            },
         }
     }
 }
@@ -241,10 +257,10 @@ impl Rule {
     /// Why the rule can't be used as it is.
     pub fn problem(&self, folder: &Path) -> Option<String> {
         if self.conds.is_empty() {
-            return Some("Add at least one condition".into());
+            return Some(tr!("Add at least one condition").into());
         }
         if self.conds.iter().any(Cond::is_empty) {
-            return Some("Fill in or remove the empty condition".into());
+            return Some(tr!("Fill in or remove the empty condition").into());
         }
         match &self.act {
             Act::Trash => None,
@@ -261,7 +277,7 @@ impl Rule {
                 };
                 match target_dir(t, folder, &probe) {
                     Err(e) => Some(e),
-                    Ok(d) if d == folder => Some("The files are already in that folder".into()),
+                    Ok(d) if d == folder => Some(tr!("The files are already in that folder").into()),
                     Ok(_) => None,
                 }
             }
@@ -270,10 +286,10 @@ impl Rule {
 
     pub fn describe(&self) -> String {
         let c: Vec<String> = self.conds.iter().map(Cond::describe).collect();
-        let what = c.join(if self.any { ", or " } else { ", and " });
+        let what = c.join(if self.any { tr!(", or ") } else { tr!(", and ") });
         match &self.act {
-            Act::Move(t) => format!("{what}: move to {}", t.trim()),
-            Act::Trash => format!("{what}: move to the {}", crate::ops::TRASH_NAME),
+            Act::Move(t) => trf!("{what}: move to {}", t.trim()),
+            Act::Trash => trf!("{what}: move to the {TRASH_NAME}"),
         }
     }
 
@@ -316,16 +332,16 @@ impl RuleSet {
 /// Why this folder can't be sorted, if so.
 pub fn folder_problem(folder: &Path) -> Option<String> {
     if !folder.is_absolute() {
-        return Some("Type a full folder path".into());
+        return Some(tr!("Type a full folder path").into());
     }
     let real = std::fs::canonicalize(folder).ok().filter(|p| p.is_dir());
     let Some(real) = real else {
-        return Some("This folder can't be found".into());
+        return Some(tr!("This folder can't be found").into());
     };
     let canon = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| canon(h.into()));
     if real.parent().is_none() || home.is_some_and(|h| h.starts_with(&real)) {
-        return Some("Choose a more specific folder, such as Downloads".into());
+        return Some(tr!("Choose a more specific folder, such as Downloads").into());
     }
     let system: Vec<PathBuf> = if cfg!(windows) {
         ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA"]
@@ -336,7 +352,7 @@ pub fn folder_problem(folder: &Path) -> Option<String> {
         ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/opt"].map(PathBuf::from).into()
     };
     if system.into_iter().any(|s| real.starts_with(canon(s))) {
-        return Some("System folders can't be sorted".into());
+        return Some(tr!("System folders can't be sorted").into());
     }
     None
 }
@@ -364,7 +380,7 @@ fn is_partial(name: &str) -> bool {
 fn target_dir(template: &str, folder: &Path, e: &Entry) -> Result<PathBuf, String> {
     let t = template.trim();
     if t.is_empty() {
-        return Err("Say which folder the files go to".into());
+        return Err(tr!("Say which folder the files go to").into());
     }
     let mut out = String::new();
     let mut rest = t;
@@ -373,47 +389,47 @@ fn target_dir(template: &str, folder: &Path, e: &Entry) -> Result<PathBuf, Strin
         let Some(j) = rest[i..].find('}') else { break };
         let var = &rest[i + 1..i + j];
         let date = || {
-            let ts = jiff::Timestamp::try_from(e.modified.ok_or("The file has no date")?).map_err(|e| e.to_string())?;
+            let ts = jiff::Timestamp::try_from(e.modified.ok_or(tr!("The file has no date"))?).map_err(|e| e.to_string())?;
             Ok::<_, String>(jiff::tz::TimeZone::system().to_datetime(ts).date())
         };
         match var {
             "year" => out.push_str(&format!("{:04}", date()?.year())),
             "month" => out.push_str(&format!("{:02}", date()?.month())),
             "day" => out.push_str(&format!("{:02}", date()?.day())),
-            "kind" => out.push_str(Kind::of(&e.name_lower).label()),
+            "kind" => out.push_str(Kind::of(&e.name_lower).folder()),
             "ext" => {
                 // Whatever the file is called, it stays one folder name.
                 let x: String = ext_of(&e.name_lower).chars().filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_')).collect();
                 out.push_str(if x.is_empty() { "no extension" } else { &x });
             }
-            _ => return Err(format!("{{{var}}} is unknown: use {{year}}, {{month}}, {{day}}, {{kind}} or {{ext}}")),
+            _ => return Err(trf!("{{{var}}} is unknown: use {{year}}, {{month}}, {{day}}, {{kind}} or {{ext}}")),
         }
         rest = &rest[i + j + 1..];
     }
     out.push_str(rest);
     if out.contains(['{', '}']) {
-        return Err("A { or } is missing its other half".into());
+        return Err(tr!("A { or } is missing its other half").into());
     }
     let p = match out.strip_prefix('~') {
         Some(r) if r.is_empty() || r.starts_with(['/', '\\']) => {
             std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(PathBuf::from)
-                .ok_or("The home folder is unknown")?
+                .ok_or(tr!("The home folder is unknown"))?
                 .join(r.trim_start_matches(['/', '\\']))
         }
         _ => PathBuf::from(&out),
     };
     let rooted = p.has_root() || matches!(p.components().next(), Some(Component::Prefix(_)));
     if rooted && !p.is_absolute() {
-        return Err("Type the full path, with its drive".into());
+        return Err(tr!("Type the full path, with its drive").into());
     }
     for c in p.components() {
         match c {
-            Component::ParentDir => return Err("\u{201c}..\u{201d} can't be used here".into()),
+            Component::ParentDir => return Err(tr!("\u{201c}..\u{201d} can't be used here").into()),
             Component::Normal(n) if cfg!(windows) => {
                 let n = n.to_string_lossy();
                 if n.contains(['<', '>', ':', '"', '|', '?', '*']) || n.ends_with([' ', '.']) {
-                    return Err(format!("\u{201c}{n}\u{201d} can't be a folder name"));
+                    return Err(trf!("\u{201c}{n}\u{201d} can't be a folder name"));
                 }
             }
             _ => {}
@@ -492,7 +508,7 @@ fn step_for(rules: &[Rule], folder: &Path, e: &Entry, now: SystemTime, auto: boo
 
 /// What sorting the whole folder now would do.
 pub fn plan(set: &RuleSet) -> Result<Vec<Step>, String> {
-    let folder = set.folder().ok_or("The Downloads folder can't be found")?;
+    let folder = set.folder().ok_or(tr!("The Downloads folder can't be found"))?;
     if let Some(p) = folder_problem(&folder) {
         return Err(p);
     }
@@ -858,7 +874,7 @@ impl Watching {
     }
 
     fn try_watch(&self) -> Result<(notify::RecommendedWatcher, Tracker), String> {
-        let folder = self.set.folder().ok_or("The Downloads folder can't be found")?;
+        let folder = self.set.folder().ok_or(tr!("The Downloads folder can't be found"))?;
         if let Some(p) = folder_problem(&folder) {
             return Err(p);
         }

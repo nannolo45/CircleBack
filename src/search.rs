@@ -35,21 +35,21 @@ impl ResultSort {
     pub const ALL: [ResultSort; 5] = [Self::Best, Self::Name, Self::Kind, Self::Modified, Self::Size];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Best => "Best match",
-            Self::Name => "Name",
-            Self::Kind => "Type",
-            Self::Modified => "Date",
-            Self::Size => "Size",
+            Self::Best => tr!("Best match"),
+            Self::Name => tr!("Name"),
+            Self::Kind => tr!("Type"),
+            Self::Modified => tr!("Date"),
+            Self::Size => tr!("Size"),
         }
     }
     pub fn direction(self, ascending: bool) -> &'static str {
         match (self, ascending) {
-            (Self::Modified, true) => "oldest first",
-            (Self::Modified, false) => "newest first",
-            (Self::Size, true) => "smallest first",
-            (Self::Size, false) => "largest first",
-            (_, true) => "A to Z",
-            (_, false) => "Z to A",
+            (Self::Modified, true) => tr!("oldest first"),
+            (Self::Modified, false) => tr!("newest first"),
+            (Self::Size, true) => tr!("smallest first"),
+            (Self::Size, false) => tr!("largest first"),
+            (_, true) => tr!("A to Z"),
+            (_, false) => tr!("Z to A"),
         }
     }
     /// The direction a first click gives.
@@ -72,9 +72,9 @@ impl Grouping {
     pub const ALL: [Grouping; 3] = [Self::None, Self::Kind, Self::Date];
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "No groups",
-            Self::Kind => "By type",
-            Self::Date => "By date",
+            Self::None => tr!("No groups"),
+            Self::Kind => tr!("By type"),
+            Self::Date => tr!("By date"),
         }
     }
     pub fn next(self) -> Self {
@@ -742,26 +742,26 @@ pub fn rank(words: &[String], e: &Entry, root: &Path) -> (u8, bool, usize, usize
 
 fn kind_group(e: &Entry) -> (u8, &'static str) {
     if e.is_dir {
-        return (0, "Folders");
+        return (0, tr!("Folders"));
     }
     let ext = match e.name_lower.rfind('.') {
         Some(i) => &e.name_lower[i + 1..],
         None => "",
     };
     match ext {
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "tif" | "tiff" | "heic" | "raw" | "cr2" | "nef" => (1, "Images"),
-        "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "xls" | "xlsx" | "ods" | "csv" | "ppt" | "pptx" | "odp" | "epub" => (2, "Documents"),
-        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" | "wma" => (3, "Music and audio"),
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "m4v" => (4, "Videos"),
-        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "bz2" | "zst" | "iso" => (5, "Archives"),
-        "exe" | "msi" | "bat" | "cmd" | "ps1" | "com" | "lnk" | "appimage" | "sh" | "rpm" | "deb" => (6, "Programs"),
-        "rs" | "c" | "cpp" | "h" | "hpp" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "html" | "css" | "cs" | "java" | "go" | "xml" => (7, "Code"),
-        _ => (8, "Other files"),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "tif" | "tiff" | "heic" | "raw" | "cr2" | "nef" => (1, tr!("Images")),
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "xls" | "xlsx" | "ods" | "csv" | "ppt" | "pptx" | "odp" | "epub" => (2, tr!("Documents")),
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" | "wma" => (3, tr!("Music and audio")),
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "m4v" => (4, tr!("Videos")),
+        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "bz2" | "zst" | "iso" => (5, tr!("Archives")),
+        "exe" | "msi" | "bat" | "cmd" | "ps1" | "com" | "lnk" | "appimage" | "sh" | "rpm" | "deb" => (6, tr!("Programs")),
+        "rs" | "c" | "cpp" | "h" | "hpp" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "html" | "css" | "cs" | "java" | "go" | "xml" => (7, tr!("Code")),
+        _ => (8, tr!("Other files")),
     }
 }
 
 fn date_group(t: Option<std::time::SystemTime>, now: std::time::SystemTime) -> (u8, &'static str) {
-    let Some(t) = t else { return (6, "No date") };
+    let Some(t) = t else { return (6, tr!("No date")) };
     let age = now.duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
     // Calendar days in local time.
     let offset = jiff::tz::TimeZone::system().to_offset(jiff::Timestamp::now()).seconds() as i64;
@@ -769,12 +769,12 @@ fn date_group(t: Option<std::time::SystemTime>, now: std::time::SystemTime) -> (
         s.duration_since(std::time::UNIX_EPOCH).map(|d| (d.as_secs() as i64 + offset).div_euclid(86_400)).unwrap_or(0)
     };
     match day(now) - day(t) {
-        d if d <= 0 => (0, "Today"),
-        1 => (1, "Yesterday"),
-        _ if age < 7 * 86_400 => (2, "Earlier this week"),
-        _ if age < 31 * 86_400 => (3, "Earlier this month"),
-        _ if age < 365 * 86_400 => (4, "This year"),
-        _ => (5, "Older"),
+        d if d <= 0 => (0, tr!("Today")),
+        1 => (1, tr!("Yesterday")),
+        _ if age < 7 * 86_400 => (2, tr!("Earlier this week")),
+        _ if age < 31 * 86_400 => (3, tr!("Earlier this month")),
+        _ if age < 365 * 86_400 => (4, tr!("This year")),
+        _ => (5, tr!("Older")),
     }
 }
 

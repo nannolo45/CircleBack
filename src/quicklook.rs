@@ -108,7 +108,7 @@ impl QuickLook {
                 }
                 (Msg::Pages(n), Body::Pdf { total, .. }) => *total = Some(n),
                 (Msg::Text(t), Body::Text(slot)) => {
-                    *slot = Some(t.unwrap_or_else(|| "This file does not look like text.".to_owned()));
+                    *slot = Some(t.unwrap_or_else(|| tr!("This file does not look like text.").to_owned()));
                 }
                 (Msg::Failed(err), _) => self.body = Body::Failed(err),
                 _ => {}
@@ -167,7 +167,7 @@ impl QuickLook {
                 meta.push(fs::format_size(e.size));
             }
             if let Body::Pdf { total: Some(n), .. } = &self.body {
-                meta.push(format!("{n} page{}", if *n == 1 { "" } else { "s" }));
+                meta.push(if *n == 1 { tr!("1 page").to_owned() } else { trf!("{n} pages") });
             }
             let t = fs::format_time(e.modified);
             if !t.is_empty() {
@@ -177,10 +177,10 @@ impl QuickLook {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(hint).small().color(pal.muted));
                 if matches!(self.body, Body::Pdf { .. } | Body::Image(_)) {
-                    if crate::app::mini_button(ui, "+").on_hover_text("Zoom in (Ctrl+wheel)").clicked() {
+                    if crate::app::mini_button(ui, "+").on_hover_text(tr!("Zoom in (Ctrl+wheel)")).clicked() {
                         self.zoom = (self.zoom * 1.25).min(5.0);
                     }
-                    if crate::app::mini_button(ui, "-").on_hover_text("Zoom out").clicked() {
+                    if crate::app::mini_button(ui, "-").on_hover_text(tr!("Zoom out")).clicked() {
                         self.zoom = (self.zoom / 1.25).max(0.2);
                     }
                 }
@@ -239,7 +239,7 @@ impl QuickLook {
                                 }
                                 Some(n) if *n > shown => {
                                     ui.label(
-                                        RichText::new(format!(
+                                        RichText::new(trf!(
                                             "Showing the first {shown} of {n} pages. Press Enter to open the file."
                                         ))
                                         .color(pal.muted),
@@ -286,9 +286,9 @@ impl QuickLook {
                     }
                     ui.add_space(12.0);
                     let msg = match &self.body {
-                        Body::Folder => "Folder. Press Enter to open it.".to_owned(),
-                        Body::Failed(e) => format!("Could not preview this file: {e}"),
-                        _ => "No preview for this kind of file. Press Enter to open it.".to_owned(),
+                        Body::Folder => tr!("Folder. Press Enter to open it.").to_owned(),
+                        Body::Failed(e) => trf!("Could not preview this file: {e}"),
+                        _ => tr!("No preview for this kind of file. Press Enter to open it.").to_owned(),
                     };
                     ui.label(RichText::new(msg).color(pal.muted));
                 });
@@ -358,7 +358,7 @@ fn render_pdf(
             )
         }));
         let Ok(pix) = pix else {
-            send(Msg::Failed(format!("page {} could not be drawn", k + 1)));
+            send(Msg::Failed(trf!("page {} could not be drawn", k + 1)));
             return;
         };
         let size = [pix.width() as usize, pix.height() as usize];

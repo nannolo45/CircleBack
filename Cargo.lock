@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "circleback"
-version = "0.17.42"
+version = "0.17.43"
 dependencies = [
  "arboard",
  "bzip2",
@@ -701,6 +701,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "hayro",
  "httparse",
+ "i18n-macro",
  "if-addrs",
  "image",
  "jiff",
@@ -1869,6 +1870,10 @@ checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
 ]
+
+[[package]]
+name = "i18n-macro"
+version = "0.1.0"
 
 [[package]]
 name = "if-addrs"

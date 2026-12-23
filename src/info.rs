@@ -91,10 +91,10 @@ pub enum DriveKind {
 impl DriveKind {
     pub fn label(self) -> &'static str {
         match self {
-            DriveKind::Local => "Local disk",
-            DriveKind::Removable => "Removable drive",
-            DriveKind::Network => "Network drive",
-            DriveKind::Disc => "CD or DVD",
+            DriveKind::Local => tr!("Local disk"),
+            DriveKind::Removable => tr!("Removable drive"),
+            DriveKind::Network => tr!("Network drive"),
+            DriveKind::Disc => tr!("CD or DVD"),
         }
     }
 }

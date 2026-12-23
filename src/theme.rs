@@ -19,9 +19,9 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeChoice::System => if cfg!(windows) { "Match Windows" } else { "Match system" },
-            ThemeChoice::Dark => "Dark",
-            ThemeChoice::Light => "Light",
+            ThemeChoice::System => if cfg!(windows) { tr!("Match Windows") } else { tr!("Match system") },
+            ThemeChoice::Dark => tr!("Dark"),
+            ThemeChoice::Light => tr!("Light"),
         }
     }
 
@@ -93,11 +93,11 @@ impl Look {
 
     pub fn blurb(self) -> &'static str {
         match self {
-            Look::Classic => "The original CircleBack look: dark slate, teal, soft rows.",
-            Look::Swiss => "International style: black rules, one red accent, a big bold folder title.",
-            Look::Fluent => "Native Windows 11 feel: mica chrome, a rounded white sheet, blue accent bars.",
-            Look::Bento => "Tiled dashboard: every panel is its own rounded tile, lime marks focus.",
-            Look::Glass => "Frosted glass over your wallpaper, pill-shaped controls, and a near-solid sheet for the files.",
+            Look::Classic => tr!("The original CircleBack look: dark slate, teal, soft rows."),
+            Look::Swiss => tr!("International style: black rules, one red accent, a big bold folder title."),
+            Look::Fluent => tr!("Native Windows 11 feel: mica chrome, a rounded white sheet, blue accent bars."),
+            Look::Bento => tr!("Tiled dashboard: every panel is its own rounded tile, lime marks focus."),
+            Look::Glass => tr!("Frosted glass over your wallpaper, pill-shaped controls, and a near-solid sheet for the files."),
         }
     }
 
@@ -133,10 +133,10 @@ impl SelStyle {
     pub const ALL: [SelStyle; 4] = [SelStyle::Tint, SelStyle::Bar, SelStyle::Accent, SelStyle::Ink];
     pub fn label(self) -> &'static str {
         match self {
-            SelStyle::Tint => "Tint",
-            SelStyle::Bar => "Bar",
-            SelStyle::Accent => "Solid accent",
-            SelStyle::Ink => "Solid ink",
+            SelStyle::Tint => tr!("Tint"),
+            SelStyle::Bar => tr!("Bar"),
+            SelStyle::Accent => tr!("Solid accent"),
+            SelStyle::Ink => tr!("Solid ink"),
         }
     }
 }
@@ -750,6 +750,11 @@ fn system_font(file: &str) -> Option<Vec<u8>> {
     std::fs::read(dir.join(file)).ok()
 }
 
+/// The font of the Bento design in the current language.
+pub fn bento_font() -> &'static str {
+    if crate::i18n::lang() == crate::i18n::Lang::Ru { "Inter" } else { "Space Grotesk" }
+}
+
 /// Body and heading fonts of a look. Segoe UI (the Windows UI font) is the
 /// system font; egui's bundled fonts stay as fallback for anything missing.
 pub fn load_fonts(ctx: &egui::Context, look: Look, theme_font: bool) {
@@ -779,6 +784,10 @@ pub fn load_fonts(ctx: &egui::Context, look: Look, theme_font: bool) {
                 sys.clone().or_else(|| Some(add("inter", INTER.to_vec()))),
                 sys_bold.clone().or_else(|| Some(add("inter-sb", INTER_SEMI.to_vec()))),
             ),
+            // Space Grotesk has no Cyrillic.
+            Look::Bento if bento_font() == "Inter" => {
+                (Some(add("inter", INTER.to_vec())), Some(add("inter-sb", INTER_SEMI.to_vec())))
+            }
             Look::Bento => (Some(add("grotesk", GROTESK.to_vec())), Some(add("grotesk-bold", GROTESK_BOLD.to_vec()))),
         }
     };

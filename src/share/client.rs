@@ -43,7 +43,7 @@ struct Found {
 fn collect(paths: &[PathBuf], t: &Transfer) -> io::Result<Found> {
     let mut f = Found { tag: random_hex(8), ..Default::default() };
     for p in paths {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| io::Error::other("a whole drive can't be sent"))?;
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| io::Error::other(tr!("a whole drive can't be sent")))?;
         // A chosen link itself is followed: that is what the user picked.
         walk(p, name, &std::fs::metadata(p)?, &mut f, t)?;
     }
@@ -103,11 +103,11 @@ impl From<io::Error> for Fail {
 fn plain(e: &io::Error) -> String {
     use io::ErrorKind as K;
     match e.kind() {
-        K::ConnectionRefused => "it isn't accepting files right now".into(),
-        K::TimedOut | K::WouldBlock => "it doesn't answer".into(),
-        K::HostUnreachable | K::NetworkUnreachable => "it can't be reached".into(),
-        K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof | K::NotConnected => "the connection broke".into(),
-        K::InvalidData => format!("it didn't prove to be the same device ({e})"),
+        K::ConnectionRefused => tr!("it isn't accepting files right now").into(),
+        K::TimedOut | K::WouldBlock => tr!("it doesn't answer").into(),
+        K::HostUnreachable | K::NetworkUnreachable => tr!("it can't be reached").into(),
+        K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof | K::NotConnected => tr!("the connection broke").into(),
+        K::InvalidData => trf!("it didn't prove to be the same device ({e})"),
         _ => e.to_string(),
     }
 }
@@ -126,7 +126,7 @@ pub(super) fn send(inner: &Arc<Inner>, paths: Vec<PathBuf>, peer: Peer) {
             match end {
                 Ok(()) => State::Done,
                 Err(Fail::Cancelled) => State::Cancelled,
-                Err(Fail::Pin) => State::Failed("It needs a PIN".to_owned()),
+                Err(Fail::Pin) => State::Failed(tr!("It needs a PIN").to_owned()),
                 Err(Fail::Broken(e) | Fail::Final(e)) => State::Failed(format!("{}: {e}", t.peer)),
             }
         };
@@ -135,19 +135,19 @@ pub(super) fn send(inner: &Arc<Inner>, paths: Vec<PathBuf>, peer: Peer) {
 }
 
 fn run(inner: &Inner, paths: &[PathBuf], mut peer: Peer, t: &Arc<Transfer>) -> Result<(), Fail> {
-    let found = collect(paths, t).map_err(|e| Fail::Final(format!("Can't read the files: {e}")))?;
+    let found = collect(paths, t).map_err(|e| Fail::Final(trf!("Can't read the files: {e}")))?;
     let total = found.items.iter().map(|i| i.size).sum();
     t.total.store(total, Ordering::Relaxed);
     let mut notes = Vec::new();
     if found.links > 0 {
-        notes.push(format!("{} link{} left out", found.links, if found.links == 1 { " was" } else { "s were" }));
+        notes.push(if found.links == 1 { tr!("1 link was left out").to_owned() } else { trf!("{} links were left out", found.links) });
     }
     if !peer.circleback && !found.empty_dirs.is_empty() {
-        notes.push("empty folders were left out".to_owned());
+        notes.push(tr!("empty folders were left out").to_owned());
     }
     *lock(&t.note) = notes.join(", ");
     if found.items.is_empty() && (found.empty_dirs.is_empty() || !peer.circleback) {
-        return Err(Fail::Final("There are no files to send".to_owned()));
+        return Err(Fail::Final(tr!("There are no files to send").to_owned()));
     }
     let mut tries = 0;
     let mut accepted = false;
@@ -240,11 +240,11 @@ fn attempt(inner: &Inner, found: &Found, peer: &Peer, t: &Arc<Transfer>, accepte
         200 => {}
         204 => return Ok(()),
         401 => return Err(Fail::Pin),
-        403 => return Err(Fail::Final("it declined the files".to_owned())),
-        409 => return Err(Fail::Final("it is busy with another transfer".to_owned())),
-        429 => return Err(Fail::Final("too many wrong PINs, try later".to_owned())),
-        _ if body.is_empty() => return Err(Fail::Final(format!("it answered with error {code}"))),
-        _ => return Err(Fail::Final(format!("it answered: {}", message(&body)))),
+        403 => return Err(Fail::Final(tr!("it declined the files").to_owned())),
+        409 => return Err(Fail::Final(tr!("it is busy with another transfer").to_owned())),
+        429 => return Err(Fail::Final(tr!("too many wrong PINs, try later").to_owned())),
+        _ if body.is_empty() => return Err(Fail::Final(trf!("it answered with error {code}"))),
+        _ => return Err(Fail::Final(trf!("it answered: {}", message(&body)))),
     }
     drop(hold);
     drop(c);
@@ -252,11 +252,11 @@ fn attempt(inner: &Inner, found: &Found, peer: &Peer, t: &Arc<Transfer>, accepte
         // Only empty folders, made already.
         return Ok(());
     }
-    let ok: Accepted = serde_json::from_slice(&body).map_err(|_| Fail::Final("it sent an answer CircleBack doesn't understand".to_owned()))?;
+    let ok: Accepted = serde_json::from_slice(&body).map_err(|_| Fail::Final(tr!("it sent an answer CircleBack doesn't understand").to_owned()))?;
     *accepted = true;
     lock(&inner.sending).insert(ok.session_id.clone(), (peer.fingerprint.clone(), t.clone()));
     let r = files(inner, found, peer, t, &ok);
-    if t.cancelled() && !lock(&t.note).starts_with(CANCELLED_THERE) {
+    if t.cancelled() && !lock(&t.note).starts_with(cancelled_there()) {
         if let Ok(mut c) = Conn::connect(peer.addr, &inner.me, Some(peer.fingerprint.clone()), Duration::from_secs(3)) {
             let _ = c.post_json(&format!("/api/localsend/v2/cancel?sessionId={}", escape(&ok.session_id)), &json!({}));
         }
@@ -265,13 +265,15 @@ fn attempt(inner: &Inner, found: &Found, peer: &Peer, t: &Arc<Transfer>, accepte
     r
 }
 
-const CANCELLED_THERE: &str = "Cancelled on the other device";
+fn cancelled_there() -> &'static str {
+    tr!("Cancelled on the other device")
+}
 
 /// The receiver cancelled a transfer of ours.
 pub(super) fn cancelled_by(inner: &Inner, fingerprint: &str, session: &str) {
     let t = lock(&inner.sending).get(session).filter(|(fp, _)| fp == fingerprint).map(|(_, t)| t.clone());
     if let Some(t) = t {
-        *lock(&t.note) = CANCELLED_THERE.to_owned();
+        *lock(&t.note) = cancelled_there().to_owned();
         t.cancel.store(true, Ordering::Relaxed);
         t.hang_up();
     }
@@ -345,7 +347,7 @@ fn file(
     mut offset: u64,
     conn: &mut Option<(Conn, super::Hold)>,
 ) -> Result<(), Fail> {
-    let read = |e: io::Error| Fail::Final(format!("Can't read {}: {e}", item.name));
+    let read = |e: io::Error| Fail::Final(trf!("Can't read {}: {e}", item.name));
     let mut f = File::open(&item.path).map_err(read)?;
     loop {
         let mut extra = String::new();
@@ -365,7 +367,7 @@ fn file(
             let h = t.hold(&c.tcp)?;
             *conn = Some((c, h));
         }
-        let Some((c, _)) = conn.as_mut() else { return Err(Fail::Broken("no connection".to_owned())) };
+        let Some((c, _)) = conn.as_mut() else { return Err(Fail::Broken(tr!("no connection").to_owned())) };
         // The receiver first checks the part it has, reading it all.
         let slack = Duration::from_secs(60 + offset / 50_000_000);
         c.read_timeout(slack);
@@ -383,7 +385,7 @@ fn file(
                 let cap = left.min(buf.len() as u64) as usize;
                 let n = match f.read(&mut buf[..cap]) {
                     Ok(0) => {
-                        local = Some(io::Error::other("it became shorter while being sent"));
+                        local = Some(io::Error::other(tr!("it became shorter while being sent")));
                         return Err(io::Error::other("source"));
                     }
                     Err(e) => {
@@ -417,11 +419,11 @@ fn file(
             }
             // Its session is gone: the user there stopped it.
             403 => {
-                *lock(&t.note) = CANCELLED_THERE.to_owned();
+                *lock(&t.note) = cancelled_there().to_owned();
                 return Err(Fail::Cancelled);
             }
-            _ if body.is_empty() => return Err(Fail::Final(format!("it answered with error {code}"))),
-            _ => return Err(Fail::Final(format!("it answered: {}", message(&body)))),
+            _ if body.is_empty() => return Err(Fail::Final(trf!("it answered with error {code}"))),
+            _ => return Err(Fail::Final(trf!("it answered: {}", message(&body)))),
         }
     }
 }
@@ -459,10 +461,10 @@ pub(super) fn pair(inner: &Arc<Inner>, peer: Peer) {
         match r {
             Ok(true) => {
                 inner.trust(&peer.fingerprint, &peer.name);
-                inner.notice(format!("Paired with {}", peer.name), false);
+                inner.notice(trf!("Paired with {}", peer.name), false);
             }
-            Ok(false) => inner.notice(format!("Not paired with {}", peer.name), true),
-            Err(e) => inner.notice(format!("Could not pair with {}: {e}", peer.name), true),
+            Ok(false) => inner.notice(trf!("Not paired with {}", peer.name), true),
+            Err(e) => inner.notice(trf!("Could not pair with {}: {e}", peer.name), true),
         }
     });
 }
@@ -476,7 +478,7 @@ fn pair_with(inner: &Inner, peer: &Peer) -> Result<bool, String> {
         if code != 200 {
             return Err(message(&body));
         }
-        serde_json::from_slice(&body).map_err(|_| "unexpected answer".to_owned())
+        serde_json::from_slice(&body).map_err(|_| tr!("unexpected answer").to_owned())
     };
     let commit = hex(&Sha256::digest(mine.as_bytes()));
     let theirs = ask(&mut c, "/api/circleback/v1/pair", &PairMsg { info: Some(inner.info()), commit, ..Default::default() })?.nonce;

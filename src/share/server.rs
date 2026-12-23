@@ -189,7 +189,7 @@ fn janitor(inner: &Inner, all: bool) {
     };
     for r in old {
         if !r.transfer.state().over() {
-            inner.set(&r.transfer, State::Failed(format!("{} didn't come back", r.transfer.peer)));
+            inner.set(&r.transfer, State::Failed(trf!("{} didn't come back", r.transfer.peer)));
         }
     }
 }
@@ -215,8 +215,8 @@ fn break_off(inner: &Inner, mut s: Session) {
     let _ = std::fs::remove_dir(s.dest.join(STAGING));
     let why = match moved {
         Err(e) => e.to_string(),
-        Ok(()) if done > 0 => format!("The connection broke: {done} of {all} files arrived"),
-        Ok(()) => "The connection broke".to_owned(),
+        Ok(()) if done > 0 => trf!("The connection broke: {done} of {all} files arrived"),
+        Ok(()) => tr!("The connection broke").to_owned(),
     };
     inner.set(&s.transfer, State::Failed(why));
 }
@@ -428,7 +428,7 @@ fn prepare(inner: &Arc<Inner>, c: &mut Conn, r: &mut Request, addr: SocketAddr) 
         Ok(())
     });
     if let Err(e) = made {
-        inner.set(&transfer, State::Failed(format!("Can't write to {}: {e}", dest.display())));
+        inner.set(&transfer, State::Failed(trf!("Can't write to {}: {e}", dest.display())));
         return Ok(refuse(500, "The files can't be saved"));
     }
 
@@ -612,7 +612,7 @@ fn upload(inner: &Arc<Inner>, c: &mut Conn, r: &mut Request, addr: SocketAddr) -
                 drop(m);
                 lock(&inner.resumable).remove(&s.key);
                 s.transfer.hang_up();
-                inner.set(&s.transfer, State::Failed(format!("Can't save the files: {e}")));
+                inner.set(&s.transfer, State::Failed(trf!("Can't save the files: {e}")));
                 drop(_active);
                 wait_quiet(&s.active);
                 drop_parts(&s.staging);
@@ -707,7 +707,7 @@ fn finish(inner: &Inner, s: Session) -> Reply {
             Reply(200, serde_json::Value::Null)
         }
         Err(e) => {
-            inner.set(&s.transfer, State::Failed(format!("The files arrived in {} but could not be moved: {e}", s.staging.display())));
+            inner.set(&s.transfer, State::Failed(trf!("The files arrived in {} but could not be moved: {e}", s.staging.display())));
             refuse(500, "The files can't be saved")
         }
     }
@@ -844,9 +844,9 @@ fn pair_confirm(inner: &Inner, c: &mut Conn, r: &mut Request) -> io::Result<Repl
     let ok = m.ok && ours;
     if ok {
         inner.trust(&fp, &name);
-        inner.notice(format!("Paired with {name}"), false);
+        inner.notice(trf!("Paired with {name}"), false);
     } else {
-        inner.notice(format!("Not paired with {name}"), true);
+        inner.notice(trf!("Not paired with {name}"), true);
     }
     let mut s = lock(&inner.shared);
     if s.pairing.as_ref().is_some_and(|p| p.id == id) {

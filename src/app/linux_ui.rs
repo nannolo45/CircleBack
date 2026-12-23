@@ -40,14 +40,14 @@ impl App {
     pub(super) fn linux_item_menu(&mut self, ui: &mut Ui, path: &Path, is_dir: bool) {
         if !is_dir {
             let targets = self.menu_targets(path);
-            ui.menu_button("Open With", |ui| {
+            ui.menu_button(tr!("Open With"), |ui| {
                 let apps = apps_for(&targets);
                 if apps.is_empty() {
-                    ui.label(RichText::new("No apps for this file type").weak());
+                    ui.label(RichText::new(tr!("No apps for this file type")).weak());
                 }
                 for (i, app) in apps.iter().take(16).enumerate() {
                     let label = if i == 0 {
-                        format!("{}  (default)", app.name)
+                        trf!("{}  (default)", app.name)
                     } else {
                         app.name.clone()
                     };
@@ -60,17 +60,17 @@ impl App {
                 }
             });
         }
-        if ui.button("Show in GNOME Files").clicked() {
+        if ui.button(tr!("Show in GNOME Files")).clicked() {
             let targets = self.menu_targets(path);
             if let Err(e) = linux::show_in_file_manager(&targets) {
-                self.status = Some((format!("Couldn't open Files: {e}"), true));
+                self.status = Some((trf!("Couldn't open Files: {e}"), true));
             }
             ui.close();
         }
-        if !is_dir && linux::is_image(path) && ui.button("Set as Wallpaper").clicked() {
+        if !is_dir && linux::is_image(path) && ui.button(tr!("Set as Wallpaper")).clicked() {
             self.status = Some(match linux::set_wallpaper(path) {
-                Ok(()) => ("Wallpaper set".to_owned(), false),
-                Err(e) => (format!("Couldn't set wallpaper: {e}"), true),
+                Ok(()) => (tr!("Wallpaper set").to_owned(), false),
+                Err(e) => (trf!("Couldn't set wallpaper: {e}"), true),
             });
             ui.close();
         }

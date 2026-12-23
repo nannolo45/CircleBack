@@ -121,17 +121,17 @@ pub fn new_names(items: &[(String, Option<SystemTime>)], spec: &Spec) -> Vec<Str
 pub fn problem(new: &str, others: &[String], k: usize) -> Option<&'static str> {
     let t = new.trim();
     if t.is_empty() {
-        return Some("empty name");
+        return Some(tr!("empty name"));
     }
     if t.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
-        return Some("not allowed: / \\ : * ? \" < > |");
+        return Some(tr!("not allowed: / \\ : * ? \" < > |"));
     }
     if others
         .iter()
         .enumerate()
         .any(|(j, o)| j != k && o.eq_ignore_ascii_case(t))
     {
-        return Some("same name twice");
+        return Some(tr!("same name twice"));
     }
     None
 }

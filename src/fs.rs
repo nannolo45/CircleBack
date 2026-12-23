@@ -1,6 +1,7 @@
 //! Filesystem helpers: directory listing, sorting, and file operations.
 //! Everything here is blocking and is meant to run on worker threads.
 
+use crate::i18n::Lang;
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
@@ -47,7 +48,7 @@ pub fn is_root(p: &Path) -> bool {
 /// Display name for a directory (used in column headers and breadcrumbs).
 pub fn display_name(p: &Path) -> String {
     if p.as_os_str().is_empty() {
-        return "Drives".to_owned();
+        return tr!("Drives").to_owned();
     }
     if let Some(name) = drive_name(p) {
         return name;
@@ -200,7 +201,7 @@ fn list_dir_at(path: &Path, follow: bool) -> io::Result<Vec<Entry>> {
             }
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Access denied: this folder is protected by Windows (it needs administrator rights)",
+                tr!("Access denied: this folder is protected by Windows (it needs administrator rights)"),
             ));
         }
         Err(e) => return Err(io::Error::new(e.kind(), describe_error(&e))),
@@ -308,21 +309,21 @@ fn read_dir_patiently(path: &Path) -> io::Result<fs::ReadDir> {
 /// little about what to do).
 pub fn describe_error(e: &io::Error) -> String {
     let what = match e.raw_os_error().filter(|_| cfg!(windows)) {
-        Some(21) => "The drive is not ready. If it is a memory card or USB stick, check that it is pushed all the way in; CircleBack keeps trying for a while",
-        Some(2 | 3) => "This folder no longer exists (the card or drive may have been removed, or the folder renamed)",
-        Some(15 | 1167 | 55) => "The drive is not connected (was the card or stick removed?)",
-        Some(19) => "The card is write-protected (check the lock switch on its side)",
-        Some(23) => "Windows could not read the card (data error). Try again; if it keeps failing, the card may need checking (Properties > Tools > Check)",
-        Some(31 | 1117 | 483) => "The card reader or drive reported a hardware error. Take the card out, put it back in and try again",
-        Some(1005 | 1785) => "Windows does not recognize the file system on this drive (it may need formatting, or use a format Windows can't read)",
-        Some(1006) => "The card or drive changed while it was being read. Try again",
-        Some(1392) => "The file system on this drive is damaged. Windows can repair it: Properties > Tools > Check",
-        Some(5) => "Access denied",
-        Some(206) => "The path is too long for this drive",
+        Some(21) => tr!("The drive is not ready. If it is a memory card or USB stick, check that it is pushed all the way in; CircleBack keeps trying for a while"),
+        Some(2 | 3) => tr!("This folder no longer exists (the card or drive may have been removed, or the folder renamed)"),
+        Some(15 | 1167 | 55) => tr!("The drive is not connected (was the card or stick removed?)"),
+        Some(19) => tr!("The card is write-protected (check the lock switch on its side)"),
+        Some(23) => tr!("Windows could not read the card (data error). Try again; if it keeps failing, the card may need checking (Properties > Tools > Check)"),
+        Some(31 | 1117 | 483) => tr!("The card reader or drive reported a hardware error. Take the card out, put it back in and try again"),
+        Some(1005 | 1785) => tr!("Windows does not recognize the file system on this drive (it may need formatting, or use a format Windows can't read)"),
+        Some(1006) => tr!("The card or drive changed while it was being read. Try again"),
+        Some(1392) => tr!("The file system on this drive is damaged. Windows can repair it: Properties > Tools > Check"),
+        Some(5) => tr!("Access denied"),
+        Some(206) => tr!("The path is too long for this drive"),
         _ => return e.to_string(),
     };
     match e.raw_os_error() {
-        Some(c) => format!("{what}. (Windows error {c})"),
+        Some(c) => trf!("{what}. (Windows error {c})"),
         None => format!("{what}."),
     }
 }
@@ -536,20 +537,20 @@ fn trim_zeros(d: &[u8]) -> &[u8] {
 }
 
 pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let units = ["B", tr!("KB"), tr!("MB"), tr!("GB"), tr!("TB")];
     if bytes < 1024 {
-        return format!("{bytes} B");
+        return trf!("{bytes} B");
     }
     let mut v = bytes as f64;
     let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
+    while v >= 1024.0 && i < units.len() - 1 {
         v /= 1024.0;
         i += 1;
     }
     if v < 10.0 {
-        format!("{v:.1} {}", UNITS[i])
+        crate::i18n::decimal(format!("{v:.1} {}", units[i]))
     } else {
-        format!("{v:.0} {}", UNITS[i])
+        format!("{v:.0} {}", units[i])
     }
 }
 
@@ -559,7 +560,11 @@ pub fn format_time(t: Option<SystemTime>) -> String {
         return String::new();
     };
     ts.to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%Y-%m-%d %H:%M")
+        .strftime(match crate::i18n::lang() {
+            Lang::En => "%Y-%m-%d %H:%M",
+            Lang::De | Lang::Ru => "%d.%m.%Y %H:%M",
+            Lang::It => "%d/%m/%Y %H:%M",
+        })
         .to_string()
 }
 
@@ -577,21 +582,21 @@ pub fn format_short_time(t: Option<SystemTime>) -> String {
     if d == today {
         z.strftime("%H:%M").to_string()
     } else if today.yesterday().ok() == Some(d) {
-        "Yesterday".to_owned()
+        tr!("Yesterday").to_owned()
     } else if d.year() == today.year() {
-        z.strftime("%b %-d").to_string()
+        trf!("{month} {day}", month = crate::i18n::month(d.month()), day = d.day())
     } else {
-        z.strftime("%b %Y").to_string()
+        format!("{} {}", crate::i18n::month(d.month()), d.year())
     }
 }
 
 pub fn kind_label(e: &Entry) -> String {
     if e.is_dir {
-        return "Folder".to_owned();
+        return tr!("Folder").to_owned();
     }
     match Path::new(&e.name).extension() {
-        Some(ext) => format!("{} file", ext.to_string_lossy().to_uppercase()),
-        None => "File".to_owned(),
+        Some(ext) => trf!("{} file", ext.to_string_lossy().to_uppercase()),
+        None => tr!("File").to_owned(),
     }
 }
 
@@ -626,9 +631,9 @@ pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     let (stem, ext) = split_ext(name, candidate.is_dir());
     for i in 1.. {
         let n = if i == 1 {
-            format!("{stem} - Copy{ext}")
+            trf!("{stem} - Copy{ext}")
         } else {
-            format!("{stem} - Copy ({i}){ext}")
+            trf!("{stem} - Copy ({i}){ext}")
         };
         let c = dir.join(n);
         if !c.exists() {

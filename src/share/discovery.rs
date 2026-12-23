@@ -131,10 +131,10 @@ pub(super) fn register(inner: &Inner, addr: SocketAddr, expected: Option<String>
     let mut c = Conn::connect(addr, &inner.me, expected, timeout).map_err(|e| e.to_string())?;
     let (code, body) = c.post_json("/api/localsend/v2/register", &inner.info()).map_err(|e| e.to_string())?;
     if code != 200 {
-        return Err(format!("it answered with error {code}"));
+        return Err(trf!("it answered with error {code}"));
     }
-    let info: Info = serde_json::from_slice(&body).map_err(|_| "it isn't a LocalSend or CircleBack device".to_owned())?;
-    let fp = c.peer.clone().ok_or("it didn't identify itself")?;
+    let info: Info = serde_json::from_slice(&body).map_err(|_| tr!("it isn't a LocalSend or CircleBack device").to_owned())?;
+    let fp = c.peer.clone().ok_or(tr!("it didn't identify itself"))?;
     inner.met(&info, &fp, addr);
     Ok(())
 }
@@ -189,12 +189,12 @@ pub(super) fn find(inner: &Arc<Inner>, address: String) {
         .ok()
         .or_else(|| address.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, PORT)));
     let Some(addr) = addr else {
-        inner.notice("Type an address such as 192.168.1.20".to_owned(), true);
+        inner.notice(tr!("Type an address such as 192.168.1.20").to_owned(), true);
         return;
     };
     let inner = inner.clone();
     std::thread::spawn(move || match register(&inner, addr, None, Duration::from_secs(4)) {
-        Ok(()) => inner.notice(format!("Found the device at {address}"), false),
-        Err(e) => inner.notice(format!("No device at {address}: {e}"), true),
+        Ok(()) => inner.notice(trf!("Found the device at {address}"), false),
+        Err(e) => inner.notice(trf!("No device at {address}: {e}"), true),
     });
 }

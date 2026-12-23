@@ -48,11 +48,11 @@ pub fn has_shortcut() -> bool {
 pub fn install() -> Result<PathBuf, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = install_dir().ok_or("no LOCALAPPDATA folder")?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| trf!("could not create {}: {e}", dir.display()))?;
     let target = dir.join("CircleBack.exe");
     if !same(&me, &target) {
         std::fs::copy(&me, &target).map_err(|e| {
-            format!("could not copy to {} ({e}); if CircleBack is already running from there, close it first", target.display())
+            trf!("could not copy to {} ({e}); if CircleBack is already running from there, close it first", target.display())
         })?;
     }
     let lnk = shortcut_path().ok_or("no APPDATA folder")?;

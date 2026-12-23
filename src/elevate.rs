@@ -48,7 +48,7 @@ impl Cmd<'_> {
             p.to_str()
                 .filter(|s| !s.contains(['\t', '\n', '\r']))
                 .map(str::to_owned)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "this name can't be passed to the administrator helper"))
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, tr!("this name can't be passed to the administrator helper")))
         };
         let mut line = format!("{verb}\t{}", text(a)?);
         if let Some(b) = b {
@@ -131,7 +131,7 @@ impl Helper {
         self.writer.flush()?;
         let mut reply = String::new();
         if self.reader.read_line(&mut reply)? == 0 {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the administrator helper stopped"));
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, tr!("the administrator helper stopped")));
         }
         let reply = reply.trim_end_matches(['\r', '\n']);
         if reply == "ok" {
@@ -346,7 +346,7 @@ mod imp {
     impl Write for End {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             match self.0.io(IoBuf::Write(buf))? {
-                0 if !buf.is_empty() => Err(io::Error::new(io::ErrorKind::BrokenPipe, "the administrator helper stopped")),
+                0 if !buf.is_empty() => Err(io::Error::new(io::ErrorKind::BrokenPipe, tr!("the administrator helper stopped"))),
                 n => Ok(n),
             }
         }
@@ -413,7 +413,7 @@ mod imp {
         }
         pipe.process = info.hProcess;
         if pipe.process.is_invalid() {
-            return Err(io::Error::other("the administrator helper did not start"));
+            return Err(io::Error::other(tr!("the administrator helper did not start")));
         }
 
         // Wait for the helper to connect, or to die trying.
@@ -431,9 +431,9 @@ mod imp {
                     let _ = CancelIoEx(pipe.h, Some(&ov));
                 }
                 return Err(io::Error::other(if w == WAIT_TIMEOUT {
-                    "the administrator helper did not answer"
+                    tr!("the administrator helper did not answer")
                 } else {
-                    "the administrator helper stopped"
+                    tr!("the administrator helper stopped")
                 }));
             }
             let mut n = 0u32;
@@ -443,7 +443,7 @@ mod imp {
         let mut client = 0u32;
         unsafe { GetNamedPipeClientProcessId(pipe.h, &mut client) }.map_err(win_err)?;
         if client != unsafe { GetProcessId(pipe.process) } {
-            return Err(io::Error::other("an unexpected program answered on the administrator pipe"));
+            return Err(io::Error::other(tr!("an unexpected program answered on the administrator pipe")));
         }
         let pipe = Arc::new(pipe);
         Ok(Helper {
@@ -518,7 +518,7 @@ mod imp {
     use super::*;
 
     pub fn start() -> io::Result<Helper> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "asking for administrator rights works on Windows only"))
+        Err(io::Error::new(io::ErrorKind::Unsupported, tr!("asking for administrator rights works on Windows only")))
     }
 
     pub fn helper_main(_args: &[String]) {}

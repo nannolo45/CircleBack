@@ -1,0 +1,4747 @@
+# CircleBack's texts in its other languages.
+#
+# Each English text as it stands in the source (tr!, trf!), then a line per
+# language. {n|one|many} picks a word form by number (Russian has three forms);
+# {|one|many} goes with the {} before it. \s is a space at the start or end, \n a
+# line break. A note after ## tells equal English texts apart.
+
+Match Windows
+	de=Wie Windows
+	ru=Как в Windows
+	it=Come Windows
+Match system
+	de=Wie das System
+	ru=Как в системе
+	it=Come il sistema
+1 file
+	de=1 Datei
+	ru=1 файл
+	it=1 file
+{n} files
+	de={n} {n|Datei|Dateien}
+	ru={n} {n|файл|файла|файлов}
+	it={n} file
+1 item
+	de=1 Element
+	ru=1 элемент
+	it=1 elemento
+{n} items
+	de={n} {n|Element|Elemente}
+	ru={n} {n|элемент|элемента|элементов}
+	it={n} {n|elemento|elementi}
+Teal
+	de=Türkis
+	ru=Бирюзовый
+	it=Verde acqua
+Amber
+	de=Bernstein
+	ru=Янтарный
+	it=Ambra
+Blue
+	de=Blau
+	ru=Синий
+	it=Blu
+Violet
+	de=Violett
+	ru=Фиолетовый
+	it=Viola
+Red
+	de=Rot
+	ru=Красный
+	it=Rosso
+Lime
+	de=Limette
+	ru=Лаймовый
+	it=Lime
+Orange
+	de=Orange
+	ru=Оранжевый
+	it=Arancione
+Green
+	de=Grün
+	ru=Зелёный
+	it=Verde
+Purple
+	de=Lila
+	ru=Пурпурный
+	it=Porpora
+Pink
+	de=Rosa
+	ru=Розовый
+	it=Rosa
+Gray
+	de=Grau
+	ru=Серый
+	it=Grigio
+File Explorer
+	de=Explorer
+	ru=Проводник
+	it=Esplora file
+the system file manager
+	de=Dateiverwaltung des Systems
+	ru=системный файловый менеджер
+	it=gestore file di sistema
+Date modified
+	de=Änderungsdatum
+	ru=Дата изменения
+	it=Data di modifica
+Date created
+	de=Erstellungsdatum
+	ru=Дата создания
+	it=Data di creazione
+Type
+	de=Typ
+	ru=Тип
+	it=Tipo
+Size
+	de=Größe
+	ru=Размер
+	it=Dimensione
+, then\s
+	de=, dann\s
+	ru=, затем\s
+	it=, poi\s
+, folders mixed in
+	de=, Ordner zwischen den Dateien
+	ru=, папки вместе с файлами
+	it=, cartelle insieme ai file
+oldest first
+	de=älteste zuerst
+	ru=сначала старые
+	it=dal meno recente
+newest first
+	de=neueste zuerst
+	ru=сначала новые
+	it=dal più recente
+smallest first
+	de=kleinste zuerst
+	ru=сначала маленькие
+	it=dal più piccolo
+largest first
+	de=größte zuerst
+	ru=сначала большие
+	it=dal più grande
+A to Z
+	de=A bis Z
+	ru=от А до Я
+	it=dalla A alla Z
+Z to A
+	de=Z bis A
+	ru=от Я до А
+	it=dalla Z alla A
+Name
+	de=Name
+	ru=Имя
+	it=Nome
+Link to
+	de=Verweist auf
+	ru=Ссылка на
+	it=Collegamento a
+Location
+	de=Ort
+	ru=Место
+	it=Posizione
+1 folder
+	de=1 Ordner
+	ru=1 папка
+	it=1 cartella
+{folders} folders
+	de={folders} Ordner
+	ru={folders} {folders|папка|папки|папок}
+	it={folders} {folders|cartella|cartelle}
+{} ({} bytes){}
+	de={} ({} Bytes){}
+	ru={} ({} {|байт|байта|байт}){}
+	it={} ({} byte){}
+, counting…
+	de=, wird gezählt…
+	ru=, идёт подсчёт…
+	it=, conteggio in corso…
+Contains
+	de=Inhalt
+	ru=Содержит
+	it=Contiene
+{} ({} bytes)
+	de={} ({} Bytes)
+	ru={} ({} {|байт|байта|байт})
+	it={} ({} byte)
+Free space
+	de=Freier Speicher
+	ru=Свободно
+	it=Spazio libero
+{} of {}
+	de={} von {}
+	ru={} из {}
+	it={} di {}
+Modified
+	de=Geändert
+	ru=Изменён
+	it=Modificato
+Accessed
+	de=Zugriff
+	ru=Открыт
+	it=Ultimo accesso
+Created
+	de=Erstellt
+	ru=Создан
+	it=Creato
+Owner
+	de=Besitzer
+	ru=Владелец
+	it=Proprietario
+{} (group {})
+	de={} (Gruppe {})
+	ru={} (группа {})
+	it={} (gruppo {})
+Permissions
+	de=Zugriffsrechte
+	ru=Права доступа
+	it=Permessi
+Executable as program
+	de=Als Programm ausführbar
+	ru=Можно запускать как программу
+	it=Eseguibile come programma
+Read
+	de=Lesen
+	ru=Чтение
+	it=Lettura
+Write
+	de=Schreiben
+	ru=Запись
+	it=Scrittura
+Open
+	de=Öffnen
+	ru=Открыть
+	it=Apri
+Run
+	de=Ausführen
+	ru=Запустить
+	it=Esegui
+Group
+	de=Gruppe
+	ru=Группа
+	it=Gruppo
+Others
+	de=Andere
+	ru=Остальные
+	it=Altri
+Only the owner can change these.
+	de=Nur der Besitzer kann das ändern.
+	ru=Изменить это может только владелец.
+	it=Solo il proprietario può cambiarli.
+Could not change permissions: {e}
+	de=Zugriffsrechte konnten nicht geändert werden: {e}
+	ru=Не удалось изменить права: {e}
+	it=Impossibile cambiare i permessi: {e}
+Copy path
+	de=Pfad kopieren
+	ru=Копировать путь
+	it=Copia percorso
+Close
+	de=Schließen
+	ru=Закрыть
+	it=Chiudi
+Folders
+	de=Ordner
+	ru=Папки
+	it=Cartelle
+Files
+	de=Dateien
+	ru=Файлы
+	it=File
+Documents
+	de=Dokumente
+	ru=Документы
+	it=Documenti
+Images
+	de=Bilder
+	ru=Изображения
+	it=Immagini
+Music
+	de=Musik
+	ru=Музыка
+	it=Musica
+Videos
+	de=Videos
+	ru=Видео
+	it=Video
+This week
+	de=Diese Woche
+	ru=Эта неделя
+	it=Questa settimana
+Over 100 MB
+	de=Über 100 MB
+	ru=Больше 100 МБ
+	it=Oltre 100 MB
+Back, Forward, Parent
+	de=Zurück, Vorwärts, Übergeordnet
+	ru=Назад, Вперёд, Вверх
+	it=Indietro, Avanti, Superiore
+Path (address bar)
+	de=Pfad (Adressleiste)
+	ru=Путь (адресная строка)
+	it=Percorso (barra degli indirizzi)
+New folder
+	de=Neuer Ordner
+	ru=Новая папка
+	it=Nuova cartella
+Cut
+	de=Ausschneiden
+	ru=Вырезать
+	it=Taglia
+Copy
+	de=Kopieren
+	ru=Копировать
+	it=Copia
+Paste
+	de=Einfügen
+	ru=Вставить
+	it=Incolla
+Rename
+	de=Umbenennen
+	ru=Переименовать
+	it=Rinomina
+Delete
+	de=Löschen
+	ru=Удалить
+	it=Elimina
+Layouts (Columns, Details, Thumbnails)
+	de=Ansichten (Spalten, Details, Miniaturen)
+	ru=Виды (столбцы, таблица, эскизы)
+	it=Viste (Colonne, Dettagli, Miniature)
+Sort
+	de=Sortieren
+	ru=Сортировка
+	it=Ordina
+Split view
+	de=Geteilte Ansicht
+	ru=Две панели
+	it=Vista divisa
+Preview pane
+	de=Vorschaubereich
+	ru=Панель просмотра
+	it=Riquadro di anteprima
+Info panel
+	de=Infobereich
+	ru=Панель сведений
+	it=Pannello informazioni
+Terminal panel
+	de=Terminalbereich
+	ru=Панель терминала
+	it=Pannello terminale
+Star
+	de=Stern
+	ru=Звёздочка
+	it=Stella
+Show hidden files
+	de=Versteckte Dateien anzeigen
+	ru=Показывать скрытые файлы
+	it=Mostra file nascosti
+Settings
+	de=Einstellungen
+	ru=Настройки
+	it=Impostazioni
+More (⋯ menu)
+	de=Mehr (Menü ⋯)
+	ru=Ещё (меню ⋯)
+	it=Altro (menu ⋯)
+Separate search box (otherwise the path box searches)
+	de=Eigenes Suchfeld (sonst sucht das Pfadfeld)
+	ru=Отдельное поле поиска (иначе поиск в строке пути)
+	it=Casella di ricerca separata (altrimenti cerca la casella del percorso)
+Could not open {}: {e}
+	de={} konnte nicht geöffnet werden: {e}
+	ru=Не удалось открыть {}: {e}
+	it=Impossibile aprire {}: {e}
+Select a zip, 7z or tar archive to extract
+	de=Wählen Sie ein zip-, 7z- oder tar-Archiv zum Entpacken aus
+	ru=Выберите архив zip, 7z или tar для распаковки
+	it=Seleziona un archivio zip, 7z o tar da estrarre
+Started {}
+	de={} gestartet
+	ru=Запущено: {}
+	it=Avviato: {}
+Could not run {}: {e}
+	de={} konnte nicht ausgeführt werden: {e}
+	ru=Не удалось запустить {}: {e}
+	it=Impossibile eseguire {}: {e}
+View {}
+	de=Ansicht {}
+	ru=Вид {}
+	it=Vista {}
+Updated view {}
+	de=Ansicht {} aktualisiert
+	ru=Вид {} обновлён
+	it=Vista {} aggiornata
+Menu failed: {e}
+	de=Menü fehlgeschlagen: {e}
+	ru=Ошибка меню: {e}
+	it=Errore del menu: {e}
+Open with failed: {e}
+	de=„Öffnen mit“ fehlgeschlagen: {e}
+	ru=Ошибка «Открыть с помощью»: {e}
+	it=Errore di “Apri con”: {e}
+Trying {} again…
+	de={} wird erneut versucht…
+	ru=Повторная попытка: {}…
+	it=Nuovo tentativo con {}…
+Properties failed: {e}
+	de=Eigenschaften fehlgeschlagen: {e}
+	ru=Не удалось показать свойства: {e}
+	it=Errore delle proprietà: {e}
+Could not open a terminal: {e}
+	de=Terminal konnte nicht geöffnet werden: {e}
+	ru=Не удалось открыть терминал: {e}
+	it=Impossibile aprire un terminale: {e}
+Archive
+	de=Archiv
+	ru=Архив
+	it=Archivio
+New Text Document.txt
+	de=Neues Textdokument.txt
+	ru=Новый текстовый документ.txt
+	it=Nuovo documento di testo.txt
+Nothing to reach down there right now
+	de=Dort unten gibt es gerade nichts
+	ru=Внизу сейчас ничего нет
+	it=Al momento non c'è niente là sotto
+Sorting now applies to all folders
+	de=Die Sortierung gilt jetzt für alle Ordner
+	ru=Сортировка теперь действует для всех папок
+	it=L'ordinamento ora vale per tutte le cartelle
+Sorting now applies to the folder in front only
+	de=Die Sortierung gilt jetzt nur für den Ordner im Vordergrund
+	ru=Сортировка теперь действует только для открытой папки
+	it=L'ordinamento ora vale solo per la cartella in primo piano
+Recent
+	de=Zuletzt verwendet
+	ru=Недавние
+	it=Recenti
+Starred
+	de=Mit Stern
+	ru=Со звёздочкой
+	it=Con stella
+Starred {what}
+	de=Stern vergeben: {what}
+	ru=Отмечено звёздочкой: {what}
+	it=Stella aggiunta: {what}
+Removed the star from {what}
+	de=Stern entfernt: {what}
+	ru=Звёздочка снята: {what}
+	it=Stella tolta: {what}
+Could not open the guide: {e}
+	de=Das Handbuch konnte nicht geöffnet werden: {e}
+	ru=Не удалось открыть руководство: {e}
+	it=Impossibile aprire la guida: {e}
+Refreshed
+	de=Aktualisiert
+	ru=Обновлено
+	it=Aggiornato
+Column width: in Details, drag the edges of the column titles
+	de=Spaltenbreite: In den Details die Ränder der Spaltentitel ziehen
+	ru=Ширина столбцов: в таблице перетащите границы заголовков
+	it=Larghezza colonne: nei Dettagli trascina i bordi dei titoli
+Column width {w:.0} px · Ctrl+Shift+Left/Right · Ctrl+Shift+W fits the content
+	de=Spaltenbreite {w:.0} px · Strg+Umschalt+Links/Rechts · Strg+Umschalt+W passt sie an den Inhalt an
+	ru=Ширина столбца {w:.0} px · Ctrl+Shift+Влево/Вправо · Ctrl+Shift+W — по содержимому
+	it=Larghezza colonna {w:.0} px · Ctrl+Maiusc+Sinistra/Destra · Ctrl+Maiusc+W la adatta al contenuto
+Fit to content works in Columns view
+	de=Anpassen an den Inhalt geht in der Spaltenansicht
+	ru=Подгонка по содержимому работает в виде столбцов
+	it=L'adattamento al contenuto funziona nella vista Colonne
+All columns fit to their content
+	de=Alle Spalten an ihren Inhalt angepasst
+	ru=Все столбцы подогнаны по содержимому
+	it=Tutte le colonne adattate al contenuto
+Column fits its content
+	de=Spalte an ihren Inhalt angepasst
+	ru=Столбец подогнан по содержимому
+	it=Colonna adattata al contenuto
+Column widths back to automatic
+	de=Spaltenbreiten wieder automatisch
+	ru=Ширина столбцов снова автоматическая
+	it=Larghezza delle colonne di nuovo automatica
+Sort order applied to all folders
+	de=Sortierung für alle Ordner übernommen
+	ru=Порядок сортировки применён ко всем папкам
+	it=Ordinamento applicato a tutte le cartelle
+Cut {what}
+	de=Ausgeschnitten: {what}
+	ru=Вырезано: {what}
+	it=Tagliato: {what}
+Copied {what}
+	de=Kopiert: {what}
+	ru=Скопировано: {what}
+	it=Copiato: {what}
+Cut {what} (only inside CircleBack: Windows clipboard {e})
+	de=Ausgeschnitten: {what} (nur innerhalb von CircleBack, Windows-Zwischenablage: {e})
+	ru=Вырезано: {what} (только внутри CircleBack, буфер обмена Windows: {e})
+	it=Tagliato: {what} (solo in CircleBack, Appunti di Windows: {e})
+Copied {what} (only inside CircleBack: Windows clipboard {e})
+	de=Kopiert: {what} (nur innerhalb von CircleBack, Windows-Zwischenablage: {e})
+	ru=Скопировано: {what} (только внутри CircleBack, буфер обмена Windows: {e})
+	it=Copiato: {what} (solo in CircleBack, Appunti di Windows: {e})
+Nothing to paste: copy or cut files first (Ctrl+C / Ctrl+X)
+	de=Nichts zum Einfügen: erst Dateien kopieren oder ausschneiden (Strg+C / Strg+X)
+	ru=Нечего вставлять: сначала скопируйте или вырежьте файлы (Ctrl+C / Ctrl+X)
+	it=Niente da incollare: prima copia o taglia dei file (Ctrl+C / Ctrl+X)
+Moving {what} to {to}
+	de=Wird verschoben: {what} → {to}
+	ru=Перемещение: {what} → {to}
+	it=Spostamento: {what} → {to}
+Pasting {what} to {to}
+	de=Wird eingefügt: {what} → {to}
+	ru=Вставка: {what} → {to}
+	it=Inserimento: {what} → {to}
+{} holds CircleBack.exe, which is running: close CircleBack first, then delete it from File Explorer{}
+	de={} enthält die laufende CircleBack.exe: Schließen Sie erst CircleBack und löschen Sie den Ordner dann im Explorer{}
+	ru=В «{}» находится работающий CircleBack.exe: сначала закройте CircleBack, затем удалите папку в Проводнике{}
+	it={} contiene CircleBack.exe, che è in esecuzione: prima chiudi CircleBack, poi elimina la cartella da Esplora file{}
+\s(or use Settings → General → Install, then delete the download)
+	de=\s(oder Einstellungen → Allgemein → Installieren, dann den Download löschen)
+	ru=\s(или Настройки → Общие → Установить, затем удалите загруженный файл)
+	it=\s(oppure usa Impostazioni → Generali → Installa, poi elimina il download)
+Both panes show the same folder
+	de=Beide Bereiche zeigen denselben Ordner
+	ru=В обеих панелях одна и та же папка
+	it=I due riquadri mostrano la stessa cartella
+Copying {what} to {to}
+	de=Wird kopiert: {what} → {to}
+	ru=Копирование: {what} → {to}
+	it=Copia: {what} → {to}
+Nothing to undo
+	de=Nichts rückgängig zu machen
+	ru=Отменять нечего
+	it=Niente da annullare
+Selection mode: arrows move, Space selects, Esc ends
+	de=Auswahlmodus: Pfeile bewegen, Leertaste wählt aus, Esc beendet
+	ru=Режим выделения: стрелки — перемещение, Пробел — выделить, Esc — выход
+	it=Modalità selezione: le frecce spostano, Spazio seleziona, Esc esce
+Selection mode off
+	de=Auswahlmodus aus
+	ru=Режим выделения выключен
+	it=Modalità selezione disattivata
+{n} item(s) match {pattern}
+	de={n} {n|Element passt|Elemente passen} auf {pattern}
+	ru={n} {n|элемент подходит|элемента подходят|элементов подходят} под {pattern}
+	it={n} {n|elemento corrisponde|elementi corrispondono} a {pattern}
+Path copied
+	de=Pfad kopiert
+	ru=Путь скопирован
+	it=Percorso copiato
+{} paths copied
+	de={} Pfade kopiert
+	ru=Скопировано путей: {}
+	it={} percorsi copiati
+View: {}
+	de=Ansicht: {}
+	ru=Вид: {}
+	it=Vista: {}
+Close tab ({})
+	de=Tab schließen ({})
+	ru=Закрыть вкладку ({})
+	it=Chiudi scheda ({})
+New tab ({})
+	de=Neuer Tab ({})
+	ru=Новая вкладка ({})
+	it=Nuova scheda ({})
+Minimize
+	de=Minimieren
+	ru=Свернуть
+	it=Riduci a icona
+Restore
+	de=Verkleinern
+	ru=Восстановить
+	it=Ripristina
+Maximize
+	de=Maximieren
+	ru=Развернуть
+	it=Ingrandisci
+Drag failed: {e}
+	de=Ziehen fehlgeschlagen: {e}
+	ru=Не удалось перетащить: {e}
+	it=Trascinamento non riuscito: {e}
+sidebar
+	de=Seitenleiste
+	ru=боковой панели
+	it=barra laterale
+files##back to
+	de=Dateien
+	ru=файлам
+	it=file
+Arrows move · letters jump · Enter · Alt+Up tabs · Alt+Down or Esc back to {back}
+	de=Pfeile bewegen · Buchstaben springen · Enter · Alt+Hoch: Tabs · Alt+Runter oder Esc: zurück ({back})
+	ru=Стрелки — перемещение · буквы — переход · Enter · Alt+Вверх — вкладки · Alt+Вниз или Esc — назад к {back}
+	it=Le frecce spostano · le lettere saltano · Invio · Alt+Su schede · Alt+Giù o Esc torna: {back}
+Arrows move · letters jump · Enter · Alt+Up or Esc back to {back}
+	de=Pfeile bewegen · Buchstaben springen · Enter · Alt+Hoch oder Esc: zurück ({back})
+	ru=Стрелки — перемещение · буквы — переход · Enter · Alt+Вверх или Esc — назад к {back}
+	it=Le frecce spostano · le lettere saltano · Invio · Alt+Su o Esc torna: {back}
+Customize the top bar…
+	de=Obere Leiste anpassen…
+	ru=Настроить верхнюю панель…
+	it=Personalizza la barra superiore…
+Back ({})
+	de=Zurück ({})
+	ru=Назад ({})
+	it=Indietro ({})
+Forward ({})
+	de=Vorwärts ({})
+	ru=Вперёд ({})
+	it=Avanti ({})
+Parent folder ({})
+	de=Übergeordneter Ordner ({})
+	ru=Родительская папка ({})
+	it=Cartella superiore ({})
+New folder ({})
+	de=Neuer Ordner ({})
+	ru=Новая папка ({})
+	it=Nuova cartella ({})
+Cut (Ctrl+X)
+	de=Ausschneiden (Strg+X)
+	ru=Вырезать (Ctrl+X)
+	it=Taglia (Ctrl+X)
+Copy (Ctrl+C)
+	de=Kopieren (Strg+C)
+	ru=Копировать (Ctrl+C)
+	it=Copia (Ctrl+C)
+Paste (Ctrl+V)
+	de=Einfügen (Strg+V)
+	ru=Вставить (Ctrl+V)
+	it=Incolla (Ctrl+V)
+Rename ({})
+	de=Umbenennen ({})
+	ru=Переименовать ({})
+	it=Rinomina ({})
+Delete ({})
+	de=Löschen ({})
+	ru=Удалить ({})
+	it=Elimina ({})
+More
+	de=Mehr
+	ru=Ещё
+	it=Altro
+This computer
+	de=Dieser Computer
+	ru=Этот компьютер
+	it=Questo computer
+Unstar
+	de=Stern entfernen
+	ru=Снять звёздочку
+	it=Togli stella
+1 selected
+	de=1 ausgewählt
+	ru=Выбран 1
+	it=1 selezionato
+{n} selected
+	de={n} ausgewählt
+	ru=Выбрано: {n}
+	it={n} {n|selezionato|selezionati}
+Send
+	de=Senden
+	ru=Отправить
+	it=Invia
+Star ({})
+	de=Stern ({})
+	ru=Звёздочка ({})
+	it=Stella ({})
+Send to a nearby computer or phone ({})
+	de=An einen Computer oder ein Handy in der Nähe senden ({})
+	ru=Отправить на компьютер или телефон рядом ({})
+	it=Invia a un computer o telefono vicino ({})
+Selection mode: Space marks, Esc ends
+	de=Auswahlmodus: Leertaste markiert, Esc beendet
+	ru=Режим выделения: Пробел — отметить, Esc — выход
+	it=Modalità selezione: Spazio marca, Esc esce
+Sorted by {} ({})
+	de=Sortiert nach {} ({})
+	ru=Сортировка: {} ({})
+	it=Ordinato per {} ({})
+Fields
+	de=Felder
+	ru=Поля
+	it=Campi
+Shown in this layout
+	de=In dieser Ansicht angezeigt
+	ru=Показывать в этом виде
+	it=Mostrati in questa vista
+Design
+	de=Design
+	ru=Оформление
+	it=Design
+Customize…
+	de=Anpassen…
+	ru=Настроить…
+	it=Personalizza…
+Theme
+	de=Farbschema
+	ru=Тема
+	it=Tema
+Accent color
+	de=Akzentfarbe
+	ru=Цвет акцента
+	it=Colore principale
+{} default
+	de=Standard von {}
+	ru=По умолчанию ({})
+	it=Predefinito di {}
+Show git status on icons
+	de=Git-Status auf Symbolen anzeigen
+	ru=Показывать статус git на значках
+	it=Mostra lo stato git sulle icone
+Open searches in a new tab
+	de=Suchen in neuem Tab öffnen
+	ru=Открывать поиск в новой вкладке
+	it=Apri le ricerche in una nuova scheda
+Tabs in the title bar
+	de=Tabs in der Titelleiste
+	ru=Вкладки в заголовке окна
+	it=Schede nella barra del titolo
+Off: use the standard Windows title bar (keeps Snap Layouts on the maximize button)
+	de=Aus: normale Windows-Titelleiste (behält die Andocklayouts an der Maximieren-Schaltfläche)
+	ru=Выкл.: обычный заголовок Windows (с макетами прикрепления на кнопке «Развернуть»)
+	it=Disattivato: barra del titolo standard di Windows (con i layout di ancoraggio sul pulsante Ingrandisci)
+Off: use the desktop's standard title bar
+	de=Aus: normale Titelleiste des Desktops
+	ru=Выкл.: обычный заголовок окна рабочего стола
+	it=Disattivato: barra del titolo standard del desktop
+Refresh
+	de=Aktualisieren
+	ru=Обновить
+	it=Aggiorna
+Save current view…
+	de=Aktuelle Ansicht speichern…
+	ru=Сохранить текущий вид…
+	it=Salva la vista attuale…
+Settings and shortcuts…
+	de=Einstellungen und Tastenkürzel…
+	ru=Настройки и сочетания клавиш…
+	it=Impostazioni e scorciatoie…
+User guide
+	de=Handbuch
+	ru=Руководство
+	it=Guida
+Favorites
+	de=Favoriten
+	ru=Избранное
+	it=Preferiti
+Up/Down choose   Tab complete   Enter go   Esc cancel
+	de=Hoch/Runter wählen   Tab ergänzt   Enter öffnet   Esc bricht ab
+	ru=Вверх/Вниз — выбор   Tab — дополнить   Enter — перейти   Esc — отмена
+	it=Su/Giù scegli   Tab completa   Invio vai   Esc annulla
+Not found: {}
+	de=Nicht gefunden: {}
+	ru=Не найдено: {}
+	it=Non trovato: {}
+Type to search · / path · > command   {}
+	de=Tippen sucht · / Pfad · > Befehl   {}
+	ru=Вводите для поиска · / путь · > команда   {}
+	it=Scrivi per cercare · / percorso · > comando   {}
+Click to edit the path ({}). Delete it or type a word to search here ({}), > for a command ({})
+	de=Klicken, um den Pfad zu bearbeiten ({}). Löschen oder ein Wort tippen, um hier zu suchen ({}), > für einen Befehl ({})
+	ru=Щёлкните, чтобы изменить путь ({}). Сотрите его или введите слово для поиска здесь ({}), > — команда ({})
+	it=Fai clic per modificare il percorso ({}). Cancellalo o scrivi una parola per cercare qui ({}), > per un comando ({})
+Click to type a path ({})
+	de=Klicken, um einen Pfad einzugeben ({})
+	ru=Щёлкните, чтобы ввести путь ({})
+	it=Fai clic per scrivere un percorso ({})
+Search everywhere · Enter
+	de=Überall suchen · Enter
+	ru=Поиск везде · Enter
+	it=Cerca ovunque · Invio
+Search here · Enter searches subfolders · / path · > command
+	de=Hier suchen · Enter durchsucht Unterordner · / Pfad · > Befehl
+	ru=Поиск здесь · Enter — с вложенными папками · / путь · > команда
+	it=Cerca qui · Invio cerca nelle sottocartelle · / percorso · > comando
+Filter · Enter searches subfolders
+	de=Filtern · Enter durchsucht Unterordner
+	ru=Фильтр · Enter — поиск во вложенных папках
+	it=Filtra · Invio cerca nelle sottocartelle
+Search     {}
+	de=Suchen     {}
+	ru=Поиск     {}
+	it=Cerca     {}
+Filters: {}
+	de=Filter: {}
+	ru=Фильтры: {}
+	it=Filtri: {}
+Nearby
+	de=In der Nähe
+	ru=Рядом
+	it=Nelle vicinanze
+Send files to and from other computers and phones
+	de=Dateien an andere Computer und Handys senden und von ihnen empfangen
+	ru=Отправка и приём файлов с других компьютеров и телефонов
+	it=Invia e ricevi file da altri computer e telefoni
+Settings   {}
+	de=Einstellungen   {}
+	ru=Настройки   {}
+	it=Impostazioni   {}
+Home
+	de=Persönlicher Ordner
+	ru=Домашняя папка
+	it=Home
+Drives
+	de=Laufwerke
+	ru=Диски
+	it=Unità
+All drives and their free space ({})
+	de=Alle Laufwerke und ihr freier Speicher ({})
+	ru=Все диски и свободное место ({})
+	it=Tutte le unità e il loro spazio libero ({})
+Saved views
+	de=Gespeicherte Ansichten
+	ru=Сохранённые виды
+	it=Viste salvate
+startup
+	de=Start
+	ru=при запуске
+	it=avvio
+{} tabs
+	de={} Tabs
+	ru={} {|вкладка|вкладки|вкладок}
+	it={} schede
+Opens {} tab(s):\n{}
+	de=Öffnet {} {|Tab|Tabs}:\n{}
+	ru=Открывает {} {|вкладку|вкладки|вкладок}:\n{}
+	it=Apre {} {|scheda|schede}:\n{}
+Opens {}
+	de=Öffnet {}
+	ru=Открывает {}
+	it=Apre {}
+Layout only (keeps the current folders)
+	de=Nur die Ansicht (behält die aktuellen Ordner)
+	ru=Только вид (текущие папки остаются)
+	it=Solo la disposizione (mantiene le cartelle attuali)
+Don't open at startup
+	de=Nicht beim Start öffnen
+	ru=Не открывать при запуске
+	it=Non aprire all'avvio
+Open at startup
+	de=Beim Start öffnen
+	ru=Открывать при запуске
+	it=Apri all'avvio
+Update with current settings
+	de=Mit aktuellen Einstellungen aktualisieren
+	ru=Обновить по текущим настройкам
+	it=Aggiorna con le impostazioni attuali
+Save current view
+	de=Aktuelle Ansicht speichern
+	ru=Сохранить вид
+	it=Salva la vista attuale
+{} free of {}
+	de={} frei von {}
+	ru=Свободно {} из {}
+	it={} liberi di {}
+Selection
+	de=Auswahl
+	ru=Выделение
+	it=Selezione
+Open {}
+	de={} öffnen
+	ru=Открыть {}
+	it=Apri {}
+Enter
+	de=Enter
+	ru=Enter
+	it=Invio
+Full-screen preview
+	de=Vollbildvorschau
+	ru=Полноэкранный просмотр
+	it=Anteprima a schermo intero
+Open with…
+	de=Öffnen mit…
+	ru=Открыть с помощью…
+	it=Apri con…
+Open in new tab
+	de=In neuem Tab öffnen
+	ru=Открыть в новой вкладке
+	it=Apri in una nuova scheda
+Add to Favorites
+	de=Zu Favoriten hinzufügen
+	ru=Добавить в избранное
+	it=Aggiungi ai Preferiti
+Folder color
+	de=Ordnerfarbe
+	ru=Цвет папки
+	it=Colore cartella
+Color folder {}
+	de=Ordner färben: {}
+	ru=Цвет папки: {}
+	it=Colora cartella: {}
+Remove folder color
+	de=Ordnerfarbe entfernen
+	ru=Убрать цвет папки
+	it=Rimuovi colore cartella
+Open in Terminal
+	de=Im Terminal öffnen
+	ru=Открыть в терминале
+	it=Apri nel terminale
+Delete ({TRASH_NAME})
+	de=Löschen (Papierkorb)
+	ru=Удалить (в корзину)
+	it=Elimina (Cestino)
+Delete permanently
+	de=Endgültig löschen
+	ru=Удалить навсегда
+	it=Elimina definitivamente
+Ctrl+X
+	de=Strg+X
+	ru=Ctrl+X
+	it=Ctrl+X
+Ctrl+C
+	de=Strg+C
+	ru=Ctrl+C
+	it=Ctrl+C
+Compress to ZIP file
+	de=In ZIP-Datei komprimieren
+	ru=Сжать в ZIP-файл
+	it=Comprimi in file ZIP
+Send to a nearby device…
+	de=An ein Gerät in der Nähe senden…
+	ru=Отправить на устройство рядом…
+	it=Invia a un dispositivo vicino…
+Extract to “{}”
+	de=Entpacken nach „{}“
+	ru=Распаковать в «{}»
+	it=Estrai in “{}”
+Extract each to its own folder
+	de=Jedes in einen eigenen Ordner entpacken
+	ru=Распаковать каждый в свою папку
+	it=Estrai ognuno nella propria cartella
+Extract here
+	de=Hier entpacken
+	ru=Распаковать здесь
+	it=Estrai qui
+Extract to… (choose where)
+	de=Entpacken nach… (Ort wählen)
+	ru=Распаковать в… (выбрать место)
+	it=Estrai in… (scegli dove)
+Copy to other pane
+	de=In den anderen Bereich kopieren
+	ru=Копировать в другую панель
+	it=Copia nell'altro riquadro
+Move to other pane
+	de=In den anderen Bereich verschieben
+	ru=Переместить в другую панель
+	it=Sposta nell'altro riquadro
+Copy paths
+	de=Pfade kopieren
+	ru=Копировать пути
+	it=Copia percorsi
+Properties
+	de=Eigenschaften
+	ru=Свойства
+	it=Proprietà
+Folder
+	de=Ordner
+	ru=Папка
+	it=Cartella
+Ctrl+V
+	de=Strg+V
+	ru=Ctrl+V
+	it=Ctrl+V
+Open this folder in {}
+	de=Diesen Ordner öffnen mit: {}
+	ru=Открыть эту папку в: {}
+	it=Apri questa cartella con: {}
+New text document
+	de=Neues Textdokument
+	ru=Новый текстовый документ
+	it=Nuovo documento di testo
+Select all
+	de=Alles auswählen
+	ru=Выделить всё
+	it=Seleziona tutto
+Select
+	de=Auswählen
+	ru=Выделить
+	it=Seleziona
+Select by pattern (*.jpg)…
+	de=Nach Muster auswählen (*.jpg)…
+	ru=Выделить по маске (*.jpg)…
+	it=Seleziona per modello (*.jpg)…
+Invert selection
+	de=Auswahl umkehren
+	ru=Обратить выделение
+	it=Inverti selezione
+Leave selection mode
+	de=Auswahlmodus verlassen
+	ru=Выйти из режима выделения
+	it=Esci dalla modalità selezione
+Selection mode (select without Ctrl)
+	de=Auswahlmodus (auswählen ohne Strg)
+	ru=Режим выделения (без Ctrl)
+	it=Modalità selezione (seleziona senza Ctrl)
+Mark item
+	de=Element markieren
+	ru=Отметить элемент
+	it=Marca elemento
+Edit
+	de=Bearbeiten
+	ru=Правка
+	it=Modifica
+Undo {}
+	de=Rückgängig: {}
+	ru=Отменить: {}
+	it=Annulla: {}
+Sort Downloads by your folder rules…
+	de=Downloads nach Ihren Ordnerregeln sortieren…
+	ru=Разложить Загрузки по вашим правилам…
+	it=Ordina Download con le tue regole…
+Edit folder rules
+	de=Ordnerregeln bearbeiten
+	ru=Изменить правила папок
+	it=Modifica le regole delle cartelle
+Undo the automatic {}
+	de=Automatisches rückgängig machen: {}
+	ru=Отменить автоматическое действие: {}
+	it=Annulla l'azione automatica: {}
+Cancel all file operations
+	de=Alle Dateivorgänge abbrechen
+	ru=Отменить все операции с файлами
+	it=Annulla tutte le operazioni sui file
+Open in Terminal here
+	de=Hier im Terminal öffnen
+	ru=Открыть терминал здесь
+	it=Apri il terminale qui
+Copy this folder's path
+	de=Pfad dieses Ordners kopieren
+	ru=Копировать путь этой папки
+	it=Copia il percorso di questa cartella
+Search
+	de=Suche
+	ru=Поиск
+	it=Cerca
+Search / filter this folder
+	de=Diesen Ordner durchsuchen / filtern
+	ru=Поиск / фильтр в этой папке
+	it=Cerca / filtra in questa cartella
+Search everywhere
+	de=Überall suchen
+	ru=Искать везде
+	it=Cerca ovunque
+Sort by {}: {}
+	de=Sortieren nach {}: {}
+	ru=Сортировать: {}, {}
+	it=Ordina per {}: {}
+Sort by {} ({})
+	de=Sortieren nach {} ({})
+	ru=Сортировать: {} ({})
+	it=Ordina per {} ({})
+Then by {}: {}
+	de=Dann nach {}: {}
+	ru=Затем: {}, {}
+	it=Poi per {}: {}
+Then by {}
+	de=Dann nach {}
+	ru=Затем: {}
+	it=Poi per {}
+Shift+click title
+	de=Umschalt+Klick auf Titel
+	ru=Shift+щелчок по заголовку
+	it=Maiusc+clic sul titolo
+Clear further sort levels
+	de=Weitere Sortierebenen entfernen
+	ru=Убрать остальные уровни сортировки
+	it=Rimuovi gli altri livelli di ordinamento
+Use this sort for all folders
+	de=Diese Sortierung für alle Ordner verwenden
+	ru=Применить эту сортировку ко всем папкам
+	it=Usa questo ordinamento per tutte le cartelle
+Only folders
+	de=Nur Ordner
+	ru=Только папки
+	it=Solo cartelle
+Only files
+	de=Nur Dateien
+	ru=Только файлы
+	it=Solo file
+Only pictures
+	de=Nur Bilder
+	ru=Только изображения
+	it=Solo immagini
+Only documents
+	de=Nur Dokumente
+	ru=Только документы
+	it=Solo documenti
+Only videos
+	de=Nur Videos
+	ru=Только видео
+	it=Solo video
+Only music
+	de=Nur Musik
+	ru=Только музыка
+	it=Solo musica
+Only archives
+	de=Nur Archive
+	ru=Только архивы
+	it=Solo archivi
+Changed today
+	de=Heute geändert
+	ru=Изменённые сегодня
+	it=Modificati oggi
+Changed this week
+	de=Diese Woche geändert
+	ru=Изменённые на этой неделе
+	it=Modificati questa settimana
+Changed this month
+	de=Diesen Monat geändert
+	ru=Изменённые в этом месяце
+	it=Modificati questo mese
+Larger than 100 MB
+	de=Größer als 100 MB
+	ru=Больше 100 МБ
+	it=Più grandi di 100 MB
+Smaller than 1 MB
+	de=Kleiner als 1 MB
+	ru=Меньше 1 МБ
+	it=Più piccoli di 1 MB
+Filter
+	de=Filter
+	ru=Фильтр
+	it=Filtro
+Clear filter
+	de=Filter löschen
+	ru=Сбросить фильтр
+	it=Rimuovi filtro
+Esc
+	de=Esc
+	ru=Esc
+	it=Esc
+Go to
+	de=Gehe zu
+	ru=Перейти
+	it=Vai a
+Drive {}
+	de=Laufwerk {}
+	ru=Диск {}
+	it=Unità {}
+Saved view
+	de=Gespeicherte Ansicht
+	ru=Сохранённый вид
+	it=Vista salvata
+Open view {}
+	de=Ansicht {} öffnen
+	ru=Открыть вид {}
+	it=Apri la vista {}
+Drives: free space on all drives
+	de=Laufwerke: freier Speicher auf allen Laufwerken
+	ru=Диски: свободное место на всех дисках
+	it=Unità: spazio libero su tutte le unità
+Back
+	de=Zurück
+	ru=Назад
+	it=Indietro
+Forward
+	de=Vorwärts
+	ru=Вперёд
+	it=Avanti
+Parent folder
+	de=Übergeordneter Ordner
+	ru=Родительская папка
+	it=Cartella superiore
+Type a path
+	de=Pfad eingeben
+	ru=Ввести путь
+	it=Scrivi un percorso
+Sidebar
+	de=Seitenleiste
+	ru=Боковая панель
+	it=Barra laterale
+View
+	de=Ansicht
+	ru=Вид
+	it=Vista
+Info panel off (big preview)
+	de=Infobereich aus (große Vorschau)
+	ru=Скрыть сведения (большой просмотр)
+	it=Nascondi informazioni (anteprima grande)
+Info panel: photo and audio details
+	de=Infobereich: Foto- und Audiodetails
+	ru=Панель сведений: данные о фото и аудио
+	it=Pannello informazioni: dettagli di foto e audio
+Sort menu…
+	de=Sortiermenü…
+	ru=Меню сортировки…
+	it=Menu di ordinamento…
+Folders first
+	de=Ordner zuerst
+	ru=Сначала папки
+	it=Prima le cartelle
+Mix folders with files (no folders first)
+	de=Ordner zwischen Dateien einsortieren (nicht zuerst)
+	ru=Папки вместе с файлами (не сначала)
+	it=Cartelle insieme ai file (non per prime)
+Sort only the folder in front
+	de=Nur den Ordner im Vordergrund sortieren
+	ru=Сортировать только открытую папку
+	it=Ordina solo la cartella in primo piano
+Sort all folders the same way
+	de=Alle Ordner gleich sortieren
+	ru=Сортировать все папки одинаково
+	it=Ordina tutte le cartelle allo stesso modo
+Hide the terminal
+	de=Terminal ausblenden
+	ru=Скрыть терминал
+	it=Nascondi il terminale
+Recent files and folders
+	de=Zuletzt verwendete Dateien und Ordner
+	ru=Недавние файлы и папки
+	it=File e cartelle recenti
+Star / unstar
+	de=Stern setzen / entfernen
+	ru=Поставить / снять звёздочку
+	it=Metti / togli stella
+Top bar (tabs, buttons, path, search)
+	de=Obere Leiste (Tabs, Schaltflächen, Pfad, Suche)
+	ru=Верхняя панель (вкладки, кнопки, путь, поиск)
+	it=Barra superiore (schede, pulsanti, percorso, ricerca)
+Bottom bar (operations, F-keys)
+	de=Untere Leiste (Vorgänge, F-Tasten)
+	ru=Нижняя панель (операции, F-клавиши)
+	it=Barra inferiore (operazioni, tasti F)
+Columns layout
+	de=Spaltenansicht
+	ru=Вид: столбцы
+	it=Vista Colonne
+Details layout
+	de=Detailansicht
+	ru=Вид: таблица
+	it=Vista Dettagli
+Thumbnails layout
+	de=Miniaturansicht
+	ru=Вид: эскизы
+	it=Vista Miniature
+Wider column
+	de=Spalte breiter
+	ru=Шире столбец
+	it=Colonna più larga
+Narrower column
+	de=Spalte schmaler
+	ru=Уже столбец
+	it=Colonna più stretta
+Fit column to content
+	de=Spalte an Inhalt anpassen
+	ru=Подогнать столбец по содержимому
+	it=Adatta la colonna al contenuto
+Fit all columns to content
+	de=Alle Spalten an Inhalt anpassen
+	ru=Подогнать все столбцы по содержимому
+	it=Adatta tutte le colonne al contenuto
+Reset column widths
+	de=Spaltenbreiten zurücksetzen
+	ru=Сбросить ширину столбцов
+	it=Reimposta la larghezza delle colonne
+Bigger pictures (thumbnails, rows)
+	de=Größere Bilder (Miniaturen, Zeilen)
+	ru=Крупнее (эскизы, строки)
+	it=Immagini più grandi (miniature, righe)
+Ctrl+Plus
+	de=Strg+Plus
+	ru=Ctrl+Плюс
+	it=Ctrl+Più
+Smaller pictures (thumbnails, rows)
+	de=Kleinere Bilder (Miniaturen, Zeilen)
+	ru=Мельче (эскизы, строки)
+	it=Immagini più piccole (miniature, righe)
+Ctrl+Minus
+	de=Strg+Minus
+	ru=Ctrl+Минус
+	it=Ctrl+Meno
+Hide small thumbnails in lists
+	de=Kleine Miniaturen in Listen ausblenden
+	ru=Скрыть маленькие эскизы в списках
+	it=Nascondi le miniature piccole negli elenchi
+Show small thumbnails in lists
+	de=Kleine Miniaturen in Listen anzeigen
+	ru=Показывать маленькие эскизы в списках
+	it=Mostra le miniature piccole negli elenchi
+Hide preview pane
+	de=Vorschaubereich ausblenden
+	ru=Скрыть панель просмотра
+	it=Nascondi il riquadro di anteprima
+Show preview pane
+	de=Vorschaubereich anzeigen
+	ru=Показать панель просмотра
+	it=Mostra il riquadro di anteprima
+Close split view
+	de=Geteilte Ansicht schließen
+	ru=Закрыть вторую панель
+	it=Chiudi la vista divisa
+Hide hidden files
+	de=Versteckte Dateien ausblenden
+	ru=Не показывать скрытые файлы
+	it=Nascondi i file nascosti
+Hide field {name}
+	de=Feld ausblenden: {name}
+	ru=Скрыть поле: {name}
+	it=Nascondi campo: {name}
+Show field {name}
+	de=Feld anzeigen: {name}
+	ru=Показать поле: {name}
+	it=Mostra campo: {name}
+Theme: {}
+	de=Farbschema: {}
+	ru=Тема: {}
+	it=Tema: {}
+Accent color: {}
+	de=Akzentfarbe: {}
+	ru=Цвет акцента: {}
+	it=Colore principale: {}
+Design: {}
+	de=Design: {}
+	ru=Оформление: {}
+	it=Design: {}
+Search list: is it ready?
+	de=Suchliste: Ist sie fertig?
+	ru=Список для поиска: готов ли он?
+	it=Elenco di ricerca: è pronto?
+Customize the design
+	de=Design anpassen
+	ru=Настроить оформление
+	it=Personalizza il design
+Tabs in the title bar on/off
+	de=Tabs in der Titelleiste ein/aus
+	ru=Вкладки в заголовке окна вкл./выкл.
+	it=Schede nella barra del titolo sì/no
+Open searches in this tab
+	de=Suchen in diesem Tab öffnen
+	ru=Открывать поиск в этой вкладке
+	it=Apri le ricerche in questa scheda
+Tabs
+	de=Tabs
+	ru=Вкладки
+	it=Schede
+New tab
+	de=Neuer Tab
+	ru=Новая вкладка
+	it=Nuova scheda
+Close tab
+	de=Tab schließen
+	ru=Закрыть вкладку
+	it=Chiudi scheda
+Next tab
+	de=Nächster Tab
+	ru=Следующая вкладка
+	it=Scheda successiva
+Previous tab
+	de=Vorheriger Tab
+	ru=Предыдущая вкладка
+	it=Scheda precedente
+App
+	de=App
+	ru=Приложение
+	it=App
+Settings and keyboard shortcuts
+	de=Einstellungen und Tastenkürzel
+	ru=Настройки и сочетания клавиш
+	it=Impostazioni e scorciatoie da tastiera
+Nearby devices (send and receive files)
+	de=Geräte in der Nähe (Dateien senden und empfangen)
+	ru=Устройства рядом (отправка и приём файлов)
+	it=Dispositivi vicini (invia e ricevi file)
+Check for updates
+	de=Nach Updates suchen
+	ru=Проверить обновления
+	it=Controlla aggiornamenti
+{}  ·  again: {}
+	de={}  ·  nochmal: {}
+	ru={}  ·  ещё раз: {}
+	it={}  ·  di nuovo: {}
+level {n} now ({})
+	de=jetzt Ebene {n} ({})
+	ru=сейчас уровень {n} ({})
+	it=ora livello {n} ({})
+Folders first: off (mixed with files)
+	de=Ordner zuerst: aus (zwischen den Dateien)
+	ru=Сначала папки: выкл. (вместе с файлами)
+	it=Prima le cartelle: no (insieme ai file)
+Folders first: on
+	de=Ordner zuerst: ein
+	ru=Сначала папки: вкл.
+	it=Prima le cartelle: sì
+Use this order for all folders
+	de=Diese Reihenfolge für alle Ordner verwenden
+	ru=Применить этот порядок ко всем папкам
+	it=Usa questo ordine per tutte le cartelle
+Setting: sort each folder on its own
+	de=Einstellung: jeden Ordner für sich sortieren
+	ru=Настройка: каждая папка сортируется отдельно
+	it=Impostazione: ordina ogni cartella per conto suo
+Setting: always sort all folders together
+	de=Einstellung: immer alle Ordner zusammen sortieren
+	ru=Настройка: всегда сортировать все папки вместе
+	it=Impostazione: ordina sempre tutte le cartelle insieme
+All folders sorted by {}
+	de=Alle Ordner sortiert nach {}
+	ru=Сортировка всех папок: {}
+	it=Tutte le cartelle ordinate per {}
+Sorted by {}
+	de=Sortiert nach {}
+	ru=Сортировка: {}
+	it=Ordinato per {}
+Sort all folders
+	de=Alle Ordner sortieren
+	ru=Сортировка всех папок
+	it=Ordina tutte le cartelle
+Sort “{}”
+	de=„{}“ sortieren
+	ru=Сортировка «{}»
+	it=Ordina “{}”
+ORDER
+	de=REIHENFOLGE
+	ru=ПОРЯДОК
+	it=ORDINE
+then
+	de=dann
+	ru=затем
+	it=poi
+Click: flip the direction. Drag: change the order. Keys: Left/Right pick, Space flips, Shift+Left/Right moves, Delete removes.
+	de=Klick: Richtung umkehren. Ziehen: Reihenfolge ändern. Tasten: Links/Rechts wählt, Leertaste kehrt um, Umschalt+Links/Rechts verschiebt, Entf entfernt.
+	ru=Щелчок — сменить направление. Перетаскивание — изменить порядок. Клавиши: Влево/Вправо — выбор, Пробел — направление, Shift+Влево/Вправо — сдвинуть, Delete — убрать.
+	it=Clic: inverte la direzione. Trascina: cambia l'ordine. Tasti: Sinistra/Destra scelgono, Spazio inverte, Maiusc+Sinistra/Destra sposta, Canc rimuove.
++ then by
+	de=+ dann nach
+	ru=+ затем
+	it=+ poi per
+SORT BY
+	de=SORTIEREN NACH
+	ru=СОРТИРОВАТЬ
+	it=ORDINA PER
+Letter: sort by it (again: reverse) · Shift+letter: add it as a level · Left/Right: pick a level, Space flips, Shift+Left/Right moves, Delete removes · Esc closes
+	de=Buchstabe: danach sortieren (nochmal: umkehren) · Umschalt+Buchstabe: als Ebene hinzufügen · Links/Rechts: Ebene wählen, Leertaste kehrt um, Umschalt+Links/Rechts verschiebt, Entf entfernt · Esc schließt
+	ru=Буква — сортировать (ещё раз — наоборот) · Shift+буква — добавить уровень · Влево/Вправо — выбрать уровень, Пробел — направление, Shift+Влево/Вправо — сдвинуть, Delete — убрать · Esc — закрыть
+	it=Lettera: ordina così (di nuovo: inverte) · Maiusc+lettera: aggiunge un livello · Sinistra/Destra: scelgono un livello, Spazio inverte, Maiusc+Sinistra/Destra sposta, Canc rimuove · Esc chiude
+Your folders first, then every drive
+	de=Zuerst Ihre Ordner, dann alle Laufwerke
+	ru=Сначала ваши папки, затем все диски
+	it=Prima le tue cartelle, poi tutte le unità
+Your home folder first, then the whole disk
+	de=Zuerst Ihr persönlicher Ordner, dann die ganze Festplatte
+	ru=Сначала домашняя папка, затем весь диск
+	it=Prima la tua cartella home, poi tutto il disco
+Type a name…  (or ext:pdf, date:week, size:>10MB)
+	de=Name eingeben…  (oder ext:pdf, date:week, size:>10MB)
+	ru=Введите имя…  (или ext:pdf, date:week, size:>10MB)
+	it=Scrivi un nome…  (o ext:pdf, date:week, size:>10MB)
+Folders whose name matches come first, then files; closer before deeper.
+	de=Zuerst Ordner mit passendem Namen, dann Dateien; näher vor tiefer.
+	ru=Сначала папки с подходящим именем, затем файлы; ближние раньше глубоких.
+	it=Prima le cartelle con il nome corrispondente, poi i file; i più vicini prima dei più profondi.
+{} results  ·  {:.2} s
+	de={} Treffer  ·  {:.2} s
+	ru=Результатов: {}  ·  {:.2} с
+	it={} risultati  ·  {:.2} s
+{} found…  {} items checked
+	de={} gefunden…  {} Elemente geprüft
+	ru=Найдено: {}…  Проверено: {}
+	it={} trovati…  {} elementi controllati
+Up/Down choose   Enter show in folder   Ctrl+Enter open   Shift+Enter all results in a tab   Esc close
+	de=Hoch/Runter wählen   Enter im Ordner zeigen   Strg+Enter öffnen   Umschalt+Enter alle Treffer in einem Tab   Esc schließen
+	ru=Вверх/Вниз — выбор   Enter — показать в папке   Ctrl+Enter — открыть   Shift+Enter — все результаты во вкладке   Esc — закрыть
+	it=Su/Giù scegli   Invio mostra nella cartella   Ctrl+Invio apri   Maiusc+Invio tutti i risultati in una scheda   Esc chiudi
+Type a command: sort, filter, go to, color, theme…
+	de=Befehl eingeben: sortieren, filtern, gehe zu, Farbe, Farbschema…
+	ru=Введите команду: сортировка, фильтр, перейти, цвет, тема…
+	it=Scrivi un comando: ordina, filtro, vai a, colore, tema…
+No matching command
+	de=Kein passender Befehl
+	ru=Подходящей команды нет
+	it=Nessun comando corrispondente
+Up/Down choose   Enter run   Esc close
+	de=Hoch/Runter wählen   Enter ausführen   Esc schließen
+	ru=Вверх/Вниз — выбор   Enter — выполнить   Esc — закрыть
+	it=Su/Giù scegli   Invio esegui   Esc chiudi
+Removed from Favorites
+	de=Aus Favoriten entfernt
+	ru=Удалено из избранного
+	it=Rimosso dai Preferiti
+Open in other pane
+	de=Im anderen Bereich öffnen
+	ru=Открыть в другой панели
+	it=Apri nell'altro riquadro
+Remove from Favorites
+	de=Aus Favoriten entfernen
+	ru=Удалить из избранного
+	it=Rimuovi dai Preferiti
+Updated
+	de=Aktualisiert
+	ru=Обновлено
+	it=Aggiornato
+What's new in CircleBack {}
+	de=Neu in CircleBack {}
+	ru=Что нового в CircleBack {}
+	it=Novità di CircleBack {}
+Update available
+	de=Update verfügbar
+	ru=Доступно обновление
+	it=Aggiornamento disponibile
+CircleBack {} is ready to install
+	de=CircleBack {} ist bereit zur Installation
+	ru=CircleBack {} готов к установке
+	it=CircleBack {} è pronto da installare
+CircleBack {} is out
+	de=CircleBack {} ist da
+	ru=Вышел CircleBack {}
+	it=È uscito CircleBack {}
+You have {}.
+	de=Sie haben {}.
+	ru=У вас {}.
+	it=Hai la {}.
+No list of changes came with this version.
+	de=Zu dieser Version gibt es keine Liste der Änderungen.
+	ru=К этой версии нет списка изменений.
+	it=Questa versione non ha un elenco delle novità.
+Open the download page
+	de=Download-Seite öffnen
+	ru=Открыть страницу загрузки
+	it=Apri la pagina di download
+Update and restart
+	de=Aktualisieren und neu starten
+	ru=Обновить и перезапустить
+	it=Aggiorna e riavvia
+Update now
+	de=Jetzt aktualisieren
+	ru=Обновить сейчас
+	it=Aggiorna ora
+When I close CircleBack
+	de=Wenn ich CircleBack schließe
+	ru=Когда закрою CircleBack
+	it=Quando chiudo CircleBack
+Later
+	de=Später
+	ru=Позже
+	it=Più tardi
+Release page
+	de=Release-Seite
+	ru=Страница выпуска
+	it=Pagina della versione
+CircleBack downloads the new version, closes, updates and opens again. Your tabs and settings stay.
+	de=CircleBack lädt die neue Version herunter, schließt sich, aktualisiert und öffnet sich wieder. Ihre Tabs und Einstellungen bleiben.
+	ru=CircleBack загрузит новую версию, закроется, обновится и откроется снова. Вкладки и настройки сохранятся.
+	it=CircleBack scarica la nuova versione, si chiude, si aggiorna e si riapre. Schede e impostazioni restano.
+This folder already exists
+	de=Dieser Ordner existiert bereits
+	ru=Такая папка уже есть
+	it=Questa cartella esiste già
+This file already exists
+	de=Diese Datei existiert bereits
+	ru=Такой файл уже есть
+	it=Questo file esiste già
+in {folder}
+	de=in {folder}
+	ru=в «{folder}»
+	it=in {folder}
+{what} · modified {}
+	de={what} · geändert {}
+	ru={what} · изменён {}
+	it={what} · modificato {}
+New##conflict
+	de=Neu
+	ru=Новый
+	it=Nuovo
+from {from}
+	de=aus {from}
+	ru=из «{from}»
+	it=da {from}
+Existing
+	de=Vorhanden
+	ru=Имеющийся
+	it=Esistente
+newer
+	de=neuer
+	ru=новее
+	it=più recente
+Same size and date: probably the same file.
+	de=Gleiche Größe und gleiches Datum: vermutlich dieselbe Datei.
+	ru=Размер и дата совпадают: вероятно, это тот же файл.
+	it=Stessa dimensione e data: probabilmente è lo stesso file.
+Folders are not merged: Replace swaps the whole folder.
+	de=Ordner werden nicht zusammengeführt: Ersetzen tauscht den ganzen Ordner aus.
+	ru=Папки не объединяются: «Заменить» заменит папку целиком.
+	it=Le cartelle non vengono unite: Sostituisci cambia l'intera cartella.
+Replace  R
+	de=Ersetzen  R
+	ru=Заменить  R
+	it=Sostituisci  R
+The existing item goes to the {TRASH_NAME}
+	de=Das vorhandene Element kommt in den Papierkorb
+	ru=Имеющийся элемент отправится в корзину
+	it=L'elemento esistente va nel Cestino
+Keep both  K
+	de=Beide behalten  K
+	ru=Оставить оба  K
+	it=Tieni entrambi  K
+The new one gets “- Copy” in its name
+	de=Das neue bekommt „- Kopie“ in den Namen
+	ru=К имени нового добавится «- копия»
+	it=Il nuovo riceve “- Copia” nel nome
+Skip  S
+	de=Überspringen  S
+	ru=Пропустить  S
+	it=Salta  S
+Do the same for every other clash in this job  (A, or Shift+key)
+	de=Bei allen weiteren Konflikten dieses Vorgangs genauso  (A oder Umschalt+Taste)
+	ru=Так же для остальных совпадений в этой операции  (A или Shift+клавиша)
+	it=Fai lo stesso per tutti gli altri conflitti di questa operazione  (A, o Maiusc+tasto)
+Cancel  Esc
+	de=Abbrechen  Esc
+	ru=Отмена  Esc
+	it=Annulla  Esc
+Stop this operation
+	de=Diesen Vorgang anhalten
+	ru=Остановить эту операцию
+	it=Interrompi questa operazione
+Hide this question; the job waits. Answer it from the Operations panel.
+	de=Diese Frage ausblenden; der Vorgang wartet. Beantworten Sie sie im Bereich Vorgänge.
+	ru=Скрыть вопрос; операция подождёт. Ответить можно на панели операций.
+	it=Nascondi la domanda; l'operazione aspetta. Rispondi dal pannello Operazioni.
+Operations
+	de=Vorgänge
+	ru=Операции
+	it=Operazioni
+{n} jobs
+	de={n} Vorgänge
+	ru=Операций: {n}
+	it={n} operazioni
+Cancel all
+	de=Alle abbrechen
+	ru=Отменить все
+	it=Annulla tutto
+Waiting
+	de=Wartet
+	ru=Ожидание
+	it=In attesa
+Counting…
+	de=Wird gezählt…
+	ru=Подсчёт…
+	it=Conteggio…
+{}/s · {} left
+	de={}/s · noch {}
+	ru={}/с · осталось {}
+	it={}/s · ancora {}
+{:.0} min
+	de={:.0} Min.
+	ru={:.0} мин
+	it={:.0} min
+Cancel
+	de=Abbrechen
+	ru=Отмена
+	it=Annulla
+Resume
+	de=Fortsetzen
+	ru=Продолжить
+	it=Riprendi
+Pause
+	de=Pause
+	ru=Пауза
+	it=Pausa
+Paused
+	de=Pausiert
+	ru=Приостановлено
+	it=In pausa
+Waiting for your answer
+	de=Wartet auf Ihre Antwort
+	ru=Ждёт вашего ответа
+	it=In attesa della tua risposta
+“{name}” already exists
+	de=„{name}“ existiert bereits
+	ru=«{name}» уже существует
+	it=“{name}” esiste già
+Answer…
+	de=Antworten…
+	ru=Ответить…
+	it=Rispondi…
+…and {} more waiting
+	de=…und {} weitere warten
+	ru=…и ещё {} в ожидании
+	it=…e altre {} in attesa
+Terminal
+	de=Terminal
+	ru=Терминал
+	it=Terminale
+Hide
+	de=Ausblenden
+	ru=Скрыть
+	it=Nascondi
+Hide the terminal ({})
+	de=Terminal ausblenden ({})
+	ru=Скрыть терминал ({})
+	it=Nascondi il terminale ({})
+Restart
+	de=Neu starten
+	ru=Перезапустить
+	it=Riavvia
+Follow folder
+	de=Ordner folgen
+	ru=Следовать за папкой
+	it=Segui la cartella
+Could not start a shell: {}
+	de=Shell konnte nicht gestartet werden: {}
+	ru=Не удалось запустить оболочку: {}
+	it=Impossibile avviare una shell: {}
+The shell has ended. Press Enter for a new one.
+	de=Die Shell wurde beendet. Enter startet eine neue.
+	ru=Оболочка завершилась. Нажмите Enter, чтобы открыть новую.
+	it=La shell è terminata. Premi Invio per aprirne una nuova.
+{} of {} items
+	de={} von {} Elementen
+	ru={} из {} {|элемента|элементов|элементов}
+	it={} di {} elementi
+{} items
+	de={} {|Element|Elemente}
+	ru={} {|элемент|элемента|элементов}
+	it={} {|elemento|elementi}
+{n} selected · {}
+	de={n} ausgewählt · {}
+	ru=Выбрано: {n} · {}
+	it={n} {n|selezionato|selezionati} · {}
+Loading…
+	de=Wird geladen…
+	ru=Загрузка…
+	it=Caricamento…
+SELECTION MODE · Space marks · Esc ends
+	de=AUSWAHLMODUS · Leertaste markiert · Esc beendet
+	ru=РЕЖИМ ВЫДЕЛЕНИЯ · Пробел — отметить · Esc — выход
+	it=MODALITÀ SELEZIONE · Spazio marca · Esc esce
+SELECTION MODE
+	de=AUSWAHLMODUS
+	ru=РЕЖИМ ВЫДЕЛЕНИЯ
+	it=MODALITÀ SELEZIONE
+Filter: {filter}  (Esc clears)
+	de=Filter: {filter}  (Esc löscht)
+	ru=Фильтр: {filter}  (Esc — сбросить)
+	it=Filtro: {filter}  (Esc lo rimuove)
+Download and install the new version from GitHub. Right-click: what's new, or later
+	de=Neue Version von GitHub herunterladen und installieren. Rechtsklick: Neuerungen oder später
+	ru=Загрузить и установить новую версию с GitHub. Правый щелчок: что нового или отложить
+	it=Scarica e installa la nuova versione da GitHub. Clic destro: novità, o più tardi
+What's new
+	de=Neuerungen
+	ru=Что нового
+	it=Novità
+Columns
+	de=Spalten
+	ru=Столбцы
+	it=Colonne
+Details
+	de=Details
+	ru=Таблица
+	it=Dettagli
+Thumbnails
+	de=Miniaturen
+	ru=Эскизы
+	it=Miniature
+{} {} free of {}
+	de={} {} frei von {}
+	ru={} свободно {} из {}
+	it={} {} liberi di {}
+Copy to right
+	de=Nach rechts kopieren
+	ru=Копировать вправо
+	it=Copia a destra
+Copy to left
+	de=Nach links kopieren
+	ru=Копировать влево
+	it=Copia a sinistra
+Move to right
+	de=Nach rechts verschieben
+	ru=Переместить вправо
+	it=Sposta a destra
+Move to left
+	de=Nach links verschieben
+	ru=Переместить влево
+	it=Sposta a sinistra
+Tab
+	de=Tab
+	ru=Tab
+	it=Tab
+Switch pane
+	de=Bereich wechseln
+	ru=Другая панель
+	it=Cambia riquadro
+Up/Down next  ·  Enter open  ·  {} or Esc close
+	de=Hoch/Runter weiter  ·  Enter öffnen  ·  {} oder Esc schließen
+	ru=Вверх/Вниз — дальше  ·  Enter — открыть  ·  {} или Esc — закрыть
+	it=Su/Giù successivo  ·  Invio apri  ·  {} o Esc chiudi
+Close (Esc)
+	de=Schließen (Esc)
+	ru=Закрыть (Esc)
+	it=Chiudi (Esc)
+General
+	de=Allgemein
+	ru=Общие
+	it=Generali
+Top bar
+	de=Obere Leiste
+	ru=Верхняя панель
+	it=Barra superiore
+Folder rules
+	de=Ordnerregeln
+	ru=Правила папок
+	it=Regole
+Shortcuts
+	de=Tastenkürzel
+	ru=Клавиши
+	it=Scorciatoie
+Help and guide
+	de=Hilfe
+	ru=Справка
+	it=Aiuto e guida
+Ctrl+Tab switches pages
+	de=Strg+Tab wechselt die Seite
+	ru=Ctrl+Tab переключает страницы
+	it=Ctrl+Tab cambia pagina
+CircleBack user guide
+	de=CircleBack-Handbuch
+	ru=Руководство по CircleBack
+	it=Guida di CircleBack
+A full tour with screenshots: columns and the details layout, search and filters, split view, tabs and saved views, previews, sorting, folder colors and every keyboard shortcut.
+	de=Ein Rundgang mit Bildern: Spalten und Details, Suche und Filter, geteilte Ansicht, Tabs und gespeicherte Ansichten, Vorschau, Sortierung, Ordnerfarben und alle Tastenkürzel. Auf Englisch.
+	ru=Полный обзор со снимками экрана: столбцы и таблица, поиск и фильтры, две панели, вкладки и сохранённые виды, просмотр, сортировка, цвета папок и все сочетания клавиш. На английском.
+	it=Un giro completo con immagini: colonne e dettagli, ricerca e filtri, vista divisa, schede e viste salvate, anteprime, ordinamento, colori delle cartelle e tutte le scorciatoie. In inglese.
+Open the user guide
+	de=Handbuch öffnen
+	ru=Открыть руководство
+	it=Apri la guida
+Online version (GitHub)
+	de=Online-Version (GitHub)
+	ru=Онлайн-версия (GitHub)
+	it=Versione online (GitHub)
+The guide is built into CircleBack and opens in your browser, no internet needed.
+	de=Das Handbuch ist in CircleBack enthalten und öffnet sich im Browser, auch ohne Internet.
+	ru=Руководство встроено в CircleBack и открывается в браузере, интернет не нужен.
+	it=La guida è inclusa in CircleBack e si apre nel browser, senza bisogno di internet.
+Quick tips
+	de=Kurztipps
+	ru=Краткие советы
+	it=Consigli rapidi
+Ctrl+K opens the command palette: every action, sort, filter, place and setting, searchable.
+	de=Strg+K öffnet die Befehlspalette: jede Aktion, Sortierung, jeder Filter, Ort und jede Einstellung, durchsuchbar.
+	ru=Ctrl+K открывает палитру команд: все действия, сортировки, фильтры, места и настройки с поиском.
+	it=Ctrl+K apre la tavolozza dei comandi: ogni azione, ordinamento, filtro, posizione e impostazione, con ricerca.
+Left closes the open folder; Left in the first column moves to the sidebar (Up/Down, Enter).
+	de=Links schließt den offenen Ordner; Links in der ersten Spalte führt zur Seitenleiste (Hoch/Runter, Enter).
+	ru=Влево закрывает открытую папку; Влево в первом столбце переводит на боковую панель (Вверх/Вниз, Enter).
+	it=Sinistra chiude la cartella aperta; Sinistra nella prima colonna passa alla barra laterale (Su/Giù, Invio).
+Start typing in any folder to filter it; Enter then searches all subfolders.
+	de=Einfach in einem Ordner lostippen, um ihn zu filtern; Enter durchsucht dann alle Unterordner.
+	ru=Начните печатать в любой папке, чтобы отфильтровать её; затем Enter ищет во всех вложенных папках.
+	it=Inizia a scrivere in una cartella per filtrarla; Invio poi cerca in tutte le sottocartelle.
+Search everywhere (Ctrl+Shift+F by default) looks through your whole computer, starting with your own folders.
+	de=Überall suchen (standardmäßig Strg+Umschalt+F) durchsucht den ganzen Computer, zuerst Ihre eigenen Ordner.
+	ru=Поиск везде (по умолчанию Ctrl+Shift+F) просматривает весь компьютер, начиная с ваших папок.
+	it=Cerca ovunque (di norma Ctrl+Maiusc+F) guarda in tutto il computer, partendo dalle tue cartelle.
+Space shows the selected file full screen (images, PDFs, text). Up/Down flips through files.
+	de=Leertaste zeigt die ausgewählte Datei im Vollbild (Bilder, PDFs, Text). Hoch/Runter blättert durch die Dateien.
+	ru=Пробел показывает выбранный файл на весь экран (изображения, PDF, текст). Вверх/Вниз листает файлы.
+	it=Spazio mostra il file selezionato a schermo intero (immagini, PDF, testo). Su/Giù scorre i file.
+Filters: type ext:pdf, size:>10MB, date:today or type:image in the search box.
+	de=Filter: ext:pdf, size:>10MB, date:today oder type:image ins Suchfeld eingeben.
+	ru=Фильтры: введите ext:pdf, size:>10MB, date:today или type:image в поле поиска.
+	it=Filtri: scrivi ext:pdf, size:>10MB, date:today o type:image nella casella di ricerca.
+Sort by a field, then Shift+click another column title to sort within it.
+	de=Nach einem Feld sortieren, dann Umschalt+Klick auf einen anderen Spaltentitel, um darin weiter zu sortieren.
+	ru=Отсортируйте по полю, затем Shift+щелчок по другому заголовку, чтобы сортировать внутри него.
+	it=Ordina per un campo, poi Maiusc+clic su un altro titolo di colonna per ordinare al suo interno.
+Ctrl+Tab and Ctrl+Shift+Tab move between tabs; Ctrl+T opens one, Ctrl+W closes it.
+	de=Strg+Tab und Strg+Umschalt+Tab wechseln zwischen Tabs; Strg+T öffnet einen, Strg+W schließt ihn.
+	ru=Ctrl+Tab и Ctrl+Shift+Tab переключают вкладки; Ctrl+T открывает новую, Ctrl+W закрывает.
+	it=Ctrl+Tab e Ctrl+Maiusc+Tab passano tra le schede; Ctrl+T ne apre una, Ctrl+W la chiude.
+Right-click a folder for Folder color, Compress to ZIP, Open in Terminal and more.
+	de=Rechtsklick auf einen Ordner für Ordnerfarbe, ZIP-Komprimierung, Terminal und mehr.
+	ru=Правый щелчок по папке: цвет папки, сжатие в ZIP, терминал и другое.
+	it=Clic destro su una cartella per Colore cartella, Comprimi in ZIP, Apri nel terminale e altro.
+About
+	de=Info
+	ru=О программе
+	it=Informazioni
+Find a command or key
+	de=Befehl oder Taste suchen
+	ru=Найти команду или клавишу
+	it=Trova un comando o un tasto
+Reset all
+	de=Alle zurücksetzen
+	ru=Сбросить все
+	it=Reimposta tutto
+Click + to add a key, click a key to remove it.
+	de=+ fügt eine Taste hinzu, ein Klick auf eine Taste entfernt sie.
+	ru=Нажмите +, чтобы добавить клавишу; щёлкните клавишу, чтобы убрать её.
+	it=Fai clic su + per aggiungere un tasto, su un tasto per toglierlo.
+Click to remove
+	de=Klicken zum Entfernen
+	ru=Щёлкните, чтобы убрать
+	it=Fai clic per togliere
+Press a key…  (Esc cancels)
+	de=Taste drücken…  (Esc bricht ab)
+	ru=Нажмите клавишу…  (Esc — отмена)
+	it=Premi un tasto…  (Esc annulla)
+Add a key
+	de=Taste hinzufügen
+	ru=Добавить клавишу
+	it=Aggiungi un tasto
+Reset
+	de=Zurücksetzen
+	ru=Сбросить
+	it=Reimposta
+Fixed keys
+	de=Feste Tasten
+	ru=Постоянные клавиши
+	it=Tasti fissi
+Nothing selected
+	de=Nichts ausgewählt
+	ru=Ничего не выбрано
+	it=Niente di selezionato
+Drive · {} free of {}
+	de=Laufwerk · {} frei von {}
+	ru=Диск · свободно {} из {}
+	it=Unità · {} liberi di {}
+Drive
+	de=Laufwerk
+	ru=Диск
+	it=Unità
+Folder · {n} items
+	de=Ordner · {n} {n|Element|Elemente}
+	ru=Папка · {n} {n|элемент|элемента|элементов}
+	it=Cartella · {n} {n|elemento|elementi}
+Path
+	de=Pfad
+	ru=Путь
+	it=Percorso
+Capacity
+	de=Kapazität
+	ru=Ёмкость
+	it=Capacità
+Used
+	de=Belegt
+	ru=Занято
+	it=Usato
+Free
+	de=Frei
+	ru=Свободно
+	it=Libero
+Git
+	de=Git
+	ru=Git
+	it=Git
+yes
+	de=ja
+	ru=да
+	it=sì
+Reading details…
+	de=Details werden gelesen…
+	ru=Чтение сведений…
+	it=Lettura dei dettagli…
+everywhere
+	de=überall
+	ru=везде
+	it=ovunque
+in {}
+	de=in {}
+	ru=в «{}»
+	it=in {}
+{t}  ·  {} items
+	de={t}  ·  {} {|Element|Elemente}
+	ru={t}  ·  {} {|элемент|элемента|элементов}
+	it={t}  ·  {} {|elemento|elementi}
+{} results for “{}” {where_}  ·  {:.2} s
+	de={} Treffer für „{}“ {where_}  ·  {:.2} s
+	ru=Результатов: {} по запросу «{}» {where_}  ·  {:.2} с
+	it={} risultati per “{}” {where_}  ·  {:.2} s
+Searching {where_} for “{}”…  {} found, {} items checked
+	de=Suche {where_} nach „{}“…  {} gefunden, {} Elemente geprüft
+	ru=Поиск {where_}: «{}»…  Найдено: {}, проверено: {}
+	it=Ricerca {where_} di “{}”…  {} trovati, {} elementi controllati
+Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close
+	de=Hoch/Runter bewegen   Enter gehe zu   Strg+Enter öffnen   Strg+G Gruppen   Esc schließen
+	ru=Вверх/Вниз — выбор   Enter — перейти   Ctrl+Enter — открыть   Ctrl+G — группы   Esc — закрыть
+	it=Su/Giù sposta   Invio vai a   Ctrl+Invio apri   Ctrl+G gruppi   Esc chiudi
+\s   No matches
+	de=\s   Keine Treffer
+	ru=\s   Ничего не найдено
+	it=\s   Nessun risultato
+\s   Looking…
+	de=\s   Suche läuft…
+	ru=\s   Идёт поиск…
+	it=\s   Ricerca in corso…
+Drag to resize · Shift+drag: all columns · Double-click: fit to content (Shift: all)
+	de=Ziehen ändert die Breite · Umschalt+Ziehen: alle Spalten · Doppelklick: an Inhalt anpassen (Umschalt: alle)
+	ru=Перетащите, чтобы изменить ширину · с Shift — все столбцы · двойной щелчок — по содержимому (с Shift — все)
+	it=Trascina per ridimensionare · Maiusc+trascina: tutte le colonne · Doppio clic: adatta al contenuto (Maiusc: tutte)
+Clear filter (Esc)
+	de=Filter löschen (Esc)
+	ru=Сбросить фильтр (Esc)
+	it=Rimuovi filtro (Esc)
+\s   Empty folder
+	de=\s   Leerer Ordner
+	ru=\s   Папка пуста
+	it=\s   Cartella vuota
+\s   No matches here.\n    Enter searches subfolders.
+	de=\s   Hier keine Treffer.\n    Enter durchsucht Unterordner.
+	ru=\s   Здесь ничего не найдено.\n    Enter — искать во вложенных.
+	it=\s   Nessun risultato qui.\n    Invio cerca nelle sottocartelle.
+Ctrl+V pastes here · {nf} new folder\nRight-click for more
+	de=Strg+V fügt hier ein · {nf} neuer Ordner\nRechtsklick für mehr
+	ru=Ctrl+V — вставить сюда · {nf} — новая папка\nПравый щелчок — другие действия
+	it=Ctrl+V incolla qui · {nf} nuova cartella\nClic destro per altro
+{} free
+	de={} frei
+	ru=Свободно {}
+	it={} liberi
+Git: {}
+	de=Git: {}
+	ru=Git: {}
+	it=Git: {}
+Show more options (Windows menu)
+	de=Weitere Optionen anzeigen (Windows-Menü)
+	ru=Показать дополнительные параметры (меню Windows)
+	it=Mostra altre opzioni (menu di Windows)
+Shift+right-click opens it directly
+	de=Umschalt+Rechtsklick öffnet es direkt
+	ru=Shift+правый щелчок открывает его сразу
+	it=Maiusc+clic destro lo apre direttamente
+Remove star
+	de=Stern entfernen
+	ru=Снять звёздочку
+	it=Togli stella
+Open with...
+	de=Öffnen mit...
+	ru=Открыть с помощью...
+	it=Apri con...
+Open in {}
+	de=Öffnen mit: {}
+	ru=Открыть в: {}
+	it=Apri con: {}
+Extract to…
+	de=Entpacken nach…
+	ru=Распаковать в…
+	it=Estrai in…
+Sort by
+	de=Sortieren nach
+	ru=Сортировать
+	it=Ordina per
+This folder
+	de=Dieser Ordner
+	ru=Эта папка
+	it=Questa cartella
+Then by
+	de=Dann nach
+	ru=Затем
+	it=Poi per
+Orders items that tie on the levels above. Shift+click a column title in Details does the same.
+	de=Ordnet Elemente, die auf den Ebenen darüber gleich sind. Umschalt+Klick auf einen Spaltentitel in den Details bewirkt dasselbe.
+	ru=Упорядочивает элементы, одинаковые на уровнях выше. То же делает Shift+щелчок по заголовку в таблице.
+	it=Ordina gli elementi uguali nei livelli sopra. Maiusc+clic su un titolo di colonna nei Dettagli fa lo stesso.
+Clear further levels
+	de=Weitere Ebenen entfernen
+	ru=Убрать остальные уровни
+	it=Rimuovi gli altri livelli
+Use for all folders
+	de=Für alle Ordner verwenden
+	ru=Применить ко всем папкам
+	it=Usa per tutte le cartelle
+No color
+	de=Keine Farbe
+	ru=Без цвета
+	it=Nessun colore
+Trying again…
+	de=Neuer Versuch…
+	ru=Повторная попытка…
+	it=Nuovo tentativo…
+Try again
+	de=Erneut versuchen
+	ru=Повторить
+	it=Riprova
+Look at this folder with the system's own file manager
+	de=Diesen Ordner mit der Dateiverwaltung des Systems ansehen
+	ru=Посмотреть эту папку в системном файловом менеджере
+	it=Guarda questa cartella con il gestore file di sistema
+New
+	de=Neu
+	ru=Создать
+	it=Nuovo
+Text document
+	de=Textdokument
+	ru=Текстовый документ
+	it=Documento di testo
+Sort by your folder rules…
+	de=Nach Ihren Ordnerregeln sortieren…
+	ru=Разложить по вашим правилам…
+	it=Ordina con le tue regole…
+Click to sort, Shift+click to add as a further sort level
+	de=Klick sortiert, Umschalt+Klick fügt eine weitere Sortierebene hinzu
+	ru=Щелчок — сортировать, Shift+щелчок — добавить уровень сортировки
+	it=Clic per ordinare, Maiusc+clic per aggiungere un altro livello
+Drag to resize · Double-click: automatic width
+	de=Ziehen ändert die Breite · Doppelklick: automatische Breite
+	ru=Перетащите, чтобы изменить ширину · двойной щелчок — автоматически
+	it=Trascina per ridimensionare · Doppio clic: larghezza automatica
+\s     Empty folder
+	de=\s     Leerer Ordner
+	ru=\s     Папка пуста
+	it=\s     Cartella vuota
+\s     No matches here. Press Enter to search subfolders.
+	de=\s     Hier keine Treffer. Enter durchsucht Unterordner.
+	ru=\s     Здесь ничего не найдено. Нажмите Enter, чтобы искать во вложенных папках.
+	it=\s     Nessun risultato qui. Premi Invio per cercare nelle sottocartelle.
+Thumbnail size: Ctrl+mouse wheel, or Ctrl+Plus and Ctrl+Minus
+	de=Größe der Miniaturen: Strg+Mausrad oder Strg+Plus und Strg+Minus
+	ru=Размер эскизов: Ctrl+колесо мыши или Ctrl+Плюс и Ctrl+Минус
+	it=Dimensione miniature: Ctrl+rotellina del mouse, o Ctrl+Più e Ctrl+Meno
+Save view
+	de=Ansicht speichern
+	ru=Сохранить вид
+	it=Salva vista
+Saves the layout, visible columns, sort order and hidden-files setting.
+	de=Speichert Ansicht, sichtbare Spalten, Sortierung und die Einstellung für versteckte Dateien.
+	ru=Сохраняет вид, видимые столбцы, сортировку и показ скрытых файлов.
+	it=Salva la disposizione, le colonne visibili, l'ordinamento e l'impostazione dei file nascosti.
+Also reopen the current tabs and folders
+	de=Auch die aktuellen Tabs und Ordner wieder öffnen
+	ru=Также открывать текущие вкладки и папки
+	it=Riapri anche le schede e le cartelle attuali
+Open this view when CircleBack starts
+	de=Diese Ansicht beim Start von CircleBack öffnen
+	ru=Открывать этот вид при запуске CircleBack
+	it=Apri questa vista all'avvio di CircleBack
+Rename view
+	de=Ansicht umbenennen
+	ru=Переименовать вид
+	it=Rinomina vista
+Rename {} items
+	de={} {|Element|Elemente} umbenennen
+	ru=Переименовать {} {|элемент|элемента|элементов}
+	it=Rinomina {} {|elemento|elementi}
+Find and replace
+	de=Suchen und ersetzen
+	ru=Найти и заменить
+	it=Trova e sostituisci
+Template and numbers
+	de=Vorlage und Nummern
+	ru=Шаблон и номера
+	it=Modello e numeri
+Ctrl+Tab switches
+	de=Strg+Tab wechselt
+	ru=Ctrl+Tab — переключить
+	it=Ctrl+Tab cambia
+Find
+	de=Suchen
+	ru=Найти
+	it=Trova
+Replace with
+	de=Ersetzen durch
+	ru=Заменить на
+	it=Sostituisci con
+Match case
+	de=Groß-/Kleinschreibung beachten
+	ru=Учитывать регистр
+	it=Maiuscole/minuscole
+Start at
+	de=Beginnen bei
+	ru=Начать с
+	it=Inizia da
+{name} old name · {ext} extension · {date} modified date · ### number, padded
+	de={name} alter Name · {ext} Endung · {date} Änderungsdatum · ### Nummer, aufgefüllt
+	ru={name} старое имя · {ext} расширение · {date} дата изменения · ### номер с нулями
+	it={name} vecchio nome · {ext} estensione · {date} data di modifica · ### numero con zeri
+Keep the extension
+	de=Dateiendung behalten
+	ru=Сохранить расширение
+	it=Mantieni l'estensione
+Rename {changed}
+	de={changed} umbenennen
+	ru=Переименовать: {changed}
+	it=Rinomina {changed}
+{bad} names need fixing
+	de={bad} {bad|Name muss|Namen müssen} korrigiert werden
+	ru=Нужно исправить имён: {bad}
+	it={bad} {bad|nome da correggere|nomi da correggere}
+Select by pattern
+	de=Nach Muster auswählen
+	ru=Выделить по маске
+	it=Seleziona per modello
+For example *.jpg, or several: *.jpg *.png. Without * it matches part of the name.
+	de=Zum Beispiel *.jpg oder mehrere: *.jpg *.png. Ohne * passt es auf einen Teil des Namens.
+	ru=Например, *.jpg или несколько: *.jpg *.png. Без * ищется часть имени.
+	it=Per esempio *.jpg, o più di uno: *.jpg *.png. Senza * vale per una parte del nome.
+Add to the current selection
+	de=Zur aktuellen Auswahl hinzufügen
+	ru=Добавить к текущему выделению
+	it=Aggiungi alla selezione attuale
+Run “{}”?
+	de=„{}“ ausführen?
+	ru=Запустить «{}»?
+	it=Eseguire “{}”?
+This is an executable script. Run it, or open it as a document?
+	de=Das ist ein ausführbares Skript. Ausführen oder als Dokument öffnen?
+	ru=Это исполняемый скрипт. Запустить его или открыть как документ?
+	it=Questo è uno script eseguibile. Vuoi eseguirlo o aprirlo come documento?
+This is a program. Only run programs you trust.
+	de=Das ist ein Programm. Führen Sie nur Programme aus, denen Sie vertrauen.
+	ru=Это программа. Запускайте только те программы, которым доверяете.
+	it=Questo è un programma. Esegui solo programmi di cui ti fidi.
+Don't ask again (Settings > General can turn it back on)
+	de=Nicht mehr fragen (Einstellungen > Allgemein schaltet es wieder ein)
+	ru=Больше не спрашивать (вернуть можно в Настройки > Общие)
+	it=Non chiedere più (si riattiva in Impostazioni > Generali)
+Open as document
+	de=Als Dokument öffnen
+	ru=Открыть как документ
+	it=Apri come documento
+Delete permanently?
+	de=Endgültig löschen?
+	ru=Удалить навсегда?
+	it=Eliminare definitivamente?
+This item can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.
+	de=Dieses Element kann nicht in den Papierkorb verschoben werden: Dieses Laufwerk hat keinen, oder Sie können dort keinen anlegen.
+	ru=Этот элемент нельзя переместить в корзину: на этом диске её нет или вы не можете её там создать.
+	it=Questo elemento non può essere spostato nel Cestino: questa unità non ne ha uno, o non puoi crearlo.
+These items can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.
+	de=Diese Elemente können nicht in den Papierkorb verschoben werden: Dieses Laufwerk hat keinen, oder Sie können dort keinen anlegen.
+	ru=Эти элементы нельзя переместить в корзину: на этом диске её нет или вы не можете её там создать.
+	it=Questi elementi non possono essere spostati nel Cestino: questa unità non ne ha uno, o non puoi crearlo.
+…and {} more
+	de=…und {} weitere
+	ru=…и ещё {}
+	it=…e altri {}
+This cannot be undone.
+	de=Das kann nicht rückgängig gemacht werden.
+	ru=Это действие нельзя отменить.
+	it=Questa azione non si può annullare.
+Saved view {name}
+	de=Ansicht {name} gespeichert
+	ru=Вид {name} сохранён
+	it=Vista {name} salvata
+Action bar
+	de=Aktionsleiste
+	ru=Панель действий
+	it=Barra delle azioni
+Show the action bar above the files
+	de=Aktionsleiste über den Dateien anzeigen
+	ru=Показывать панель действий над файлами
+	it=Mostra la barra delle azioni sopra i file
+New folder, plus Cut, Copy, Paste, Rename, Delete and Star for the selection, with their names.
+	de=Neuer Ordner sowie Ausschneiden, Kopieren, Einfügen, Umbenennen, Löschen und Stern für die Auswahl, mit Beschriftung.
+	ru=Новая папка, а также Вырезать, Копировать, Вставить, Переименовать, Удалить и Звёздочка для выделенного, с подписями.
+	it=Nuova cartella, più Taglia, Copia, Incolla, Rinomina, Elimina e Stella per la selezione, con i loro nomi.
+Tick what the top bar shows. Drag a row by its handle, or use the arrows (Alt+Up/Down moves the picked row), to change the order. Right-click the top bar to come back here.
+	de=Haken Sie an, was die obere Leiste zeigt. Ziehen Sie eine Zeile am Griff oder nutzen Sie die Pfeile (Alt+Hoch/Runter bewegt die gewählte Zeile), um die Reihenfolge zu ändern. Ein Rechtsklick auf die obere Leiste führt hierher zurück.
+	ru=Отметьте, что показывать на верхней панели. Чтобы изменить порядок, перетащите строку за ручку или используйте стрелки (Alt+Вверх/Вниз двигает выбранную строку). Правый щелчок по верхней панели вернёт вас сюда.
+	it=Spunta ciò che la barra superiore mostra. Trascina una riga dalla maniglia, o usa le frecce (Alt+Su/Giù sposta la riga scelta), per cambiare l'ordine. Clic destro sulla barra superiore per tornare qui.
+always shown
+	de=immer angezeigt
+	ru=показывается всегда
+	it=sempre visibile
+Move down (Alt+Down)
+	de=Nach unten (Alt+Runter)
+	ru=Ниже (Alt+Вниз)
+	it=Sposta giù (Alt+Giù)
+Move up (Alt+Up)
+	de=Nach oben (Alt+Hoch)
+	ru=Выше (Alt+Вверх)
+	it=Sposta su (Alt+Su)
+Reset the top bar
+	de=Obere Leiste zurücksetzen
+	ru=Сбросить верхнюю панель
+	it=Reimposta la barra superiore
+Default file manager
+	de=Standard-Dateiverwaltung
+	ru=Файловый менеджер по умолчанию
+	it=Gestore file predefinito
+Open folders in CircleBack instead of {other}
+	de=Ordner in CircleBack öffnen statt in: {other}
+	ru=Открывать папки в CircleBack вместо: {other}
+	it=Apri le cartelle in CircleBack invece che in {other}
+CircleBack is now the default file manager
+	de=CircleBack ist jetzt die Standard-Dateiverwaltung
+	ru=CircleBack теперь файловый менеджер по умолчанию
+	it=CircleBack è ora il gestore file predefinito
+{other} is the default file manager again
+	de={other} ist wieder die Standard-Dateiverwaltung
+	ru={other} снова файловый менеджер по умолчанию
+	it={other} è di nuovo il gestore file predefinito
+Could not change the default: {e}
+	de=Der Standard konnte nicht geändert werden: {e}
+	ru=Не удалось сменить программу по умолчанию: {e}
+	it=Impossibile cambiare il predefinito: {e}
+Folders you open from the desktop, shortcuts and other programs, and Win+E, open in CircleBack. Only your own account is changed and no administrator rights are needed. Untick to go back to File Explorer. If you move CircleBack.exe, tick it again. "Open in File Explorer" (right-click a folder, or Ctrl+K) still reaches Explorer, and running CircleBack.exe --restore-explorer gives folders back to Explorer without opening CircleBack.
+	de=Ordner, die Sie vom Desktop, über Verknüpfungen, andere Programme oder Win+E öffnen, erscheinen in CircleBack. Nur Ihr eigenes Konto wird geändert, Administratorrechte sind nicht nötig. Haken entfernen, um zum Explorer zurückzukehren. Wenn Sie CircleBack.exe verschieben, setzen Sie den Haken neu. „Öffnen mit: Explorer“ (Rechtsklick auf einen Ordner oder Strg+K) erreicht weiterhin den Explorer, und CircleBack.exe --restore-explorer gibt ihm die Ordner zurück, ohne CircleBack zu öffnen.
+	ru=Папки, которые вы открываете с рабочего стола, через ярлыки, из других программ и по Win+E, открываются в CircleBack. Меняется только ваша учётная запись, права администратора не нужны. Снимите флажок, чтобы вернуть Проводник. Если переместите CircleBack.exe, поставьте флажок заново. «Открыть в: Проводник» (правый щелчок по папке или Ctrl+K) по-прежнему открывает Проводник, а запуск CircleBack.exe --restore-explorer возвращает папки Проводнику, не открывая CircleBack.
+	it=Le cartelle che apri dal desktop, dai collegamenti, da altri programmi e con Win+E si aprono in CircleBack. Cambia solo il tuo account e non servono diritti di amministratore. Togli la spunta per tornare a Esplora file. Se sposti CircleBack.exe, rimettila. “Apri con: Esplora file” (clic destro su una cartella, o Ctrl+K) apre ancora Esplora file, e CircleBack.exe --restore-explorer gli restituisce le cartelle senza aprire CircleBack.
+Folders you open from Activities, other apps and "Show in folder" in browsers open in CircleBack. Only your own account is changed (no root needed). Untick to go back to GNOME Files. If you move the circleback program, tick it again.
+	de=Ordner, die Sie über Aktivitäten, andere Apps oder „Im Ordner anzeigen“ im Browser öffnen, erscheinen in CircleBack. Nur Ihr eigenes Konto wird geändert (kein root nötig). Haken entfernen, um zu GNOME Dateien zurückzukehren. Wenn Sie das Programm circleback verschieben, setzen Sie den Haken neu.
+	ru=Папки, которые вы открываете из Обзора, других приложений и через «Показать в папке» в браузерах, открываются в CircleBack. Меняется только ваша учётная запись (root не нужен). Снимите флажок, чтобы вернуть GNOME Files. Если переместите программу circleback, поставьте флажок заново.
+	it=Le cartelle che apri da Attività, da altre app e con “Mostra nella cartella” nei browser si aprono in CircleBack. Cambia solo il tuo account (non serve root). Togli la spunta per tornare a GNOME Files. Se sposti il programma circleback, rimettila.
+Updates
+	de=Updates
+	ru=Обновления
+	it=Aggiornamenti
+Checking GitHub…
+	de=GitHub wird geprüft…
+	ru=Проверка на GitHub…
+	it=Controllo su GitHub…
+This is the latest version.
+	de=Das ist die neueste Version.
+	ru=Это последняя версия.
+	it=Questa è l'ultima versione.
+Version {} is out. Download it from the release page.
+	de=Version {} ist da. Laden Sie sie von der Release-Seite herunter.
+	ru=Вышла версия {}. Загрузите её со страницы выпуска.
+	it=È uscita la versione {}. Scaricala dalla pagina della versione.
+Version {} is available.
+	de=Version {} ist verfügbar.
+	ru=Доступна версия {}.
+	it=È disponibile la versione {}.
+Downloading {}: {}%
+	de={} wird heruntergeladen: {} %
+	ru=Загрузка {}: {}%
+	it=Download di {}: {}%
+Version {} is downloaded. It installs when you close CircleBack.
+	de=Version {} ist heruntergeladen. Sie wird installiert, wenn Sie CircleBack schließen.
+	ru=Версия {} загружена. Она установится, когда вы закроете CircleBack.
+	it=La versione {} è scaricata. Si installa quando chiudi CircleBack.
+Version {} is downloaded.
+	de=Version {} ist heruntergeladen.
+	ru=Версия {} загружена.
+	it=La versione {} è scaricata.
+Installing {}…
+	de={} wird installiert…
+	ru=Установка {}…
+	it=Installazione di {}…
+Version {} is installed. Restart CircleBack to use it.
+	de=Version {} ist installiert. Starten Sie CircleBack neu, um sie zu verwenden.
+	ru=Версия {} установлена. Перезапустите CircleBack, чтобы перейти на неё.
+	it=La versione {} è installata. Riavvia CircleBack per usarla.
+Check now
+	de=Jetzt prüfen
+	ru=Проверить сейчас
+	it=Controlla ora
+Open the release page
+	de=Release-Seite öffnen
+	ru=Открыть страницу выпуска
+	it=Apri la pagina della versione
+Install and restart now
+	de=Jetzt installieren und neu starten
+	ru=Установить и перезапустить
+	it=Installa e riavvia ora
+Install now
+	de=Jetzt installieren
+	ru=Установить сейчас
+	it=Installa ora
+Restart CircleBack
+	de=CircleBack neu starten
+	ru=Перезапустить CircleBack
+	it=Riavvia CircleBack
+Check for updates when CircleBack starts (once a day)
+	de=Beim Start von CircleBack nach Updates suchen (einmal täglich)
+	ru=Проверять обновления при запуске CircleBack (раз в день)
+	it=Controlla gli aggiornamenti all'avvio di CircleBack (una volta al giorno)
+Download updates in the background and install them when I close CircleBack
+	de=Updates im Hintergrund herunterladen und beim Schließen von CircleBack installieren
+	ru=Загружать обновления в фоне и устанавливать при закрытии CircleBack
+	it=Scarica gli aggiornamenti in background e installali quando chiudo CircleBack
+Updates come from the Releases page of github.com/nannolo45/circleback. CircleBack Setup replaces this copy in place and keeps your settings.
+	de=Updates kommen von der Release-Seite github.com/nannolo45/circleback. CircleBack Setup ersetzt diese Kopie an Ort und Stelle und behält Ihre Einstellungen.
+	ru=Обновления берутся со страницы выпусков github.com/nannolo45/circleback. CircleBack Setup заменяет эту копию на месте и сохраняет настройки.
+	it=Gli aggiornamenti arrivano dalla pagina Releases di github.com/nannolo45/circleback. CircleBack Setup sostituisce questa copia e mantiene le impostazioni.
+Updates come from the Releases page of github.com/nannolo45/circleback. The RPM installs with dnf after you approve it with your password.
+	de=Updates kommen von der Release-Seite github.com/nannolo45/circleback. Das RPM wird mit dnf installiert, nachdem Sie es mit Ihrem Passwort bestätigt haben.
+	ru=Обновления берутся со страницы выпусков github.com/nannolo45/circleback. RPM устанавливается через dnf после подтверждения паролем.
+	it=Gli aggiornamenti arrivano dalla pagina Releases di github.com/nannolo45/circleback. L'RPM si installa con dnf dopo la conferma con la tua password.
+Install
+	de=Installieren
+	ru=Установить
+	it=Installa
+Installed with CircleBack Setup in {}.
+	de=Mit CircleBack Setup installiert in {}.
+	ru=Установлено с помощью CircleBack Setup в {}.
+	it=Installato con CircleBack Setup in {}.
+Updates install from the Updates section above (or run a newer setup by hand). To remove CircleBack, use Windows Settings > Apps.
+	de=Updates werden über den Abschnitt Updates oben installiert (oder von Hand mit einem neueren Setup). Entfernen können Sie CircleBack in den Windows-Einstellungen > Apps.
+	ru=Обновления устанавливаются из раздела «Обновления» выше (или вручную более новым Setup). Удалить CircleBack можно в Параметрах Windows > Приложения.
+	it=Gli aggiornamenti si installano dalla sezione Aggiornamenti qui sopra (o a mano con un Setup più recente). Per rimuovere CircleBack usa Impostazioni di Windows > App.
+Installed for your account in {} with a Start menu shortcut.
+	de=Für Ihr Konto installiert in {}, mit Verknüpfung im Startmenü.
+	ru=Установлено для вашей учётной записи в {}, с ярлыком в меню «Пуск».
+	it=Installato per il tuo account in {} con un collegamento nel menu Start.
+Remove the Start menu shortcut
+	de=Verknüpfung im Startmenü entfernen
+	ru=Удалить ярлык из меню «Пуск»
+	it=Rimuovi il collegamento dal menu Start
+Start menu shortcut removed
+	de=Verknüpfung im Startmenü entfernt
+	ru=Ярлык удалён из меню «Пуск»
+	it=Collegamento rimosso dal menu Start
+Could not remove the shortcut: {e}
+	de=Die Verknüpfung konnte nicht entfernt werden: {e}
+	ru=Не удалось удалить ярлык: {e}
+	it=Impossibile rimuovere il collegamento: {e}
+Add to the Start menu
+	de=Zum Startmenü hinzufügen
+	ru=Добавить в меню «Пуск»
+	it=Aggiungi al menu Start
+Install for this user
+	de=Für diesen Benutzer installieren
+	ru=Установить для этого пользователя
+	it=Installa per questo utente
+Added to the Start menu
+	de=Zum Startmenü hinzugefügt
+	ru=Добавлено в меню «Пуск»
+	it=Aggiunto al menu Start
+Installed, but could not start it: {e}
+	de=Installiert, aber der Start ist fehlgeschlagen: {e}
+	ru=Установлено, но не удалось запустить: {e}
+	it=Installato, ma impossibile avviarlo: {e}
+Could not install: {e}
+	de=Installation fehlgeschlagen: {e}
+	ru=Не удалось установить: {e}
+	it=Impossibile installare: {e}
+Copies CircleBack to your user folder (no administrator rights) and adds it to the Start menu, so Windows lets you pin it to the taskbar and Start, and the download can be deleted. To pin: open Start, find CircleBack, right-click it, Pin to taskbar.
+	de=Kopiert CircleBack in Ihren Benutzerordner (ohne Administratorrechte) und fügt es zum Startmenü hinzu, damit Windows es an Taskleiste und Start anheften kann; der Download kann danach gelöscht werden. Zum Anheften: Start öffnen, CircleBack suchen, Rechtsklick, An Taskleiste anheften.
+	ru=Копирует CircleBack в вашу папку пользователя (без прав администратора) и добавляет в меню «Пуск», чтобы его можно было закрепить на панели задач и начальном экране; загруженный файл можно удалить. Чтобы закрепить: откройте «Пуск», найдите CircleBack, щёлкните правой кнопкой, «Закрепить на панели задач».
+	it=Copia CircleBack nella tua cartella utente (senza diritti di amministratore) e lo aggiunge al menu Start, così Windows permette di aggiungerlo alla barra delle applicazioni e a Start, e il download si può eliminare. Per farlo: apri Start, trova CircleBack, clic destro, Aggiungi alla barra delle applicazioni.
+Customize {}
+	de={} anpassen
+	ru=Настройка: {}
+	it=Personalizza {}
+Reset to defaults
+	de=Auf Standard zurücksetzen
+	ru=Вернуть по умолчанию
+	it=Ripristina predefiniti
+Every design keeps its own settings, so you can switch back and forth.
+	de=Jedes Design behält seine eigenen Einstellungen, Sie können also hin- und herwechseln.
+	ru=У каждого оформления свои настройки, поэтому можно свободно переключаться.
+	it=Ogni design mantiene le proprie impostazioni, quindi puoi passare dall'uno all'altro.
+Any color
+	de=Beliebige Farbe
+	ru=Любой цвет
+	it=Qualsiasi colore
+Selected row
+	de=Ausgewählte Zeile
+	ru=Выбранная строка
+	it=Riga selezionata
+Corner radius
+	de=Eckenradius
+	ru=Скругление углов
+	it=Raggio degli angoli
+Space between panels
+	de=Abstand zwischen Bereichen
+	ru=Расстояние между панелями
+	it=Spazio tra i pannelli
+0 joins the panels; more turns each panel into a rounded tile
+	de=0 verbindet die Bereiche; mehr macht aus jedem eine abgerundete Kachel
+	ru=0 — панели вплотную; больше — каждая становится скруглённой плиткой
+	it=0 unisce i pannelli; di più li trasforma in riquadri arrotondati
+Clearness
+	de=Durchsichtigkeit
+	ru=Прозрачность
+	it=Trasparenza
+How much of your wallpaper shows through the glass. More looks bolder, less is easier to read.
+	de=Wie stark Ihr Hintergrundbild durch das Glas scheint. Mehr wirkt kräftiger, weniger ist besser lesbar.
+	ru=Насколько обои видны сквозь стекло. Больше — эффектнее, меньше — легче читать.
+	it=Quanto si vede lo sfondo attraverso il vetro. Di più è più vistoso, di meno è più leggibile.
+Lines
+	de=Linien
+	ru=Линии
+	it=Linee
+Bold ink lines between panels
+	de=Kräftige Linien zwischen den Bereichen
+	ru=Жирные линии между панелями
+	it=Linee marcate tra i pannelli
+Folder title
+	de=Ordnertitel
+	ru=Заголовок папки
+	it=Titolo della cartella
+Big folder name above the files
+	de=Großer Ordnername über den Dateien
+	ru=Крупное имя папки над файлами
+	it=Nome grande della cartella sopra i file
+Font
+	de=Schrift
+	ru=Шрифт
+	it=Carattere
+Use the design's font ({font}); off: the system font
+	de=Schrift des Designs verwenden ({font}); aus: Systemschrift
+	ru=Шрифт оформления ({font}); выкл. — системный шрифт
+	it=Usa il carattere del design ({font}); no: carattere di sistema
+Layout
+	de=Anordnung
+	ru=Расположение
+	it=Disposizione
+Left
+	de=Links
+	ru=Слева
+	it=Sinistra
+Right
+	de=Rechts
+	ru=Справа
+	it=Destra
+Below the files
+	de=Unter den Dateien
+	ru=Под файлами
+	it=Sotto i file
+Top bar (path, search, views)
+	de=Obere Leiste (Pfad, Suche, Ansichten)
+	ru=Верхняя панель (путь, поиск, виды)
+	it=Barra superiore (percorso, ricerca, viste)
+Top
+	de=Oben
+	ru=Сверху
+	it=In alto
+Bottom
+	de=Unten
+	ru=Снизу
+	it=In basso
+Layout choices also belong to the design they were made in.
+	de=Auch die Anordnung gehört zu dem Design, in dem sie gewählt wurde.
+	ru=Расположение тоже относится к тому оформлению, в котором выбрано.
+	it=Anche la disposizione appartiene al design in cui è stata scelta.
+Language
+	de=Sprache
+	ru=Язык
+	it=Lingua
+Sorting
+	de=Sortierung
+	ru=Сортировка
+	it=Ordinamento
+When you change the sort order, it applies to:
+	de=Wenn Sie die Sortierung ändern, gilt sie für:
+	ru=Изменение порядка сортировки действует на:
+	it=Quando cambi l'ordinamento, vale per:
+Only the folder you are in (each folder remembers its own)
+	de=Nur den aktuellen Ordner (jeder Ordner merkt sich seine)
+	ru=Только текущую папку (каждая папка помнит свой порядок)
+	it=Solo la cartella in cui sei (ogni cartella ricorda il suo)
+All folders
+	de=Alle Ordner
+	ru=Все папки
+	it=Tutte le cartelle
+Folders first (off: folders sort in with the files)
+	de=Ordner zuerst (aus: Ordner werden zwischen den Dateien einsortiert)
+	ru=Сначала папки (выкл.: папки сортируются вместе с файлами)
+	it=Prima le cartelle (no: cartelle ordinate insieme ai file)
+Ctrl+Shift+S opens the sort menu; G there switches the first choice, F folders first for the folder you are in.
+	de=Strg+Umschalt+S öffnet das Sortiermenü; G schaltet dort die erste Wahl um, F Ordner zuerst für den aktuellen Ordner.
+	ru=Ctrl+Shift+S открывает меню сортировки; там G переключает первый выбор, а F — «сначала папки» для текущей папки.
+	it=Ctrl+Maiusc+S apre il menu di ordinamento; lì G cambia la prima scelta, F prima le cartelle per la cartella in cui sei.
+Show pictures of images and PDFs in Columns and Details
+	de=Bilder und PDFs in Spalten und Details als Miniatur zeigen
+	ru=Показывать эскизы изображений и PDF в столбцах и таблице
+	it=Mostra le miniature di immagini e PDF in Colonne e Dettagli
+Row height in Columns and Details
+	de=Zeilenhöhe in Spalten und Details
+	ru=Высота строк в столбцах и таблице
+	it=Altezza delle righe in Colonne e Dettagli
+Size in the Thumbnails layout
+	de=Größe in der Miniaturansicht
+	ru=Размер в виде эскизов
+	it=Dimensione nella vista Miniature
+Ctrl+mouse wheel or Ctrl+Plus and Ctrl+Minus change these sizes in the layout you are in. Ctrl+3 shows the Thumbnails layout.
+	de=Strg+Mausrad oder Strg+Plus und Strg+Minus ändern diese Größen in der aktuellen Ansicht. Strg+3 zeigt die Miniaturansicht.
+	ru=Ctrl+колесо мыши или Ctrl+Плюс и Ctrl+Минус меняют эти размеры в текущем виде. Ctrl+3 показывает эскизы.
+	it=Ctrl+rotellina del mouse o Ctrl+Più e Ctrl+Meno cambiano queste dimensioni nella vista in cui sei. Ctrl+3 mostra la vista Miniature.
+Browsing
+	de=Navigation
+	ru=Просмотр папок
+	it=Navigazione
+The terminal panel follows the folder in front
+	de=Der Terminalbereich folgt dem Ordner im Vordergrund
+	ru=Панель терминала следует за открытой папкой
+	it=Il pannello terminale segue la cartella in primo piano
+Ask before running a program (executable files, AppImages, scripts)
+	de=Vor dem Ausführen von Programmen fragen (ausführbare Dateien, AppImages, Skripte)
+	ru=Спрашивать перед запуском программ (исполняемые файлы, AppImage, скрипты)
+	it=Chiedi prima di eseguire un programma (file eseguibili, AppImage, script)
+Window
+	de=Fenster
+	ru=Окно
+	it=Finestra
+Tabs in the title bar (CircleBack draws the window buttons)
+	de=Tabs in der Titelleiste (CircleBack zeichnet die Fensterschaltflächen)
+	ru=Вкладки в заголовке окна (кнопки окна рисует CircleBack)
+	it=Schede nella barra del titolo (CircleBack disegna i pulsanti della finestra)
+Close, minimize and maximize:
+	de=Schließen, Minimieren und Maximieren:
+	ru=Закрыть, свернуть и развернуть:
+	it=Chiudi, riduci e ingrandisci:
+On the left
+	de=Links
+	ru=Слева
+	it=A sinistra
+On the right
+	de=Rechts
+	ru=Справа
+	it=A destra
+With tabs off, Windows draws its usual title bar, with Snap Layouts on the maximize button.
+	de=Ohne Tabs zeichnet Windows seine normale Titelleiste, mit Andocklayouts an der Maximieren-Schaltfläche.
+	ru=Без вкладок Windows рисует обычный заголовок с макетами прикрепления на кнопке «Развернуть».
+	it=Senza schede, Windows disegna la sua solita barra del titolo, con i layout di ancoraggio sul pulsante Ingrandisci.
+With tabs off, the desktop draws its usual title bar and buttons.
+	de=Ohne Tabs zeichnet der Desktop seine normale Titelleiste und Schaltflächen.
+	ru=Без вкладок рабочий стол рисует обычный заголовок и кнопки.
+	it=Senza schede, il desktop disegna la sua solita barra del titolo con i pulsanti.
+{count} items selected
+	de={count} {count|Element|Elemente} ausgewählt
+	ru={count|Выбран|Выбрано|Выбрано} {count} {count|элемент|элемента|элементов}
+	it={count} {count|elemento selezionato|elementi selezionati}
+Sort: {name}
+	de=Sortierung: {name}
+	ru=Сортировка: {name}
+	it=Ordine: {name}
+{} would type text; add Ctrl or Alt
+	de={} würde Text eingeben; Strg oder Alt hinzufügen
+	ru={} вводит текст; добавьте Ctrl или Alt
+	it={} scriverebbe testo; aggiungi Ctrl o Alt
+{} now does "{}"
+	de={} bedeutet jetzt „{}“
+	ru={} теперь выполняет «{}»
+	it={} ora fa “{}”
+{} moved from "{}" to "{}"
+	de={} von „{}“ zu „{}“ verschoben
+	ru={} перенесено с «{}» на «{}»
+	it={} spostato da “{}” a “{}”
+No drive matches. Press Enter to search everywhere.
+	de=Kein Laufwerk passt. Enter sucht überall.
+	ru=Подходящих дисков нет. Нажмите Enter, чтобы искать везде.
+	it=Nessuna unità corrisponde. Premi Invio per cercare ovunque.
+No drives found
+	de=Keine Laufwerke gefunden
+	ru=Диски не найдены
+	it=Nessuna unità trovata
+{:.0}% used
+	de={:.0} % belegt
+	ru=Занято {:.0}%
+	it={:.0}% usato
+Free space not known
+	de=Freier Speicher unbekannt
+	ru=Свободное место неизвестно
+	it=Spazio libero sconosciuto
+Reading…
+	de=Wird gelesen…
+	ru=Чтение…
+	it=Lettura…
+{}\nUsed: {}\nFree: {}\nCapacity: {}
+	de={}\nBelegt: {}\nFrei: {}\nKapazität: {}
+	ru={}\nЗанято: {}\nСвободно: {}\nЁмкость: {}
+	it={}\nUsato: {}\nLibero: {}\nCapacità: {}
+Next to the archive
+	de=Neben dem Archiv
+	ru=Рядом с архивом
+	it=Accanto all'archivio
+This folder ({})
+	de=Dieser Ordner ({})
+	ru=Эта папка ({})
+	it=Questa cartella ({})
+Other pane ({})
+	de=Anderer Bereich ({})
+	ru=Другая панель ({})
+	it=Altro riquadro ({})
+\s({n} parts)
+	de=\s({n} Teile)
+	ru=\s({n} {n|часть|части|частей})
+	it=\s({n} parti)
+Extract “{}”{parts}
+	de=„{}“{parts} entpacken
+	ru=Распаковать «{}»{parts}
+	it=Estrai “{}”{parts}
+Extract {} archives
+	de={} Archive entpacken
+	ru=Распаковать {} {|архив|архива|архивов}
+	it=Estrai {} archivi
+Reading the contents…
+	de=Inhalt wird gelesen…
+	ru=Чтение содержимого…
+	it=Lettura del contenuto…
+Can't read this archive: {e}
+	de=Dieses Archiv kann nicht gelesen werden: {e}
+	ru=Не удалось прочитать архив: {e}
+	it=Impossibile leggere questo archivio: {e}
+The parts are joined first, so the contents show up once extracted.
+	de=Die Teile werden erst zusammengefügt; der Inhalt erscheint nach dem Entpacken.
+	ru=Сначала части соединяются, поэтому содержимое появится после распаковки.
+	it=Prima si uniscono le parti, quindi il contenuto appare dopo l'estrazione.
+{items}, {} unpacked
+	de={items}, entpackt {}
+	ru={items}, после распаковки {}
+	it={items}, {} una volta estratti
+…showing the first {}
+	de=…die ersten {} werden gezeigt
+	ru=…показаны первые {}
+	it=…mostrati i primi {}
+Extract to
+	de=Entpacken nach
+	ru=Распаковать в
+	it=Estrai in
+Hide folders
+	de=Ordner ausblenden
+	ru=Скрыть папки
+	it=Nascondi cartelle
+Browse…
+	de=Durchsuchen…
+	ru=Обзор…
+	it=Sfoglia…
+Type a folder, or click to pick one
+	de=Ordner eingeben oder durch Klicken auswählen
+	ru=Введите папку или щёлкните, чтобы выбрать
+	it=Scrivi una cartella, o fai clic per sceglierla
+Up one level
+	de=Eine Ebene höher
+	ru=На уровень выше
+	it=Su di un livello
+No folders here. Extract creates the folder you type.
+	de=Hier gibt es keine Ordner. Beim Entpacken wird der eingegebene Ordner angelegt.
+	ru=Здесь нет папок. При распаковке будет создана папка, которую вы введёте.
+	it=Nessuna cartella qui. L'estrazione crea la cartella che scrivi.
+Click a folder to open it · Up/Down arrows choose, Tab opens · Enter extracts
+	de=Klick öffnet einen Ordner · Hoch/Runter wählt, Tab öffnet · Enter entpackt
+	ru=Щёлкните папку, чтобы открыть · Вверх/Вниз — выбор, Tab — открыть · Enter — распаковать
+	it=Clic su una cartella per aprirla · Su/Giù scelgono, Tab apre · Invio estrae
+Put it in a new folder “{stem}”
+	de=In einen neuen Ordner „{stem}“ legen
+	ru=Поместить в новую папку «{stem}»
+	it=Metti in una nuova cartella “{stem}”
+Put each archive in a new folder named after it
+	de=Jedes Archiv in einen neuen Ordner mit seinem Namen legen
+	ru=Поместить каждый архив в новую папку с его именем
+	it=Metti ogni archivio in una nuova cartella con il suo nome
+The archive already holds one folder “{stem}”: it won't be nested twice.
+	de=Das Archiv enthält schon einen einzelnen Ordner „{stem}“: Er wird nicht doppelt verschachtelt.
+	ru=В архиве уже есть одна папка «{stem}»: вложенной дважды она не будет.
+	it=L'archivio contiene già una sola cartella “{stem}”: non verrà annidata due volte.
+Show the extracted files when done
+	de=Danach die entpackten Dateien zeigen
+	ru=Показать распакованные файлы по завершении
+	it=Alla fine mostra i file estratti
+Type a full folder path
+	de=Vollständigen Ordnerpfad eingeben
+	ru=Введите полный путь к папке
+	it=Scrivi il percorso completo di una cartella
+That is a file, not a folder
+	de=Das ist eine Datei, kein Ordner
+	ru=Это файл, а не папка
+	it=Questo è un file, non una cartella
+Goes to {}
+	de=Ziel: {}
+	ru=Назначение: {}
+	it=Destinazione: {}
+\s(the folder will be created)
+	de=\s(der Ordner wird angelegt)
+	ru=\s(папка будет создана)
+	it=\s(la cartella verrà creata)
+Extract
+	de=Entpacken
+	ru=Распаковать
+	it=Estrai
+Enter extracts · Esc cancels
+	de=Enter entpackt · Esc bricht ab
+	ru=Enter — распаковать · Esc — отмена
+	it=Invio estrae · Esc annulla
+Open With
+	de=Öffnen mit
+	ru=Открыть с помощью
+	it=Apri con
+No apps for this file type
+	de=Keine Apps für diesen Dateityp
+	ru=Нет приложений для этого типа файлов
+	it=Nessuna app per questo tipo di file
+{}  (default)
+	de={}  (Standard)
+	ru={}  (по умолчанию)
+	it={}  (predefinita)
+Show in GNOME Files
+	de=In GNOME Dateien zeigen
+	ru=Показать в GNOME Files
+	it=Mostra in GNOME Files
+Couldn't open Files: {e}
+	de=GNOME Dateien konnte nicht geöffnet werden: {e}
+	ru=Не удалось открыть GNOME Files: {e}
+	it=Impossibile aprire GNOME Files: {e}
+Set as Wallpaper
+	de=Als Hintergrundbild verwenden
+	ru=Сделать обоями
+	it=Imposta come sfondo
+Wallpaper set
+	de=Hintergrundbild geändert
+	ru=Обои установлены
+	it=Sfondo impostato
+Couldn't set wallpaper: {e}
+	de=Hintergrundbild konnte nicht geändert werden: {e}
+	ru=Не удалось установить обои: {e}
+	it=Impossibile impostare lo sfondo: {e}
+no settings folder
+	de=kein Einstellungsordner
+	ru=нет папки настроек
+	it=nessuna cartella delle impostazioni
+Can't use the network: {e}
+	de=Das Netzwerk kann nicht verwendet werden: {e}
+	ru=Не удалось использовать сеть: {e}
+	it=Impossibile usare la rete: {e}
+Sent {} to {}{note}
+	de={} an {} gesendet{note}
+	ru=Отправлено: {} → {}{note}
+	it=Inviato {} a {}{note}
+{} from {} is in {dir}
+	de={} von {} liegt in {dir}
+	ru={} от {} — в папке {dir}
+	it={} da {} è in {dir}
+Stopped sending {}{note}
+	de=Senden abgebrochen: {}{note}
+	ru=Отправка остановлена: {}{note}
+	it=Invio interrotto: {}{note}
+From a trusted device
+	de=Von einem vertrauten Gerät
+	ru=С доверенного устройства
+	it=Da un dispositivo attendibile
+From a device on your network
+	de=Von einem Gerät in Ihrem Netzwerk
+	ru=С устройства в вашей сети
+	it=Da un dispositivo della tua rete
+a message
+	de=eine Nachricht
+	ru=сообщение
+	it=un messaggio
+a file
+	de=eine Datei
+	ru=файл
+	it=un file
+“{}” wants to send you {what}
+	de=„{}“ möchte Ihnen {what} senden
+	ru=«{}» хочет отправить вам {what}
+	it=“{}” vuole inviarti {what}
+and {} more
+	de=und {} weitere
+	ru=и ещё {}
+	it=e altri {}
+{} in total
+	de=Insgesamt {}
+	ru=Всего {}
+	it={} in totale
+Always accept files from this device
+	de=Dateien von diesem Gerät immer annehmen
+	ru=Всегда принимать файлы с этого устройства
+	it=Accetta sempre i file da questo dispositivo
+Close  Enter
+	de=Schließen  Enter
+	ru=Закрыть  Enter
+	it=Chiudi  Invio
+Save to {}  Enter
+	de=Speichern in {}  Enter
+	ru=Сохранить в {}  Enter
+	it=Salva in {}  Invio
+Save here
+	de=Hier speichern
+	ru=Сохранить здесь
+	it=Salva qui
+Decline  Esc
+	de=Ablehnen  Esc
+	ru=Отклонить  Esc
+	it=Rifiuta  Esc
+Pair with “{}”
+	de=Mit „{}“ koppeln
+	ru=Связать с «{}»
+	it=Associa con “{}”
+Connecting…
+	de=Verbindung wird hergestellt…
+	ru=Подключение…
+	it=Connessione…
+Waiting for the other device…
+	de=Warten auf das andere Gerät…
+	ru=Ожидание другого устройства…
+	it=In attesa dell'altro dispositivo…
+Does the other screen show the same number? Paired devices send each other files without asking.
+	de=Zeigt der andere Bildschirm dieselbe Zahl? Gekoppelte Geräte senden sich Dateien ohne Nachfrage.
+	ru=На другом экране то же число? Связанные устройства отправляют друг другу файлы без вопросов.
+	it=L'altro schermo mostra lo stesso numero? I dispositivi associati si inviano file senza chiedere.
+Same number  Enter
+	de=Gleiche Zahl  Enter
+	ru=Число совпадает  Enter
+	it=Stesso numero  Invio
+Nearby devices
+	de=Geräte in der Nähe
+	ru=Устройства рядом
+	it=Dispositivi vicini
+Send to a nearby device
+	de=An ein Gerät in der Nähe senden
+	ru=Отправить на устройство рядом
+	it=Invia a un dispositivo vicino
+Select files and press Alt+S to send them.
+	de=Wählen Sie Dateien aus und drücken Sie Alt+S, um sie zu senden.
+	ru=Выберите файлы и нажмите Alt+S, чтобы отправить.
+	it=Seleziona dei file e premi Alt+S per inviarli.
+To send: {}
+	de=Zu senden: {}
+	ru=К отправке: {}
+	it=Da inviare: {}
+To send: {} and {} more
+	de=Zu senden: {} und {} weitere
+	ru=К отправке: {} и ещё {}
+	it=Da inviare: {} e altri {}
+Transfers
+	de=Übertragungen
+	ru=Передачи
+	it=Trasferimenti
+Clear finished
+	de=Fertige entfernen
+	ru=Убрать завершённые
+	it=Rimuovi i completati
+Looking for devices…
+	de=Geräte werden gesucht…
+	ru=Поиск устройств…
+	it=Ricerca di dispositivi…
+Both devices need to be on the same network. On the other computer, open Nearby in CircleBack. On a phone, open the free LocalSend app.
+	de=Beide Geräte müssen im selben Netzwerk sein. Öffnen Sie auf dem anderen Computer in CircleBack „In der Nähe“, auf einem Handy die kostenlose App LocalSend.
+	ru=Оба устройства должны быть в одной сети. На другом компьютере откройте «Рядом» в CircleBack, на телефоне — бесплатное приложение LocalSend.
+	it=I due dispositivi devono essere sulla stessa rete. Sull'altro computer apri “Nelle vicinanze” in CircleBack. Sul telefono apri l'app gratuita LocalSend.
+{sub} on {}
+	de={sub} auf {}
+	ru={sub} на {}
+	it={sub} su {}
+\s· trusted
+	de=\s· vertraut
+	ru=\s· доверенное
+	it=\s· attendibile
+Stop trusting
+	de=Nicht mehr vertrauen
+	ru=Не доверять
+	it=Non fidarti più
+Ask again before taking its files
+	de=Vor der Annahme von Dateien wieder fragen
+	ru=Снова спрашивать перед приёмом файлов
+	it=Chiedi di nuovo prima di accettare i suoi file
+Pair…
+	de=Koppeln…
+	ru=Связать…
+	it=Associa…
+Compare a number on both screens; then files arrive without asking
+	de=Eine Zahl auf beiden Bildschirmen vergleichen; danach kommen Dateien ohne Nachfrage an
+	ru=Сравните число на обоих экранах; после этого файлы приходят без вопросов
+	it=Confronta un numero sui due schermi; poi i file arrivano senza chiedere
+{}\nFingerprint {}
+	de={}\nFingerabdruck {}
+	ru={}\nОтпечаток {}
+	it={}\nImpronta {}
+Searching…
+	de=Suche läuft…
+	ru=Поиск…
+	it=Ricerca…
+Search again
+	de=Erneut suchen
+	ru=Искать снова
+	it=Cerca di nuovo
+Asks every address on your network
+	de=Fragt jede Adresse in Ihrem Netzwerk ab
+	ru=Опрашивает все адреса в вашей сети
+	it=Interroga ogni indirizzo della tua rete
+Add by address…
+	de=Per Adresse hinzufügen…
+	ru=Добавить по адресу…
+	it=Aggiungi per indirizzo…
+A few seconds left
+	de=Noch wenige Sekunden
+	ru=Осталось несколько секунд
+	it=Pochi secondi
+{:.0} s left
+	de=Noch {:.0} s
+	ru=Осталось {:.0} с
+	it=Ancora {:.0} s
+{m} min left
+	de=Noch {m} Min.
+	ru=Осталось {m} мин
+	it=Ancora {m} min
+{} h {} min left
+	de=Noch {} Std. {} Min.
+	ru=Осталось {} ч {} мин
+	it=Ancora {} h {} min
+More than 2 days left
+	de=Noch mehr als 2 Tage
+	ru=Осталось больше 2 дней
+	it=Più di 2 giorni
+{title} to {peer}
+	de={title} an {peer}
+	ru={title} → {peer}
+	it={title} a {peer}
+{title} from {peer}
+	de={title} von {peer}
+	ru={title} от {peer}
+	it={title} da {peer}
+Send again
+	de=Erneut senden
+	ru=Отправить снова
+	it=Invia di nuovo
+Show
+	de=Zeigen
+	ru=Показать
+	it=Mostra
+Reading the files…
+	de=Dateien werden gelesen…
+	ru=Чтение файлов…
+	it=Lettura dei file…
+Waiting for {} to accept
+	de=Warten, bis {} annimmt
+	ru=Ожидание согласия: {}
+	it=In attesa che {} accetti
+{} asks for its PIN
+	de={} fragt nach seiner PIN
+	ru={} запрашивает свой PIN
+	it={} chiede il suo PIN
+Wrong PIN, try again
+	de=Falsche PIN, bitte erneut versuchen
+	ru=Неверный PIN, попробуйте ещё раз
+	it=PIN errato, riprova
+Starting…
+	de=Startet…
+	ru=Начинается…
+	it=Avvio…
+Accepted. Waiting for {} to start sending…
+	de=Angenommen. Warten, bis {} zu senden beginnt…
+	ru=Принято. Ожидание начала отправки: {}…
+	it=Accettato. In attesa che {} inizi a inviare…
+The connection broke. Trying again, it goes on where it stopped…
+	de=Die Verbindung wurde unterbrochen. Neuer Versuch, es geht an derselben Stelle weiter…
+	ru=Соединение прервалось. Повторная попытка, передача продолжится с того же места…
+	it=La connessione si è interrotta. Nuovo tentativo, si riparte da dove si era fermata…
+The connection broke. Waiting for {} to go on…
+	de=Die Verbindung wurde unterbrochen. Warten, bis {} weitermacht…
+	ru=Соединение прервалось. Ожидание продолжения: {}…
+	it=La connessione si è interrotta. In attesa che {} continui…
+Done · {}
+	de=Fertig · {}
+	ru=Готово · {}
+	it=Fatto · {}
+Cancelled
+	de=Abgebrochen
+	ru=Отменено
+	it=Annullato
+Receiving
+	de=Empfangen
+	ru=Приём
+	it=Ricezione
+This computer shows up as
+	de=Dieser Computer erscheint als
+	ru=Этот компьютер виден как
+	it=Questo computer appare come
+Receive whenever CircleBack is open
+	de=Empfangen, solange CircleBack offen ist
+	ru=Принимать, пока CircleBack открыт
+	it=Ricevi quando CircleBack è aperto
+Ask before taking files from trusted devices too
+	de=Auch bei vertrauten Geräten vor der Annahme fragen
+	ru=Спрашивать и для доверенных устройств
+	it=Chiedi prima di accettare file anche dai dispositivi attendibili
+Files are saved in
+	de=Dateien werden gespeichert in
+	ru=Файлы сохраняются в
+	it=I file si salvano in
+Use {}
+	de={} verwenden
+	ru=Использовать {}
+	it=Usa {}
+Use Downloads
+	de=Downloads verwenden
+	ru=Использовать Загрузки
+	it=Usa Download
+Trusted, not here now: {}
+	de=Vertraut, gerade nicht da: {}
+	ru=Доверенное, сейчас не в сети: {}
+	it=Attendibile, ora non presente: {}
+Devices on your network can see this computer while CircleBack is open.
+	de=Geräte in Ihrem Netzwerk sehen diesen Computer, solange CircleBack offen ist.
+	ru=Устройства в вашей сети видят этот компьютер, пока CircleBack открыт.
+	it=I dispositivi della tua rete vedono questo computer finché CircleBack è aperto.
+Devices on your network can see this computer only while this window is open.
+	de=Geräte in Ihrem Netzwerk sehen diesen Computer nur, solange dieses Fenster offen ist.
+	ru=Устройства в вашей сети видят этот компьютер, только пока открыто это окно.
+	it=I dispositivi della tua rete vedono questo computer solo finché questa finestra è aperta.
+\sUsing port {p}, because another program has the usual one.
+	de=\sVerwendet Port {p}, weil ein anderes Programm den üblichen belegt.
+	ru=\sИспользуется порт {p}: обычный занят другой программой.
+	it=\sUsa la porta {p}, perché un altro programma occupa quella solita.
+Add a rule first
+	de=Fügen Sie erst eine Regel hinzu
+	ru=Сначала добавьте правило
+	it=Prima aggiungi una regola
+No automatic sorting to undo
+	de=Keine automatische Sortierung rückgängig zu machen
+	ru=Нет автоматической сортировки для отмены
+	it=Nessun ordinamento automatico da annullare
+Undoing {}
+	de=Wird rückgängig gemacht: {}
+	ru=Отмена: {}
+	it=Annullamento: {}
+{text} · Undo
+	de={text} · Rückgängig
+	ru={text} · Отменить
+	it={text} · Annulla
+Your folder rules sorted new files. Click to put them back
+	de=Ihre Ordnerregeln haben neue Dateien sortiert. Klicken, um sie zurückzulegen
+	ru=Ваши правила разложили новые файлы. Щёлкните, чтобы вернуть их
+	it=Le tue regole hanno ordinato nuovi file. Fai clic per rimetterli a posto
+Rules move files out of the way by name, type, size or age. Nothing is replaced or deleted for good, folders and unfinished downloads are left alone, and every run can be undone.
+	de=Regeln räumen Dateien nach Name, Typ, Größe oder Alter auf. Nichts wird ersetzt oder endgültig gelöscht, Ordner und unfertige Downloads bleiben unberührt, und jeder Durchlauf lässt sich rückgängig machen.
+	ru=Правила раскладывают файлы по имени, типу, размеру или возрасту. Ничего не заменяется и не удаляется навсегда, папки и незавершённые загрузки не трогаются, каждый запуск можно отменить.
+	it=Le regole spostano i file in base a nome, tipo, dimensione o età. Niente viene sostituito o eliminato per sempre, cartelle e download incompleti restano dove sono, e ogni passaggio si può annullare.
+Folder to sort
+	de=Zu sortierender Ordner
+	ru=Папка для сортировки
+	it=Cartella da ordinare
+{e}. Still using {}
+	de={e}. Weiterhin verwendet: {}
+	ru={e}. По-прежнему используется {}
+	it={e}. Si usa ancora {}
+Sort new files by themselves while CircleBack is open
+	de=Neue Dateien automatisch sortieren, solange CircleBack offen ist
+	ru=Раскладывать новые файлы автоматически, пока CircleBack открыт
+	it=Ordina i nuovi file da solo finché CircleBack è aperto
+Not sorting: {p}
+	de=Es wird nicht sortiert: {p}
+	ru=Сортировка не работает: {p}
+	it=Non ordina: {p}
+A new file is sorted a few seconds after it is complete. Files that are already in the folder, or that arrive while CircleBack is closed, wait until you sort them yourself.
+	de=Eine neue Datei wird einige Sekunden nach ihrer Fertigstellung sortiert. Dateien, die schon im Ordner liegen oder ankommen, während CircleBack geschlossen ist, warten, bis Sie sie selbst sortieren.
+	ru=Новый файл раскладывается через несколько секунд после завершения загрузки. Файлы, которые уже лежат в папке или появились, пока CircleBack был закрыт, ждут, пока вы разложите их сами.
+	it=Un nuovo file viene ordinato pochi secondi dopo che è completo. I file già nella cartella, o arrivati mentre CircleBack era chiuso, aspettano che li ordini tu.
+Preview and sort now…
+	de=Vorschau und jetzt sortieren…
+	ru=Просмотреть и разложить…
+	it=Anteprima e ordina ora…
+Undo the last automatic sorting
+	de=Letzte automatische Sortierung rückgängig machen
+	ru=Отменить последнюю автоматическую сортировку
+	it=Annulla l'ultimo ordinamento automatico
+Rules
+	de=Regeln
+	ru=Правила
+	it=Regole
+No rules yet.
+	de=Noch keine Regeln.
+	ru=Правил пока нет.
+	it=Ancora nessuna regola.
+The first rule in the list that fits a file decides where it goes.
+	de=Die erste passende Regel in der Liste bestimmt, wohin eine Datei kommt.
+	ru=Куда попадёт файл, решает первое подходящее правило в списке.
+	it=La prima regola dell'elenco adatta a un file decide dove va.
+Add a rule…
+	de=Regel hinzufügen…
+	ru=Добавить правило…
+	it=Aggiungi una regola…
+Add the usual rules
+	de=Übliche Regeln hinzufügen
+	ru=Добавить обычные правила
+	it=Aggiungi le regole comuni
+Images, Videos, Music, Documents, Archives and Programs, each into its own folder
+	de=Bilder, Videos, Musik, Dokumente, Archive und Programme, jeweils in einen eigenen Ordner
+	ru=Изображения, видео, музыка, документы, архивы и программы — каждый тип в свою папку
+	it=Immagini, video, musica, documenti, archivi e programmi, ognuno nella propria cartella
+Use this rule
+	de=Diese Regel verwenden
+	ru=Использовать это правило
+	it=Usa questa regola
+Remove this rule
+	de=Diese Regel entfernen
+	ru=Удалить это правило
+	it=Rimuovi questa regola
+Down
+	de=Runter
+	ru=Ниже
+	it=Giù
+Up
+	de=Hoch
+	ru=Выше
+	it=Su
+\s(only when you sort)
+	de=\s(nur wenn Sie selbst sortieren)
+	ru=\s(только когда раскладываете вы)
+	it=\s(solo quando ordini tu)
+New rule
+	de=Neue Regel
+	ru=Новое правило
+	it=Nuova regola
+Edit rule
+	de=Regel bearbeiten
+	ru=Изменить правило
+	it=Modifica regola
+Optional
+	de=Optional
+	ru=Необязательно
+	it=Facoltativo
+Files that fit
+	de=Dateien, auf die zutrifft:
+	ru=Файлы, для которых верно
+	it=File che soddisfano
+all of these
+	de=alles davon
+	ru=всё из этого
+	it=tutte queste
+any of these
+	de=eins davon
+	ru=хотя бы одно
+	it=una di queste
+Remove this condition
+	de=Diese Bedingung entfernen
+	ru=Удалить это условие
+	it=Rimuovi questa condizione
+Add a condition
+	de=Bedingung hinzufügen
+	ru=Добавить условие
+	it=Aggiungi una condizione
+Then
+	de=Dann
+	ru=Тогда
+	it=Allora
+move to a folder
+	de=in einen Ordner verschieben
+	ru=переместить в папку
+	it=sposta in una cartella
+move to the {TRASH_NAME}
+	de=in den Papierkorb verschieben
+	ru=переместить в корзину
+	it=sposta nel Cestino
+Images, or a full path
+	de=Bilder oder ein vollständiger Pfad
+	ru=Изображения или полный путь
+	it=Immagini, o un percorso completo
+A plain name is a folder inside {}. Folders are made when needed. {{year}}, {{month}}, {{day}}, {{kind}} and {{ext}} are filled in from the file: Images/{{year}} gives Images/2026.
+	de=Ein einfacher Name ist ein Ordner in {}. Ordner werden bei Bedarf angelegt. {{year}}, {{month}}, {{day}}, {{kind}} und {{ext}} werden aus der Datei ausgefüllt: Bilder/{{year}} ergibt Bilder/2026.
+	ru=Простое имя — это папка внутри {}. Папки создаются при необходимости. {{year}}, {{month}}, {{day}}, {{kind}} и {{ext}} подставляются из файла: Изображения/{{year}} даёт Изображения/2026.
+	it=Un nome semplice è una cartella dentro {}. Le cartelle si creano quando servono. {{year}}, {{month}}, {{day}}, {{kind}} e {{ext}} si ricavano dal file: Immagini/{{year}} dà Immagini/2026.
+“Older than” rules only run when you sort: files out of a ZIP or from another drive arrive with old dates and would be taken right away.
+	de=Regeln mit „älter als“ laufen nur, wenn Sie selbst sortieren: Dateien aus einem ZIP oder von einem anderen Laufwerk kommen mit altem Datum an und würden sofort verschoben.
+	ru=Правила «старше чем» работают, только когда вы раскладываете сами: файлы из ZIP или с другого диска приходят со старыми датами и сразу попали бы под них.
+	it=Le regole “più vecchio di” valgono solo quando ordini tu: i file usciti da uno ZIP o da un'altra unità arrivano con date vecchie e verrebbero presi subito.
+Also for new files, when automatic sorting is on
+	de=Auch für neue Dateien, wenn die automatische Sortierung an ist
+	ru=Также для новых файлов, когда включена автоматическая сортировка
+	it=Anche per i nuovi file, quando l'ordinamento automatico è attivo
+Save rule
+	de=Regel speichern
+	ru=Сохранить правило
+	it=Salva regola
+Extension
+	de=Endung
+	ru=Расширение
+	it=Estensione
+Age
+	de=Alter
+	ru=Возраст
+	it=Età
+invoice
+	de=Rechnung
+	ru=счёт
+	it=fattura
+larger than
+	de=größer als
+	ru=больше
+	it=più grande di
+smaller than
+	de=kleiner als
+	ru=меньше
+	it=più piccolo di
+\sMB
+	de=\sMB
+	ru=\sМБ
+	it=\sMB
+older than
+	de=älter als
+	ru=старше
+	it=più vecchio di
+newer than
+	de=neuer als
+	ru=новее
+	it=più recente di
+\sday
+	de=\sTag
+	ru=\sдня
+	it=\sgiorno
+\sdays##unit
+	de=\sTage
+	ru=\s{days|дня|дней|дней}
+	it=\sgiorni
+Sort {}
+	de={} sortieren
+	ru=Разложить {}
+	it=Ordina {}
+Looking at the files…
+	de=Dateien werden geprüft…
+	ru=Просмотр файлов…
+	it=Esame dei file…
+Nothing to sort: no file here fits a rule.
+	de=Nichts zu sortieren: Keine Datei hier passt zu einer Regel.
+	ru=Раскладывать нечего: ни один файл не подходит под правила.
+	it=Niente da ordinare: nessun file qui corrisponde a una regola.
+This is what will happen. Untick a file to leave it where it is.
+	de=Das wird passieren. Haken entfernen, damit eine Datei bleibt, wo sie ist.
+	ru=Вот что произойдёт. Снимите флажок, чтобы оставить файл на месте.
+	it=Ecco cosa succederà. Togli la spunta a un file per lasciarlo dov'è.
+the {TRASH_NAME}
+	de=Papierkorb
+	ru=корзина
+	it=Cestino
+\s(name taken, gets a number)
+	de=\s(Name vergeben, bekommt eine Nummer)
+	ru=\s(имя занято, добавится номер)
+	it=\s(nome già usato, riceve un numero)
+to {to}
+	de=nach: {to}
+	ru=куда: {to}
+	it=in: {to}
+Rule: {}
+	de=Regel: {}
+	ru=Правило: {}
+	it=Regola: {}
+{chosen} of {} files, {}. Ctrl+Z undoes it.
+	de={chosen} von {} Dateien, {}. Strg+Z macht es rückgängig.
+	ru={chosen} из {} {|файла|файлов|файлов}, {}. Ctrl+Z — отменить.
+	it={chosen} di {} file, {}. Ctrl+Z annulla.
+Sort 1 file
+	de=1 Datei sortieren
+	ru=Разложить 1 файл
+	it=Ordina 1 file
+Sort {chosen} files
+	de={chosen} Dateien sortieren
+	ru=Разложить {chosen} {chosen|файл|файла|файлов}
+	it=Ordina {chosen} file
+Edit the rules…
+	de=Regeln bearbeiten…
+	ru=Изменить правила…
+	it=Modifica le regole…
+List of file names
+	de=Liste der Dateinamen
+	ru=Список имён файлов
+	it=Elenco dei nomi dei file
+CircleBack keeps a list of the names of all files and folders on your built-in drives, so that searches answer at once. It makes the list by itself.
+	de=CircleBack führt eine Liste der Namen aller Dateien und Ordner auf Ihren eingebauten Laufwerken, damit Suchen sofort antworten. Die Liste entsteht von selbst.
+	ru=CircleBack хранит список имён всех файлов и папок на встроенных дисках, чтобы поиск отвечал сразу. Список создаётся сам.
+	it=CircleBack tiene un elenco dei nomi di tutti i file e le cartelle delle unità interne, così le ricerche rispondono subito. L'elenco si crea da solo.
+Getting ready…
+	de=Wird vorbereitet…
+	ru=Подготовка…
+	it=Preparazione…
+None of your drives can have a list. Searches read them directly.
+	de=Keines Ihrer Laufwerke kann eine Liste haben. Suchen lesen sie direkt.
+	ru=Ни для одного диска нельзя создать список. Поиск читает их напрямую.
+	it=Nessuna delle tue unità può avere un elenco. Le ricerche le leggono direttamente.
+Each search checks the list for changes. Memory cards, USB sticks and network drives are not in it; they are read while you search. The list stays on this computer.
+	de=Jede Suche prüft die Liste auf Änderungen. Speicherkarten, USB-Sticks und Netzlaufwerke sind nicht darin; sie werden beim Suchen gelesen. Die Liste bleibt auf diesem Computer.
+	ru=Каждый поиск проверяет, что изменилось. Карт памяти, флешек и сетевых дисков в списке нет: они читаются во время поиска. Список остаётся на этом компьютере.
+	it=Ogni ricerca controlla se l'elenco è cambiato. Schede di memoria, chiavette USB e unità di rete non ne fanno parte; si leggono durante la ricerca. L'elenco resta su questo computer.
+{} files and folders
+	de={} Dateien und Ordner
+	ru=Файлов и папок: {}
+	it={} file e cartelle
+Making the list… {count} so far
+	de=Liste wird erstellt… bisher {count}
+	ru=Создание списка… {count}
+	it=Creazione dell'elenco… finora {count}
+The percentage is an estimate. You can search already; it gets fast when the list is ready.
+	de=Der Prozentwert ist geschätzt. Sie können schon suchen; schnell wird es, wenn die Liste fertig ist.
+	ru=Процент приблизительный. Искать уже можно; быстро станет, когда список будет готов.
+	it=La percentuale è una stima. Puoi già cercare; diventa veloce quando l'elenco è pronto.
+Starting soon…
+	de=Beginnt gleich…
+	ru=Скоро начнётся…
+	it=Inizia tra poco…
+Ready, looking for changes…  {count}
+	de=Bereit, Änderungen werden gesucht…  {count}
+	ru=Готово, поиск изменений…  {count}
+	it=Pronto, ricerca di modifiche…  {count}
+Ready, saving…  {count}
+	de=Bereit, wird gespeichert…  {count}
+	ru=Готово, сохранение…  {count}
+	it=Pronto, salvataggio…  {count}
+Ready  ·  {count}
+	de=Bereit  ·  {count}
+	ru=Готово  ·  {count}
+	it=Pronto  ·  {count}
+Last checked for changes: {}
+	de=Zuletzt auf Änderungen geprüft: {}
+	ru=Последняя проверка изменений: {}
+	it=Ultimo controllo delle modifiche: {}
+a whole drive can't be sent
+	de=ein ganzes Laufwerk kann nicht gesendet werden
+	ru=нельзя отправить целый диск
+	it=non si può inviare un'intera unità
+it isn't accepting files right now
+	de=es nimmt gerade keine Dateien an
+	ru=сейчас оно не принимает файлы
+	it=al momento non accetta file
+it doesn't answer
+	de=es antwortet nicht
+	ru=оно не отвечает
+	it=non risponde
+it can't be reached
+	de=es ist nicht erreichbar
+	ru=оно недоступно
+	it=non è raggiungibile
+the connection broke
+	de=die Verbindung wurde unterbrochen
+	ru=соединение прервалось
+	it=la connessione si è interrotta
+it didn't prove to be the same device ({e})
+	de=es konnte nicht belegen, dass es dasselbe Gerät ist ({e})
+	ru=не подтвердилось, что это то же устройство ({e})
+	it=non ha dimostrato di essere lo stesso dispositivo ({e})
+It needs a PIN
+	de=Eine PIN wird benötigt
+	ru=Нужен PIN
+	it=Serve un PIN
+Can't read the files: {e}
+	de=Die Dateien können nicht gelesen werden: {e}
+	ru=Не удалось прочитать файлы: {e}
+	it=Impossibile leggere i file: {e}
+1 link was left out
+	de=1 Verknüpfung wurde ausgelassen
+	ru=пропущена 1 ссылка
+	it=1 collegamento tralasciato
+{} links were left out
+	de={} Verknüpfungen wurden ausgelassen
+	ru=пропущено ссылок: {}
+	it={} collegamenti tralasciati
+empty folders were left out
+	de=leere Ordner wurden ausgelassen
+	ru=пустые папки пропущены
+	it=cartelle vuote tralasciate
+There are no files to send
+	de=Es gibt keine Dateien zu senden
+	ru=Нет файлов для отправки
+	it=Non ci sono file da inviare
+it declined the files
+	de=es hat die Dateien abgelehnt
+	ru=файлы отклонены
+	it=ha rifiutato i file
+it is busy with another transfer
+	de=es ist mit einer anderen Übertragung beschäftigt
+	ru=оно занято другой передачей
+	it=è occupato con un altro trasferimento
+too many wrong PINs, try later
+	de=zu viele falsche PINs, später erneut versuchen
+	ru=слишком много неверных PIN, попробуйте позже
+	it=troppi PIN errati, riprova più tardi
+it answered with error {code}
+	de=es hat mit Fehler {code} geantwortet
+	ru=ответ с ошибкой {code}
+	it=ha risposto con l'errore {code}
+it answered: {}
+	de=es hat geantwortet: {}
+	ru=ответ: {}
+	it=ha risposto: {}
+it sent an answer CircleBack doesn't understand
+	de=es hat eine Antwort geschickt, die CircleBack nicht versteht
+	ru=пришёл ответ, непонятный CircleBack
+	it=ha inviato una risposta che CircleBack non capisce
+Cancelled on the other device
+	de=Auf dem anderen Gerät abgebrochen
+	ru=Отменено на другом устройстве
+	it=Annullato sull'altro dispositivo
+Can't read {}: {e}
+	de={} kann nicht gelesen werden: {e}
+	ru=Не удалось прочитать {}: {e}
+	it=Impossibile leggere {}: {e}
+no connection
+	de=keine Verbindung
+	ru=нет соединения
+	it=nessuna connessione
+it became shorter while being sent
+	de=sie wurde während des Sendens kürzer
+	ru=файл уменьшился во время отправки
+	it=si è accorciato durante l'invio
+Paired with {}
+	de=Gekoppelt mit {}
+	ru=Связано с {}
+	it=Associato con {}
+Not paired with {}
+	de=Nicht gekoppelt mit {}
+	ru=Не связано с {}
+	it=Non associato con {}
+Could not pair with {}: {e}
+	de=Koppeln mit {} fehlgeschlagen: {e}
+	ru=Не удалось связать с {}: {e}
+	it=Impossibile associare {}: {e}
+unexpected answer
+	de=unerwartete Antwort
+	ru=неожиданный ответ
+	it=risposta inattesa
+it isn't a LocalSend or CircleBack device
+	de=es ist kein LocalSend- oder CircleBack-Gerät
+	ru=это не устройство с LocalSend или CircleBack
+	it=non è un dispositivo LocalSend o CircleBack
+it didn't identify itself
+	de=es hat sich nicht ausgewiesen
+	ru=устройство не представилось
+	it=non si è identificato
+Type an address such as 192.168.1.20
+	de=Geben Sie eine Adresse wie 192.168.1.20 ein
+	ru=Введите адрес, например 192.168.1.20
+	it=Scrivi un indirizzo come 192.168.1.20
+Found the device at {address}
+	de=Gerät unter {address} gefunden
+	ru=Найдено устройство по адресу {address}
+	it=Dispositivo trovato a {address}
+No device at {address}: {e}
+	de=Kein Gerät unter {address}: {e}
+	ru=Нет устройства по адресу {address}: {e}
+	it=Nessun dispositivo a {address}: {e}
+{} didn't come back
+	de={} ist nicht zurückgekommen
+	ru={} так и не вернулось на связь
+	it={} non è più tornato
+The connection broke: {done} of {all} files arrived
+	de=Die Verbindung wurde unterbrochen: {done} von {all} Dateien sind angekommen
+	ru=Соединение прервалось: получено файлов {done} из {all}
+	it=La connessione si è interrotta: arrivati {done} file su {all}
+The connection broke
+	de=Die Verbindung wurde unterbrochen
+	ru=Соединение прервалось
+	it=La connessione si è interrotta
+Can't write to {}: {e}
+	de=In {} kann nicht geschrieben werden: {e}
+	ru=Не удалось записать в {}: {e}
+	it=Impossibile scrivere in {}: {e}
+Can't save the files: {e}
+	de=Die Dateien können nicht gespeichert werden: {e}
+	ru=Не удалось сохранить файлы: {e}
+	it=Impossibile salvare i file: {e}
+The files arrived in {} but could not be moved: {e}
+	de=Die Dateien sind in {} angekommen, konnten aber nicht verschoben werden: {e}
+	ru=Файлы получены в {}, но переместить их не удалось: {e}
+	it=I file sono arrivati in {} ma non è stato possibile spostarli: {e}
+Paired with {name}
+	de=Gekoppelt mit {name}
+	ru=Связано с {name}
+	it=Associato con {name}
+Not paired with {name}
+	de=Nicht gekoppelt mit {name}
+	ru=Не связано с {name}
+	it=Non associato con {name}
+not an archive CircleBack can open
+	de=kein Archiv, das CircleBack öffnen kann
+	ru=не архив, который может открыть CircleBack
+	it=non è un archivio che CircleBack può aprire
+this archive is protected with a password
+	de=dieses Archiv ist mit einem Passwort geschützt
+	ru=этот архив защищён паролем
+	it=questo archivio è protetto da una password
+unsafe name in archive: {}
+	de=unsicherer Name im Archiv: {}
+	ru=небезопасное имя в архиве: {}
+	it=nome non sicuro nell'archivio: {}
+archive writes through a link: {}
+	de=das Archiv schreibt durch eine Verknüpfung: {}
+	ru=архив пишет через ссылку: {}
+	it=l'archivio scrive attraverso un collegamento: {}
+this archive is protected with a password, which CircleBack can't open yet
+	de=dieses Archiv ist mit einem Passwort geschützt, was CircleBack noch nicht öffnen kann
+	ru=этот архив защищён паролем, CircleBack пока не умеет такие открывать
+	it=questo archivio è protetto da una password, che CircleBack non sa ancora aprire
+a later part of this split archive is missing
+	de=ein späterer Teil dieses geteilten Archivs fehlt
+	ru=не хватает одной из следующих частей этого архива
+	it=manca una parte successiva di questo archivio diviso
+the archive is damaged (a file failed its check)
+	de=das Archiv ist beschädigt (eine Datei hat die Prüfung nicht bestanden)
+	ru=архив повреждён (файл не прошёл проверку)
+	it=l'archivio è danneggiato (un file non ha superato il controllo)
+the archive is damaged or not a RAR archive
+	de=das Archiv ist beschädigt oder kein RAR-Archiv
+	ru=архив повреждён или это не RAR
+	it=l'archivio è danneggiato o non è un RAR
+could not open the archive
+	de=das Archiv konnte nicht geöffnet werden
+	ru=не удалось открыть архив
+	it=impossibile aprire l'archivio
+could not create a file in the destination
+	de=im Ziel konnte keine Datei angelegt werden
+	ru=не удалось создать файл в папке назначения
+	it=impossibile creare un file nella destinazione
+could not read the archive
+	de=das Archiv konnte nicht gelesen werden
+	ru=не удалось прочитать архив
+	it=impossibile leggere l'archivio
+could not write a file (is the disk full?)
+	de=eine Datei konnte nicht geschrieben werden (ist das Laufwerk voll?)
+	ru=не удалось записать файл (возможно, диск полон)
+	it=impossibile scrivere un file (il disco è pieno?)
+not enough memory to unpack this archive
+	de=nicht genug Arbeitsspeicher, um dieses Archiv zu entpacken
+	ru=не хватает памяти для распаковки этого архива
+	it=memoria insufficiente per estrarre questo archivio
+a file refers to another one that is missing
+	de=eine Datei verweist auf eine andere, die fehlt
+	ru=файл ссылается на другой, которого нет
+	it=un file fa riferimento a un altro che manca
+Joining the parts
+	de=Teile werden zusammengefügt
+	ru=Соединение частей
+	it=Unione delle parti
+empty name
+	de=leerer Name
+	ru=пустое имя
+	it=nome vuoto
+not allowed: / \\ : * ? " < > |
+	de=nicht erlaubt: / \\ : * ? " < > |
+	ru=нельзя использовать: / \\ : * ? " < > |
+	it=non consentiti: / \\ : * ? " < > |
+same name twice
+	de=Name doppelt
+	ru=имя повторяется
+	it=nome ripetuto
+the link leads back to a folder that holds it
+	de=die Verknüpfung führt zurück in einen Ordner, der sie enthält
+	ru=ссылка ведёт обратно в папку, где она находится
+	it=il collegamento riporta a una cartella che lo contiene
+it is a pipe, socket or device, not a file
+	de=es ist eine Pipe, ein Socket oder ein Gerät, keine Datei
+	ru=это канал, сокет или устройство, а не файл
+	it=è una pipe, un socket o un dispositivo, non un file
+{first}\n\nDetails were saved to:\n{}
+	de={first}\n\nDetails wurden gespeichert in:\n{}
+	ru={first}\n\nПодробности сохранены в:\n{}
+	it={first}\n\nI dettagli sono salvati in:\n{}
+not on this platform
+	de=auf dieser Plattform nicht möglich
+	ru=недоступно на этой платформе
+	it=non su questa piattaforma
+this name can't be passed to the administrator helper
+	de=dieser Name kann nicht an den Administrator-Helfer übergeben werden
+	ru=это имя нельзя передать помощнику администратора
+	it=questo nome non può essere passato all'assistente amministratore
+the administrator helper stopped
+	de=der Administrator-Helfer wurde beendet
+	ru=помощник администратора остановился
+	it=l'assistente amministratore si è fermato
+the administrator helper did not start
+	de=der Administrator-Helfer ist nicht gestartet
+	ru=помощник администратора не запустился
+	it=l'assistente amministratore non si è avviato
+the administrator helper did not answer
+	de=der Administrator-Helfer hat nicht geantwortet
+	ru=помощник администратора не ответил
+	it=l'assistente amministratore non ha risposto
+an unexpected program answered on the administrator pipe
+	de=ein unerwartetes Programm hat auf der Administrator-Pipe geantwortet
+	ru=на канале администратора ответила посторонняя программа
+	it=un programma inatteso ha risposto sulla pipe dell'amministratore
+asking for administrator rights works on Windows only
+	de=Administratorrechte können nur unter Windows angefordert werden
+	ru=запрос прав администратора работает только в Windows
+	it=la richiesta di diritti di amministratore funziona solo su Windows
+Access denied: this folder is protected by Windows (it needs administrator rights)
+	de=Zugriff verweigert: Dieser Ordner ist von Windows geschützt (Administratorrechte erforderlich)
+	ru=Отказано в доступе: папка защищена Windows (нужны права администратора)
+	it=Accesso negato: questa cartella è protetta da Windows (servono diritti di amministratore)
+The drive is not ready. If it is a memory card or USB stick, check that it is pushed all the way in; CircleBack keeps trying for a while
+	de=Das Laufwerk ist nicht bereit. Bei einer Speicherkarte oder einem USB-Stick prüfen Sie bitte, ob sie ganz eingesteckt sind; CircleBack versucht es noch eine Weile
+	ru=Диск не готов. Если это карта памяти или флешка, проверьте, что она вставлена до конца; CircleBack ещё какое-то время будет пробовать
+	it=L'unità non è pronta. Se è una scheda di memoria o una chiavetta USB, controlla che sia inserita fino in fondo; CircleBack continua a provare per un po'
+This folder no longer exists (the card or drive may have been removed, or the folder renamed)
+	de=Diesen Ordner gibt es nicht mehr (vielleicht wurde die Karte oder das Laufwerk entfernt oder der Ordner umbenannt)
+	ru=Этой папки больше нет (возможно, карту или диск извлекли, либо папку переименовали)
+	it=Questa cartella non esiste più (forse la scheda o l'unità è stata rimossa, o la cartella rinominata)
+The drive is not connected (was the card or stick removed?)
+	de=Das Laufwerk ist nicht verbunden (wurde die Karte oder der Stick entfernt?)
+	ru=Диск не подключён (карту или флешку извлекли?)
+	it=L'unità non è collegata (la scheda o la chiavetta è stata rimossa?)
+The card is write-protected (check the lock switch on its side)
+	de=Die Karte ist schreibgeschützt (prüfen Sie den Schieber an der Seite)
+	ru=Карта защищена от записи (проверьте переключатель сбоку)
+	it=La scheda è protetta da scrittura (controlla la levetta sul lato)
+Windows could not read the card (data error). Try again; if it keeps failing, the card may need checking (Properties > Tools > Check)
+	de=Windows konnte die Karte nicht lesen (Datenfehler). Versuchen Sie es erneut; wenn es weiter fehlschlägt, muss die Karte vielleicht geprüft werden (Eigenschaften > Tools > Prüfen)
+	ru=Windows не удалось прочитать карту (ошибка данных). Попробуйте ещё раз; если не поможет, карту нужно проверить (Свойства > Сервис > Проверить)
+	it=Windows non è riuscito a leggere la scheda (errore nei dati). Riprova; se continua, la scheda va forse controllata (Proprietà > Strumenti > Controlla)
+The card reader or drive reported a hardware error. Take the card out, put it back in and try again
+	de=Der Kartenleser oder das Laufwerk meldet einen Hardwarefehler. Nehmen Sie die Karte heraus, stecken Sie sie wieder ein und versuchen Sie es erneut
+	ru=Картридер или диск сообщил об аппаратной ошибке. Выньте карту, вставьте снова и повторите
+	it=Il lettore di schede o l'unità ha segnalato un errore hardware. Togli la scheda, reinseriscila e riprova
+Windows does not recognize the file system on this drive (it may need formatting, or use a format Windows can't read)
+	de=Windows erkennt das Dateisystem dieses Laufwerks nicht (es muss vielleicht formatiert werden oder hat ein Format, das Windows nicht lesen kann)
+	ru=Windows не распознаёт файловую систему этого диска (возможно, его нужно отформатировать или его формат не поддерживается)
+	it=Windows non riconosce il file system di questa unità (forse va formattata, o usa un formato che Windows non legge)
+The card or drive changed while it was being read. Try again
+	de=Die Karte oder das Laufwerk hat sich beim Lesen geändert. Versuchen Sie es erneut
+	ru=Карта или диск сменились во время чтения. Попробуйте ещё раз
+	it=La scheda o l'unità è cambiata durante la lettura. Riprova
+The file system on this drive is damaged. Windows can repair it: Properties > Tools > Check
+	de=Das Dateisystem dieses Laufwerks ist beschädigt. Windows kann es reparieren: Eigenschaften > Tools > Prüfen
+	ru=Файловая система этого диска повреждена. Windows может её исправить: Свойства > Сервис > Проверить
+	it=Il file system di questa unità è danneggiato. Windows può ripararlo: Proprietà > Strumenti > Controlla
+Access denied
+	de=Zugriff verweigert
+	ru=Отказано в доступе
+	it=Accesso negato
+The path is too long for this drive
+	de=Der Pfad ist für dieses Laufwerk zu lang
+	ru=Путь слишком длинный для этого диска
+	it=Il percorso è troppo lungo per questa unità
+{what}. (Windows error {c})
+	de={what}. (Windows-Fehler {c})
+	ru={what}. (Ошибка Windows {c})
+	it={what}. (Errore di Windows {c})
+KB
+	de=KB
+	ru=КБ
+	it=KB
+MB
+	de=MB
+	ru=МБ
+	it=MB
+GB
+	de=GB
+	ru=ГБ
+	it=GB
+TB
+	de=TB
+	ru=ТБ
+	it=TB
+{bytes} B
+	de={bytes} B
+	ru={bytes} Б
+	it={bytes} B
+Yesterday
+	de=Gestern
+	ru=Вчера
+	it=Ieri
+{month} {day}
+	de={day}. {month}
+	ru={day} {month}
+	it={day} {month}
+{} file
+	de={}-Datei
+	ru=Файл {}
+	it=File {}
+File
+	de=Datei
+	ru=Файл
+	it=File
+{stem} - Copy{ext}
+	de={stem} - Kopie{ext}
+	ru={stem} - копия{ext}
+	it={stem} - Copia{ext}
+{stem} - Copy ({i}){ext}
+	de={stem} - Kopie ({i}){ext}
+	ru={stem} - копия ({i}){ext}
+	it={stem} - Copia ({i}){ext}
+new, not in git
+	de=neu, nicht in Git
+	ru=новый, не в git
+	it=nuovo, non in git
+has changes inside
+	de=enthält Änderungen
+	ru=внутри есть изменения
+	it=contiene modifiche
+Local disk
+	de=Lokales Laufwerk
+	ru=Локальный диск
+	it=Disco locale
+Removable drive
+	de=Wechseldatenträger
+	ru=Съёмный диск
+	it=Unità rimovibile
+Network drive
+	de=Netzlaufwerk
+	ru=Сетевой диск
+	it=Unità di rete
+CD or DVD
+	de=CD oder DVD
+	ru=CD или DVD
+	it=CD o DVD
+could not create {}: {e}
+	de={} konnte nicht angelegt werden: {e}
+	ru=не удалось создать {}: {e}
+	it=impossibile creare {}: {e}
+could not copy to {} ({e}); if CircleBack is already running from there, close it first
+	de=Kopieren nach {} fehlgeschlagen ({e}); falls CircleBack schon von dort läuft, schließen Sie es zuerst
+	ru=не удалось скопировать в {} ({e}); если CircleBack уже запущен оттуда, сначала закройте его
+	it=impossibile copiare in {} ({e}); se CircleBack è già in esecuzione da lì, prima chiudilo
+Command palette (every action, sort and filter)
+	de=Befehlspalette (alle Aktionen, Sortierungen und Filter)
+	ru=Палитра команд (все действия, сортировки и фильтры)
+	it=Tavolozza dei comandi (ogni azione, ordinamento e filtro)
+Go to the sidebar (left edge)
+	de=Zur Seitenleiste (linker Rand)
+	ru=Перейти к боковой панели (слева)
+	it=Vai alla barra laterale (bordo sinistro)
+Up a row: top bar, then tabs (letters jump to items)
+	de=Eine Reihe höher: obere Leiste, dann Tabs (Buchstaben springen zu Elementen)
+	ru=На ряд выше: верхняя панель, затем вкладки (буквы — переход к элементам)
+	it=Su di una riga: barra superiore, poi schede (le lettere saltano agli elementi)
+Down a row: back toward the files, then the bottom bar
+	de=Eine Reihe tiefer: zurück zu den Dateien, dann die untere Leiste
+	ru=На ряд ниже: обратно к файлам, затем нижняя панель
+	it=Giù di una riga: verso i file, poi la barra inferiore
+Go to the files
+	de=Zu den Dateien
+	ru=Перейти к файлам
+	it=Vai ai file
+Split view on/off
+	de=Geteilte Ansicht ein/aus
+	ru=Две панели вкл./выкл.
+	it=Vista divisa sì/no
+Copy to other pane (split view)
+	de=In den anderen Bereich kopieren (geteilte Ansicht)
+	ru=Копировать в другую панель (две панели)
+	it=Copia nell'altro riquadro (vista divisa)
+Move to other pane (split view)
+	de=In den anderen Bereich verschieben (geteilte Ansicht)
+	ru=Переместить в другую панель (две панели)
+	it=Sposta nell'altro riquadro (vista divisa)
+Drives: all drives and their free space
+	de=Laufwerke: alle Laufwerke und ihr freier Speicher
+	ru=Диски: все диски и свободное место
+	it=Unità: tutte le unità e il loro spazio libero
+Preview pane on/off
+	de=Vorschaubereich ein/aus
+	ru=Панель просмотра вкл./выкл.
+	it=Riquadro di anteprima sì/no
+Terminal panel (follows the folder)
+	de=Terminalbereich (folgt dem Ordner)
+	ru=Панель терминала (следует за папкой)
+	it=Pannello terminale (segue la cartella)
+Delete (to Recycle Bin)
+	de=Löschen (in den Papierkorb)
+	ru=Удалить (в корзину)
+	it=Elimina (nel Cestino)
+Delete (to Trash)
+	de=Löschen (in den Papierkorb)
+	ru=Удалить (в корзину)
+	it=Elimina (nel Cestino)
+Compress the selection to a ZIP file
+	de=Auswahl in eine ZIP-Datei komprimieren
+	ru=Сжать выделенное в ZIP-файл
+	it=Comprimi la selezione in un file ZIP
+Extract archive here (zip, 7z, tar.gz…)
+	de=Archiv hier entpacken (zip, 7z, tar.gz…)
+	ru=Распаковать архив здесь (zip, 7z, tar.gz…)
+	it=Estrai l'archivio qui (zip, 7z, tar.gz…)
+Extract archive to a folder named after it
+	de=Archiv in einen Ordner mit seinem Namen entpacken
+	ru=Распаковать архив в папку с его именем
+	it=Estrai l'archivio in una cartella con il suo nome
+Extract archive to… (choose where)
+	de=Archiv entpacken nach… (Ort wählen)
+	ru=Распаковать архив в… (выбрать место)
+	it=Estrai l'archivio in… (scegli dove)
+Sort Downloads by your folder rules (preview first)
+	de=Downloads nach Ihren Ordnerregeln sortieren (erst Vorschau)
+	ru=Разложить Загрузки по вашим правилам (сначала просмотр)
+	it=Ordina Download con le tue regole (prima l'anteprima)
+Send the selection to a nearby computer or phone
+	de=Auswahl an einen Computer oder ein Handy in der Nähe senden
+	ru=Отправить выделенное на компьютер или телефон рядом
+	it=Invia la selezione a un computer o telefono vicino
+Undo the last file operation
+	de=Letzten Dateivorgang rückgängig machen
+	ru=Отменить последнюю операцию с файлами
+	it=Annulla l'ultima operazione sui file
+Select / unselect the item at the cursor
+	de=Element am Cursor auswählen / abwählen
+	ru=Выделить / снять выделение с текущего элемента
+	it=Seleziona / deseleziona l'elemento sotto il cursore
+Select / unselect and move down
+	de=Auswählen / abwählen und nach unten
+	ru=Выделить / снять выделение и вниз
+	it=Seleziona / deseleziona e scendi
+Selection mode (arrows move, Space selects)
+	de=Auswahlmodus (Pfeile bewegen, Leertaste wählt aus)
+	ru=Режим выделения (стрелки — перемещение, Пробел — выделить)
+	it=Modalità selezione (le frecce spostano, Spazio seleziona)
+Select by pattern (*.jpg)
+	de=Nach Muster auswählen (*.jpg)
+	ru=Выделить по маске (*.jpg)
+	it=Seleziona per modello (*.jpg)
+Star or unstar the selection
+	de=Auswahl mit Stern versehen oder Stern entfernen
+	ru=Поставить или снять звёздочку у выделенного
+	it=Metti o togli la stella alla selezione
+Sort menu: pick the order with one key
+	de=Sortiermenü: Reihenfolge mit einer Taste wählen
+	ru=Меню сортировки: порядок одной клавишей
+	it=Menu di ordinamento: scegli l'ordine con un tasto
+Sort this folder by name (again: reverse)
+	de=Diesen Ordner nach Name sortieren (nochmal: umkehren)
+	ru=Сортировать папку по имени (ещё раз — наоборот)
+	it=Ordina questa cartella per nome (di nuovo: inverte)
+Sort this folder by date (again: reverse)
+	de=Diesen Ordner nach Datum sortieren (nochmal: umkehren)
+	ru=Сортировать папку по дате (ещё раз — наоборот)
+	it=Ordina questa cartella per data (di nuovo: inverte)
+Sort this folder by type (again: reverse)
+	de=Diesen Ordner nach Typ sortieren (nochmal: umkehren)
+	ru=Сортировать папку по типу (ещё раз — наоборот)
+	it=Ordina questa cartella per tipo (di nuovo: inverte)
+Sort this folder by size (again: reverse)
+	de=Diesen Ordner nach Größe sortieren (nochmal: umkehren)
+	ru=Сортировать папку по размеру (ещё раз — наоборот)
+	it=Ordina questa cartella per dimensione (di nuovo: inverte)
+Make the column wider
+	de=Spalte breiter machen
+	ru=Сделать столбец шире
+	it=Allarga la colonna
+Make the column narrower
+	de=Spalte schmaler machen
+	ru=Сделать столбец уже
+	it=Restringi la colonna
+Fit the column to its names and data
+	de=Spalte an Namen und Daten anpassen
+	ru=Подогнать столбец по именам и данным
+	it=Adatta la colonna ai nomi e ai dati
+Fit all columns to their names and data
+	de=Alle Spalten an Namen und Daten anpassen
+	ru=Подогнать все столбцы по именам и данным
+	it=Adatta tutte le colonne ai nomi e ai dati
+Settings and shortcuts
+	de=Einstellungen und Tastenkürzel
+	ru=Настройки и сочетания клавиш
+	it=Impostazioni e scorciatoie
+Ctrl+
+	de=Strg+
+	ru=Ctrl+
+	it=Ctrl+
+Shift+
+	de=Umschalt+
+	ru=Shift+
+	it=Maiusc+
+Left##key
+	de=Links
+	ru=Влево
+	it=Sinistra
+Right##key
+	de=Rechts
+	ru=Вправо
+	it=Destra
+Up##key
+	de=Hoch
+	ru=Вверх
+	it=Su
+Down##key
+	de=Runter
+	ru=Вниз
+	it=Giù
+Space
+	de=Leertaste
+	ru=Пробел
+	it=Spazio
+Delete##key
+	de=Entf
+	ru=Delete
+	it=Canc
+Backspace
+	de=Rücktaste
+	ru=Backspace
+	it=Backspace
+Up / Down, Page Up / Down, Home / End
+	de=Hoch / Runter, Bild auf / ab, Pos1 / Ende
+	ru=Вверх / Вниз, Page Up / Down, Home / End
+	it=Su / Giù, Pag Su / Giù, Inizio / Fine
+Move the selection (Shift extends it)
+	de=Auswahl bewegen (Umschalt erweitert sie)
+	ru=Переместить выделение (Shift расширяет его)
+	it=Sposta la selezione (Maiusc la estende)
+Right or Enter
+	de=Rechts oder Enter
+	ru=Вправо или Enter
+	it=Destra o Invio
+Open the folder or file
+	de=Ordner oder Datei öffnen
+	ru=Открыть папку или файл
+	it=Apri la cartella o il file
+Left or Backspace
+	de=Links oder Rücktaste
+	ru=Влево или Backspace
+	it=Sinistra o Backspace
+Close the folder, back to the parent
+	de=Ordner schließen, zurück zum übergeordneten
+	ru=Закрыть папку, вернуться в родительскую
+	it=Chiudi la cartella, torna a quella superiore
+Left in the first column
+	de=Links in der ersten Spalte
+	ru=Влево в первом столбце
+	it=Sinistra nella prima colonna
+Go to the sidebar
+	de=Zur Seitenleiste
+	ru=Перейти к боковой панели
+	it=Vai alla barra laterale
+In the sidebar: Up / Down, Enter, Esc
+	de=In der Seitenleiste: Hoch / Runter, Enter, Esc
+	ru=На боковой панели: Вверх / Вниз, Enter, Esc
+	it=Nella barra laterale: Su / Giù, Invio, Esc
+Pick a place or view, open it, go back
+	de=Ort oder Ansicht wählen, öffnen, zurück
+	ru=Выбрать место или вид, открыть, вернуться
+	it=Scegli una posizione o vista, aprila, torna indietro
+Type letters
+	de=Buchstaben tippen
+	ru=Ввод букв
+	it=Scrivi lettere
+Filter the current folder (Enter searches subfolders)
+	de=Aktuellen Ordner filtern (Enter durchsucht Unterordner)
+	ru=Фильтр текущей папки (Enter ищет во вложенных)
+	it=Filtra la cartella attuale (Invio cerca nelle sottocartelle)
+Clear the filter, close search or preview
+	de=Filter löschen, Suche oder Vorschau schließen
+	ru=Сбросить фильтр, закрыть поиск или просмотр
+	it=Rimuovi il filtro, chiudi ricerca o anteprima
+Switch pane in split view
+	de=In der geteilten Ansicht den Bereich wechseln
+	ru=Перейти в другую панель
+	it=Cambia riquadro nella vista divisa
+Ctrl+C / Ctrl+X / Ctrl+V
+	de=Strg+C / Strg+X / Strg+V
+	ru=Ctrl+C / Ctrl+X / Ctrl+V
+	it=Ctrl+C / Ctrl+X / Ctrl+V
+Copy, cut, paste
+	de=Kopieren, ausschneiden, einfügen
+	ru=Копировать, вырезать, вставить
+	it=Copia, taglia, incolla
+Ctrl+Enter
+	de=Strg+Enter
+	ru=Ctrl+Enter
+	it=Ctrl+Invio
+Open a search result
+	de=Suchtreffer öffnen
+	ru=Открыть найденное
+	it=Apri un risultato della ricerca
+Shift+right-click
+	de=Umschalt+Rechtsklick
+	ru=Shift+правый щелчок
+	it=Maiusc+clic destro
+Full Windows menu
+	de=Vollständiges Windows-Menü
+	ru=Полное меню Windows
+	it=Menu completo di Windows
+Couldn't start {}: {e}
+	de={} konnte nicht gestartet werden: {e}
+	ru=Не удалось запустить {}: {e}
+	it=Impossibile avviare {}: {e}
+gsettings refused the wallpaper
+	de=gsettings hat das Hintergrundbild abgelehnt
+	ru=gsettings отклонил обои
+	it=gsettings ha rifiutato lo sfondo
+File Explorer opens folders and drives again.
+	de=Der Explorer öffnet wieder Ordner und Laufwerke.
+	ru=Проводник снова открывает папки и диски.
+	it=Esplora file apre di nuovo cartelle e unità.
+Could not restore File Explorer: {e}
+	de=Der Explorer konnte nicht wiederhergestellt werden: {e}
+	ru=Не удалось вернуть Проводник: {e}
+	it=Impossibile ripristinare Esplora file: {e}
+CircleBack could not start:\n{e}
+	de=CircleBack konnte nicht gestartet werden:\n{e}
+	ru=Не удалось запустить CircleBack:\n{e}
+	it=Impossibile avviare CircleBack:\n{e}
+Dimensions
+	de=Abmessungen
+	ru=Размеры
+	it=Dimensioni
+Taken
+	de=Aufgenommen
+	ru=Снято
+	it=Scattata
+Camera
+	de=Kamera
+	ru=Камера
+	it=Fotocamera
+Lens
+	de=Objektiv
+	ru=Объектив
+	it=Obiettivo
+Exposure
+	de=Belichtung
+	ru=Экспозиция
+	it=Esposizione
+Focal length
+	de=Brennweite
+	ru=Фокусное расстояние
+	it=Lunghezza focale
+Flash
+	de=Blitz
+	ru=Вспышка
+	it=Flash
+Title
+	de=Titel
+	ru=Название
+	it=Titolo
+Artist
+	de=Interpret
+	ru=Исполнитель
+	it=Artista
+Album
+	de=Album
+	ru=Альбом
+	it=Album
+Genre
+	de=Genre
+	ru=Жанр
+	it=Genere
+Year
+	de=Jahr
+	ru=Год
+	it=Anno
+Track
+	de=Titelnummer
+	ru=Дорожка
+	it=Traccia
+{t} of {n}
+	de={t} von {n}
+	ru={t} из {n}
+	it={t} di {n}
+Length
+	de=Länge
+	ru=Длительность
+	it=Durata
+mono
+	de=Mono
+	ru=моно
+	it=mono
+stereo
+	de=Stereo
+	ru=стерео
+	it=stereo
+{n} channels
+	de={n} Kanäle
+	ru={n} {n|канал|канала|каналов}
+	it={n} canali
+Quality
+	de=Qualität
+	ru=Качество
+	it=Qualità
+Copying {} to {}
+	de={} nach {} kopieren
+	ru=Копирование: {} → {}
+	it=Copia di {} in {}
+Moving {} to {}
+	de={} nach {} verschieben
+	ru=Перемещение: {} → {}
+	it=Spostamento di {} in {}
+Moving {} to the {TRASH_NAME}
+	de={} in den Papierkorb verschieben
+	ru=Перемещение в корзину: {}
+	it=Spostamento di {} nel Cestino
+Deleting {}
+	de={} löschen
+	ru=Удаление: {}
+	it=Eliminazione di {}
+Renaming
+	de=Umbenennen
+	ru=Переименование
+	it=Ridenominazione
+Renaming {}
+	de={} umbenennen
+	ru=Переименование: {}
+	it=Ridenominazione di {}
+Creating folder
+	de=Ordner anlegen
+	ru=Создание папки
+	it=Creazione della cartella
+Creating file
+	de=Datei anlegen
+	ru=Создание файла
+	it=Creazione del file
+Compressing {}
+	de={} komprimieren
+	ru=Сжатие: {}
+	it=Compressione di {}
+Extracting {}
+	de={} entpacken
+	ru=Распаковка: {}
+	it=Estrazione di {}
+Sorting {}
+	de={} sortieren
+	ru=Сортировка: {}
+	it=Ordinamento di {}
+Undoing: {}
+	de=Rückgängig machen: {}
+	ru=Отмена: {}
+	it=Annullamento: {}
+{}: cancelled
+	de={}: abgebrochen
+	ru={} — отменено
+	it={}: annullato
+it is open in {}. Close it there, then try again
+	de=geöffnet in {}. Schließen Sie es dort und versuchen Sie es erneut
+	ru=открыто в {}. Закройте там и попробуйте снова
+	it=è aperto in {}. Chiudilo lì, poi riprova
+Waiting for administrator permission…
+	de=Warten auf Administratorfreigabe…
+	ru=Ожидание разрешения администратора…
+	it=In attesa dell'autorizzazione dell'amministratore…
+access is denied (it needs administrator permission, which was not given)
+	de=Zugriff verweigert (Administratorfreigabe nötig, sie wurde nicht erteilt)
+	ru=отказано в доступе (нужно разрешение администратора, оно не было дано)
+	it=accesso negato (serve l'autorizzazione dell'amministratore, che non è stata data)
+access is denied, and asking for administrator permission failed: {why}
+	de=Zugriff verweigert, und die Administratorfreigabe konnte nicht angefordert werden: {why}
+	ru=отказано в доступе, а запросить разрешение администратора не удалось: {why}
+	it=accesso negato, e la richiesta di autorizzazione dell'amministratore non è riuscita: {why}
+Extracted
+	de=Entpackt
+	ru=Распаковано
+	it=Estratti
+copy of {}
+	de=Kopieren ({})
+	ru=копирование ({})
+	it=copia di {}
+move of {}
+	de=Verschieben ({})
+	ru=перемещение ({})
+	it=spostamento di {}
+delete of {}
+	de=Löschen ({})
+	ru=удаление ({})
+	it=eliminazione di {}
+rename to {}
+	de=Umbenennen in {}
+	ru=переименование в {}
+	it=ridenominazione in {}
+{} already exists
+	de={} existiert bereits
+	ru={} уже существует
+	it={} esiste già
+rename of {}
+	de=Umbenennen ({})
+	ru=переименование ({})
+	it=ridenominazione di {}
+new folder {}
+	de=Neuer Ordner {}
+	ru=новая папка {}
+	it=nuova cartella {}
+new file {}
+	de=Neue Datei {}
+	ru=новый файл {}
+	it=nuovo file {}
+compress to {}
+	de=Komprimieren nach {}
+	ru=сжатие в {}
+	it=compressione in {}
+extract of {}
+	de=Entpacken ({})
+	ru=распаковка ({})
+	it=estrazione di {}
+{what} can't go to the {TRASH_NAME} on this drive
+	de={what}: auf diesem Laufwerk nicht in den Papierkorb verschiebbar
+	ru={what}: на этом диске нельзя переместить в корзину
+	it={what}: impossibile spostare nel Cestino su questa unità
+; also: {}
+	de=; außerdem: {}
+	ru=; а также: {}
+	it=; inoltre: {}
+{summary}: done. Restart CircleBack to use the new version
+	de={summary}: fertig. Starten Sie CircleBack neu, um die neue Version zu verwenden
+	ru={summary} — готово. Перезапустите CircleBack, чтобы перейти на новую версию
+	it={summary}: fatto. Riavvia CircleBack per usare la nuova versione
+{summary}: done
+	de={summary}: fertig
+	ru={summary} — готово
+	it={summary}: fatto
+{summary}: cancelled (what was done can be undone)
+	de={summary}: abgebrochen (das Erledigte lässt sich rückgängig machen)
+	ru={summary} — отменено (сделанное можно вернуть назад)
+	it={summary}: annullato (ciò che è stato fatto si può annullare)
+{summary}: cancelled, nothing was changed
+	de={summary}: abgebrochen, nichts wurde geändert
+	ru={summary} — отменено, ничего не изменилось
+	it={summary}: annullato, non è cambiato niente
+{summary} failed: {}
+	de={summary}: fehlgeschlagen: {}
+	ru={summary} — ошибка: {}
+	it={summary}: non riuscito: {}
+1 new file
+	de=1 neue Datei
+	ru=1 новый файл
+	it=1 nuovo file
+{n} new files
+	de={n} neue Dateien
+	ru={n} {n|новый файл|новых файла|новых файлов}
+	it={n} nuovi file
+Sorted {}
+	de=Sortiert: {}
+	ru=Разложено: {}
+	it=Ordinati: {}
+, then cancelled
+	de=, dann abgebrochen
+	ru=, затем отменено
+	it=, poi annullato
+; {left} in use or changed, left alone
+	de=; {left} in Benutzung oder geändert, nicht angetastet
+	ru=; занято или изменено, не тронуто: {left}
+	it=; {left} in uso o modificati, lasciati stare
+; {} failed: {}
+	de=; {} fehlgeschlagen: {}
+	ru=; с ошибкой: {}: {}
+	it=; {} non riusciti: {}
+sorting of {}
+	de=Sortieren ({})
+	ru=сортировка ({})
+	it=ordinamento di {}
+{name}: cannot put a folder inside itself
+	de={name}: Ein Ordner kann nicht in sich selbst liegen
+	ru={name}: нельзя поместить папку в саму себя
+	it={name}: impossibile mettere una cartella dentro se stessa
+{name}: it is now called {}: {e}
+	de={name}: heißt jetzt {}: {e}
+	ru={name}: теперь называется {}: {e}
+	it={name}: ora si chiama {}: {e}
+{name}: could not replace the running CircleBack: {e}
+	de={name}: Das laufende CircleBack konnte nicht ersetzt werden: {e}
+	ru={name}: не удалось заменить работающий CircleBack: {e}
+	it={name}: impossibile sostituire CircleBack in esecuzione: {e}
+{name}: could not replace: {e}
+	de={name}: konnte nicht ersetzt werden: {e}
+	ru={name}: не удалось заменить: {e}
+	it={name}: impossibile sostituire: {e}
+{name}: {} not copied: {}: {e}
+	de={name}: nicht kopiert ({}): {}: {e}
+	ru={name}: не скопировано ({}): {}: {e}
+	it={name}: non copiati ({}): {}: {e}
+{name}: copied, but the original could not be removed: {e}
+	de={name}: kopiert, aber das Original konnte nicht entfernt werden: {e}
+	ru={name}: скопировано, но удалить оригинал не удалось: {e}
+	it={name}: copiato, ma impossibile rimuovere l'originale: {e}
+there is not enough space in {}
+	de=nicht genug Platz in {}
+	ru=недостаточно места в {}
+	it=non c'è abbastanza spazio in {}
+it changed during the move, so it was kept
+	de=es hat sich beim Verschieben geändert und wurde daher behalten
+	ru=изменилось во время перемещения, поэтому оставлено
+	it=è cambiato durante lo spostamento, quindi è stato mantenuto
+cancelled
+	de=abgebrochen
+	ru=отменено
+	it=annullato
+; and {} more
+	de=; und {} weitere
+	ru=; и ещё {}
+	it=; e altri {}
+not in the Recycle Bin any more: {}
+	de=nicht mehr im Papierkorb: {}
+	ru=больше нет в корзине: {}
+	it=non più nel Cestino: {}
+restoring from the trash is not supported here
+	de=Wiederherstellen aus dem Papierkorb wird hier nicht unterstützt
+	ru=восстановление из корзины здесь не поддерживается
+	it=il ripristino dal Cestino non è supportato qui
+no folder for the zip
+	de=kein Ordner für die ZIP-Datei
+	ru=нет папки для ZIP-файла
+	it=nessuna cartella per lo ZIP
+Space shows all pages
+	de=Leertaste zeigt alle Seiten
+	ru=Пробел показывает все страницы
+	it=Spazio mostra tutte le pagine
+This item can't be read.
+	de=Dieses Element kann nicht gelesen werden.
+	ru=Не удалось прочитать этот элемент.
+	it=Impossibile leggere questo elemento.
+not available on this platform
+	de=auf dieser Plattform nicht verfügbar
+	ru=недоступно на этой платформе
+	it=non disponibile su questa piattaforma
+This file does not look like text.
+	de=Diese Datei sieht nicht nach Text aus.
+	ru=Этот файл не похож на текст.
+	it=Questo file non sembra testo.
+1 page
+	de=1 Seite
+	ru=1 страница
+	it=1 pagina
+{n} pages
+	de={n} Seiten
+	ru={n} {n|страница|страницы|страниц}
+	it={n} pagine
+Zoom in (Ctrl+wheel)
+	de=Vergrößern (Strg+Mausrad)
+	ru=Увеличить (Ctrl+колесо)
+	it=Ingrandisci (Ctrl+rotellina)
+Zoom out
+	de=Verkleinern
+	ru=Уменьшить
+	it=Riduci
+Showing the first {shown} of {n} pages. Press Enter to open the file.
+	de=Die ersten {shown} von {n} Seiten. Enter öffnet die Datei.
+	ru=Показаны первые {shown} из {n} страниц. Нажмите Enter, чтобы открыть файл.
+	it=Mostrate le prime {shown} di {n} pagine. Premi Invio per aprire il file.
+Folder. Press Enter to open it.
+	de=Ordner. Enter öffnet ihn.
+	ru=Папка. Нажмите Enter, чтобы открыть.
+	it=Cartella. Premi Invio per aprirla.
+Could not preview this file: {e}
+	de=Vorschau dieser Datei nicht möglich: {e}
+	ru=Не удалось показать файл: {e}
+	it=Impossibile mostrare l'anteprima: {e}
+No preview for this kind of file. Press Enter to open it.
+	de=Keine Vorschau für diese Art von Datei. Enter öffnet sie.
+	ru=Для таких файлов просмотра нет. Нажмите Enter, чтобы открыть.
+	it=Nessuna anteprima per questo tipo di file. Premi Invio per aprirlo.
+page {} could not be drawn
+	de=Seite {} konnte nicht dargestellt werden
+	ru=не удалось показать страницу {}
+	it=impossibile disegnare la pagina {}
+Archives
+	de=Archive
+	ru=Архивы
+	it=Archivi
+Programs
+	de=Programme
+	ru=Программы
+	it=Programmi
+Other
+	de=Andere
+	ru=Другое
+	it=Altro
+contains
+	de=enthält
+	ru=содержит
+	it=contiene
+starts with
+	de=beginnt mit
+	ru=начинается с
+	it=inizia con
+ends with
+	de=endet mit
+	ru=кончается на
+	it=finisce con
+matches
+	de=passt auf
+	ru=по маске
+	it=corrisponde a
+name {} “{}”
+	de=Name {} „{}“
+	ru=имя {} «{}»
+	it=nome {} “{}”
+\sor\s
+	de=\soder\s
+	ru=\sили\s
+	it=\so\s
+larger than {mb} MB
+	de=größer als {mb} MB
+	ru=больше {mb} МБ
+	it=più grande di {mb} MB
+smaller than {mb} MB
+	de=kleiner als {mb} MB
+	ru=меньше {mb} МБ
+	it=più piccolo di {mb} MB
+older than 1 day
+	de=älter als 1 Tag
+	ru=старше 1 дня
+	it=più vecchio di 1 giorno
+older than {days} days
+	de=älter als {days} Tage
+	ru=старше {days} {days|дня|дней|дней}
+	it=più vecchio di {days} giorni
+newer than 1 day
+	de=neuer als 1 Tag
+	ru=новее 1 дня
+	it=più recente di 1 giorno
+newer than {days} days
+	de=neuer als {days} Tage
+	ru=новее {days} {days|дня|дней|дней}
+	it=più recente di {days} giorni
+Add at least one condition
+	de=Fügen Sie mindestens eine Bedingung hinzu
+	ru=Добавьте хотя бы одно условие
+	it=Aggiungi almeno una condizione
+Fill in or remove the empty condition
+	de=Füllen Sie die leere Bedingung aus oder entfernen Sie sie
+	ru=Заполните или удалите пустое условие
+	it=Compila o rimuovi la condizione vuota
+The files are already in that folder
+	de=Die Dateien sind schon in diesem Ordner
+	ru=Файлы уже находятся в этой папке
+	it=I file sono già in quella cartella
+, or\s
+	de=, oder\s
+	ru=, или\s
+	it=, o\s
+, and\s
+	de=, und\s
+	ru=, и\s
+	it=, e\s
+{what}: move to {}
+	de={what}: verschieben nach {}
+	ru={what}: переместить в {}
+	it={what}: sposta in {}
+{what}: move to the {TRASH_NAME}
+	de={what}: in den Papierkorb verschieben
+	ru={what}: переместить в корзину
+	it={what}: sposta nel Cestino
+This folder can't be found
+	de=Dieser Ordner wurde nicht gefunden
+	ru=Папка не найдена
+	it=Impossibile trovare questa cartella
+Choose a more specific folder, such as Downloads
+	de=Wählen Sie einen genaueren Ordner, etwa Downloads
+	ru=Выберите более конкретную папку, например Загрузки
+	it=Scegli una cartella più specifica, come Download
+System folders can't be sorted
+	de=Systemordner können nicht sortiert werden
+	ru=Системные папки сортировать нельзя
+	it=Le cartelle di sistema non si possono ordinare
+Say which folder the files go to
+	de=Geben Sie an, in welchen Ordner die Dateien sollen
+	ru=Укажите, в какую папку отправлять файлы
+	it=Indica in quale cartella vanno i file
+The file has no date
+	de=Die Datei hat kein Datum
+	ru=У файла нет даты
+	it=Il file non ha una data
+{{{var}}} is unknown: use {{year}}, {{month}}, {{day}}, {{kind}} or {{ext}}
+	de={{{var}}} ist unbekannt: Möglich sind {{year}}, {{month}}, {{day}}, {{kind}} und {{ext}}
+	ru={{{var}}} неизвестно: используйте {{year}}, {{month}}, {{day}}, {{kind}} или {{ext}}
+	it={{{var}}} è sconosciuto: usa {{year}}, {{month}}, {{day}}, {{kind}} o {{ext}}
+A { or } is missing its other half
+	de=Zu einer { oder } fehlt das Gegenstück
+	ru=У { или } нет пары
+	it=A una { o } manca l'altra metà
+The home folder is unknown
+	de=Der persönliche Ordner ist unbekannt
+	ru=Домашняя папка неизвестна
+	it=La cartella home è sconosciuta
+Type the full path, with its drive
+	de=Geben Sie den vollständigen Pfad mit Laufwerk ein
+	ru=Введите полный путь вместе с диском
+	it=Scrivi il percorso completo, con l'unità
+“..” can't be used here
+	de=„..“ kann hier nicht verwendet werden
+	ru=«..» здесь использовать нельзя
+	it=“..” non si può usare qui
+“{n}” can't be a folder name
+	de=„{n}“ kann kein Ordnername sein
+	ru=«{n}» не может быть именем папки
+	it=“{n}” non può essere il nome di una cartella
+The Downloads folder can't be found
+	de=Der Downloads-Ordner wurde nicht gefunden
+	ru=Папка Загрузки не найдена
+	it=Impossibile trovare la cartella Download
+Best match
+	de=Beste Treffer
+	ru=Лучшее совпадение
+	it=Più pertinenti
+Date
+	de=Datum
+	ru=Дата
+	it=Data
+No groups
+	de=Keine Gruppen
+	ru=Без групп
+	it=Nessun gruppo
+By type
+	de=Nach Typ
+	ru=По типу
+	it=Per tipo
+By date
+	de=Nach Datum
+	ru=По дате
+	it=Per data
+Music and audio
+	de=Musik und Audio
+	ru=Музыка и аудио
+	it=Musica e audio
+Code
+	de=Code
+	ru=Код
+	it=Codice
+Other files
+	de=Andere Dateien
+	ru=Другие файлы
+	it=Altri file
+No date
+	de=Kein Datum
+	ru=Без даты
+	it=Nessuna data
+Today
+	de=Heute
+	ru=Сегодня
+	it=Oggi
+Earlier this week
+	de=Früher diese Woche
+	ru=Ранее на этой неделе
+	it=Questa settimana
+Earlier this month
+	de=Früher diesen Monat
+	ru=Ранее в этом месяце
+	it=Questo mese
+This year
+	de=Dieses Jahr
+	ru=В этом году
+	it=Quest'anno
+Older
+	de=Älter
+	ru=Раньше
+	it=Meno recenti
+could not resolve the selected items
+	de=die ausgewählten Elemente konnten nicht aufgelöst werden
+	ru=не удалось определить выбранные элементы
+	it=impossibile risolvere gli elementi selezionati
+no context menu for these items
+	de=kein Kontextmenü für diese Elemente
+	ru=для этих элементов нет контекстного меню
+	it=nessun menu contestuale per questi elementi
+could not resolve the dragged items
+	de=die gezogenen Elemente konnten nicht aufgelöst werden
+	ru=не удалось определить перетаскиваемые элементы
+	it=impossibile risolvere gli elementi trascinati
+items cannot be dragged
+	de=die Elemente können nicht gezogen werden
+	ru=эти элементы нельзя перетащить
+	it=gli elementi non si possono trascinare
+could not open Properties
+	de=Eigenschaften konnten nicht geöffnet werden
+	ru=не удалось открыть свойства
+	it=impossibile aprire Proprietà
+Desktop
+	de=Desktop
+	ru=Рабочий стол
+	it=Desktop
+Downloads
+	de=Downloads
+	ru=Загрузки
+	it=Download
+Pictures
+	de=Bilder
+	ru=Изображения
+	it=Immagini
+no terminal found
+	de=kein Terminal gefunden
+	ru=терминал не найден
+	it=nessun terminale trovato
+Dark
+	de=Dunkel
+	ru=Тёмная
+	it=Scuro
+Light
+	de=Hell
+	ru=Светлая
+	it=Chiaro
+The original CircleBack look: dark slate, teal, soft rows.
+	de=Der ursprüngliche CircleBack-Look: dunkler Schiefer, Türkis, weiche Zeilen.
+	ru=Исконный вид CircleBack: тёмный сланец, бирюза, мягкие строки.
+	it=L'aspetto originale di CircleBack: ardesia scura, verde acqua, righe morbide.
+International style: black rules, one red accent, a big bold folder title.
+	de=Internationaler Stil: schwarze Linien, ein roter Akzent, großer fetter Ordnertitel.
+	ru=Интернациональный стиль: чёрные линии, один красный акцент, крупный жирный заголовок папки.
+	it=Stile internazionale: linee nere, un solo accento rosso, un grande titolo in grassetto.
+Native Windows 11 feel: mica chrome, a rounded white sheet, blue accent bars.
+	de=Wie Windows 11: Mica-Rahmen, abgerundete weiße Fläche, blaue Akzentbalken.
+	ru=Как родное для Windows 11: рамка mica, скруглённый белый лист, синие полоски.
+	it=Come Windows 11: cornice mica, un foglio bianco arrotondato, barre blu.
+Tiled dashboard: every panel is its own rounded tile, lime marks focus.
+	de=Gekacheltes Dashboard: Jeder Bereich ist eine abgerundete Kachel, Limette zeigt den Fokus.
+	ru=Плитки: каждая панель — отдельная скруглённая плитка, лаймовый отмечает активную.
+	it=Riquadri: ogni pannello è un riquadro arrotondato, il lime indica dove sei.
+Frosted glass over your wallpaper, pill-shaped controls, and a near-solid sheet for the files.
+	de=Milchglas über Ihrem Hintergrundbild, pillenförmige Bedienelemente und eine fast deckende Fläche für die Dateien.
+	ru=Матовое стекло поверх обоев, округлые кнопки и почти сплошной лист для файлов.
+	it=Vetro satinato sopra lo sfondo, controlli a pillola e un foglio quasi pieno per i file.
+Tint
+	de=Tönung
+	ru=Оттенок
+	it=Tinta
+Bar
+	de=Balken
+	ru=Полоска
+	it=Barra
+Solid accent
+	de=Voller Akzent
+	ru=Сплошной акцент
+	it=Colore pieno
+Solid ink
+	de=Volle Textfarbe
+	ru=Цвет текста
+	it=Inchiostro pieno
+Update to {}
+	de=Auf {} aktualisieren
+	ru=Обновить до {}
+	it=Aggiorna a {}
+Downloading CircleBack {} · {pct}%
+	de=CircleBack {} wird heruntergeladen · {pct} %
+	ru=Загрузка CircleBack {} · {pct}%
+	it=Download di CircleBack {} · {pct}%
+Restart to update to {}
+	de=Neu starten für Update auf {}
+	ru=Перезапустить и обновить до {}
+	it=Riavvia per aggiornare a {}
+Installing CircleBack {}…
+	de=CircleBack {} wird installiert…
+	ru=Установка CircleBack {}…
+	it=Installazione di CircleBack {}…
+Restart into CircleBack {}
+	de=Neu starten mit CircleBack {}
+	ru=Перезапустить в CircleBack {}
+	it=Riavvia con CircleBack {}
+GitHub is limiting requests right now. Try again in an hour.
+	de=GitHub begrenzt gerade die Anfragen. Versuchen Sie es in einer Stunde erneut.
+	ru=GitHub сейчас ограничивает запросы. Попробуйте через час.
+	it=GitHub sta limitando le richieste. Riprova tra un'ora.
+GitHub answered with error {c}.
+	de=GitHub hat mit Fehler {c} geantwortet.
+	ru=GitHub ответил ошибкой {c}.
+	it=GitHub ha risposto con l'errore {c}.
+Unexpected answer from GitHub: {e}
+	de=Unerwartete Antwort von GitHub: {e}
+	ru=Неожиданный ответ GitHub: {e}
+	it=Risposta inattesa da GitHub: {e}
+Could not create {}: {e}
+	de={} konnte nicht angelegt werden: {e}
+	ru=Не удалось создать {}: {e}
+	it=Impossibile creare {}: {e}
+Could not run curl to reach GitHub: {e}
+	de=curl konnte nicht gestartet werden, um GitHub zu erreichen: {e}
+	ru=Не удалось запустить curl для связи с GitHub: {e}
+	it=Impossibile eseguire curl per raggiungere GitHub: {e}
+Could not reach GitHub.
+	de=GitHub ist nicht erreichbar.
+	ru=Нет связи с GitHub.
+	it=Impossibile raggiungere GitHub.
+Could not reach GitHub ({}).
+	de=GitHub ist nicht erreichbar ({}).
+	ru=Нет связи с GitHub ({}).
+	it=Impossibile raggiungere GitHub ({}).
+Download failed: GitHub answered with error {code}.
+	de=Download fehlgeschlagen: GitHub hat mit Fehler {code} geantwortet.
+	ru=Загрузка не удалась: GitHub ответил ошибкой {code}.
+	it=Download non riuscito: GitHub ha risposto con l'errore {code}.
+Could not save the update: {e}
+	de=Das Update konnte nicht gespeichert werden: {e}
+	ru=Не удалось сохранить обновление: {e}
+	it=Impossibile salvare l'aggiornamento: {e}
+The download is incomplete ({len} of {} bytes). Try again.
+	de=Der Download ist unvollständig ({len} von {} Bytes). Versuchen Sie es erneut.
+	ru=Загрузка неполная ({len} из {} байт). Попробуйте ещё раз.
+	it=Il download è incompleto ({len} di {} byte). Riprova.
+Could not read the download: {e}
+	de=Der Download konnte nicht gelesen werden: {e}
+	ru=Не удалось прочитать загруженный файл: {e}
+	it=Impossibile leggere il download: {e}
+The download doesn't match the checksum GitHub lists for it. Try again.
+	de=Der Download passt nicht zur Prüfsumme, die GitHub dafür angibt. Versuchen Sie es erneut.
+	ru=Загруженный файл не совпадает с контрольной суммой на GitHub. Попробуйте ещё раз.
+	it=Il download non corrisponde al checksum indicato da GitHub. Riprova.
+Could not start CircleBack Setup: {e}
+	de=CircleBack Setup konnte nicht gestartet werden: {e}
+	ru=Не удалось запустить CircleBack Setup: {e}
+	it=Impossibile avviare CircleBack Setup: {e}
+Could not start pkexec: {e}
+	de=pkexec konnte nicht gestartet werden: {e}
+	ru=Не удалось запустить pkexec: {e}
+	it=Impossibile avviare pkexec: {e}
+Update cancelled: administrator approval was not given.
+	de=Update abgebrochen: Die Administratorfreigabe wurde nicht erteilt.
+	ru=Обновление отменено: разрешение администратора не дано.
+	it=Aggiornamento annullato: l'autorizzazione dell'amministratore non è stata data.
+Could not install the update: {}
+	de=Das Update konnte nicht installiert werden: {}
+	ru=Не удалось установить обновление: {}
+	it=Impossibile installare l'aggiornamento: {}
+part “{name}” of this split archive is missing
+	de=Teil „{name}“ dieses geteilten Archivs fehlt
+	ru=не хватает части «{name}» этого архива
+	it=manca la parte “{name}” di questo archivio diviso
+Nothing
+	de=Nichts
+	ru=Ничего
+	it=Niente
+{first} and {} more
+	de={first} und {} weitere
+	ru={first} и ещё {}
+	it={first} e altri {}

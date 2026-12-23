@@ -69,24 +69,24 @@ pub enum Op {
 
 impl Op {
     fn describe(&self) -> String {
-        let n = |k: usize| if k == 1 { "1 item".to_owned() } else { format!("{k} items") };
+        let n = count;
         match self {
             Op::Copy { sources, dest_dir } => {
-                format!("Copying {} to {}", n(sources.len()), fs::display_name(dest_dir))
+                trf!("Copying {} to {}", n(sources.len()), fs::display_name(dest_dir))
             }
             Op::Move { sources, dest_dir } => {
-                format!("Moving {} to {}", n(sources.len()), fs::display_name(dest_dir))
+                trf!("Moving {} to {}", n(sources.len()), fs::display_name(dest_dir))
             }
-            Op::Trash { paths } => format!("Moving {} to the {TRASH_NAME}", n(paths.len())),
-            Op::DeletePermanently { paths } => format!("Deleting {}", n(paths.len())),
-            Op::Rename { .. } => "Renaming".to_owned(),
-            Op::RenameMany { pairs } => format!("Renaming {}", n(pairs.len())),
-            Op::NewFolder { .. } => "Creating folder".to_owned(),
-            Op::NewFile { .. } => "Creating file".to_owned(),
-            Op::Compress { sources, .. } => format!("Compressing {}", n(sources.len())),
-            Op::Extract { archive, .. } => format!("Extracting {}", crate::archive::whole_name(archive)),
-            Op::Organize { steps, .. } => format!("Sorting {}", n(steps.len())),
-            Op::Undo(u) => format!("Undoing: {}", u.label),
+            Op::Trash { paths } => trf!("Moving {} to the {TRASH_NAME}", n(paths.len())),
+            Op::DeletePermanently { paths } => trf!("Deleting {}", n(paths.len())),
+            Op::Rename { .. } => tr!("Renaming").to_owned(),
+            Op::RenameMany { pairs } => trf!("Renaming {}", n(pairs.len())),
+            Op::NewFolder { .. } => tr!("Creating folder").to_owned(),
+            Op::NewFile { .. } => tr!("Creating file").to_owned(),
+            Op::Compress { sources, .. } => trf!("Compressing {}", n(sources.len())),
+            Op::Extract { archive, .. } => trf!("Extracting {}", crate::archive::whole_name(archive)),
+            Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
+            Op::Undo(u) => trf!("Undoing: {}", u.label),
         }
     }
 }
@@ -233,7 +233,7 @@ impl Ops {
                 for (id, op, ctrl) in op_rx {
                     let res = if ctrl.cancel.load(Ordering::Relaxed) {
                         OpResult {
-                            message: format!("{}: cancelled", op.describe()),
+                            message: trf!("{}: cancelled", op.describe()),
                             is_error: false,
                             select: None,
                             undo: None,
@@ -370,7 +370,7 @@ fn is_sharing(e: &std::io::Error) -> bool {
 fn in_use_error(apps: &[String]) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::ResourceBusy,
-        format!("it is open in {}. Close it there, then try again", apps.join(", ")),
+        trf!("it is open in {}. Close it there, then try again", apps.join(", ")),
     )
 }
 
@@ -528,7 +528,7 @@ impl<'a> Worker<'a> {
         }
         if let Admin::NotAsked = self.admin {
             let before = self.ctrl.progress.lock().map(|p| p.current.clone()).unwrap_or_default();
-            self.update(|p| p.current = "Waiting for administrator permission\u{2026}".into());
+            self.update(|p| p.current = tr!("Waiting for administrator permission\u{2026}").into());
             self.ctx.request_repaint();
             self.admin = match elevate::Helper::start() {
                 Ok(h) => Admin::Granted(h),
@@ -544,11 +544,11 @@ impl<'a> Worker<'a> {
             }),
             Admin::Refused(None) => Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "access is denied (it needs administrator permission, which was not given)",
+                tr!("access is denied (it needs administrator permission, which was not given)"),
             )),
             Admin::Refused(Some(why)) => Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                format!("access is denied, and asking for administrator permission failed: {why}"),
+                trf!("access is denied, and asking for administrator permission failed: {why}"),
             )),
             Admin::NotAsked => Err(e),
         }
@@ -588,7 +588,7 @@ impl<'a> Worker<'a> {
             .filter_map(|e| e.ok().map(|e| e.path()))
             .collect();
         let stem = crate::archive::stem(archive);
-        let stem = if stem.is_empty() { "Extracted".to_owned() } else { stem };
+        let stem = if stem.is_empty() { tr!("Extracted").to_owned() } else { stem };
         let mut made = Vec::new();
         let result = (|| {
             if here {
@@ -682,15 +682,15 @@ impl<'a> Worker<'a> {
                 let _ = (sources, dest_dir);
             }
             Op::Copy { sources, dest_dir } => {
-                undo_label = format!("copy of {}", count(sources.len()));
+                undo_label = trf!("copy of {}", count(sources.len()));
                 self.transfer(&sources, &dest_dir, false, &mut steps, &mut select, &mut errors);
             }
             Op::Move { sources, dest_dir } => {
-                undo_label = format!("move of {}", count(sources.len()));
+                undo_label = trf!("move of {}", count(sources.len()));
                 self.transfer(&sources, &dest_dir, true, &mut steps, &mut select, &mut errors);
             }
             Op::Trash { paths } => {
-                undo_label = format!("delete of {}", count(paths.len()));
+                undo_label = trf!("delete of {}", count(paths.len()));
                 self.update(|p| p.total_items = paths.len() as u64);
                 for chunk in paths.chunks(32) {
                     if self.checkpoint().is_err() {
@@ -746,9 +746,9 @@ impl<'a> Worker<'a> {
                 }
             }
             Op::Rename { from, to } => {
-                undo_label = format!("rename to {}", fs::display_name(&to));
+                undo_label = trf!("rename to {}", fs::display_name(&to));
                 if to.exists() && !same_ignoring_case(&from, &to) {
-                    errors.push(format!("{} already exists", to.display()));
+                    errors.push(trf!("{} already exists", to.display()));
                 } else {
                     match self.guarded(Cmd::Rename(&from, &to), || std::fs::rename(&from, &to)) {
                         Ok(()) => {
@@ -760,7 +760,7 @@ impl<'a> Worker<'a> {
                 }
             }
             Op::RenameMany { pairs } => {
-                undo_label = format!("rename of {}", count(pairs.len()));
+                undo_label = trf!("rename of {}", count(pairs.len()));
                 match rename_many(&pairs) {
                     Ok(()) => {
                         for (from, to) in &pairs {
@@ -772,7 +772,7 @@ impl<'a> Worker<'a> {
                 }
             }
             Op::NewFolder { path } => {
-                undo_label = format!("new folder {}", fs::display_name(&path));
+                undo_label = trf!("new folder {}", fs::display_name(&path));
                 match self.guarded(Cmd::MakeDir(&path), || std::fs::create_dir(&path)) {
                     Ok(()) => {
                         steps.push(UndoStep::Remove(path.clone()));
@@ -782,7 +782,7 @@ impl<'a> Worker<'a> {
                 }
             }
             Op::NewFile { path } => {
-                undo_label = format!("new file {}", fs::display_name(&path));
+                undo_label = trf!("new file {}", fs::display_name(&path));
                 let made = self.guarded(Cmd::MakeFile(&path), || {
                     std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(drop)
                 });
@@ -795,10 +795,10 @@ impl<'a> Worker<'a> {
                 }
             }
             Op::Compress { sources, dest } => {
-                undo_label = format!("compress to {}", fs::display_name(&dest));
+                undo_label = trf!("compress to {}", fs::display_name(&dest));
                 match self.compress(&sources, &dest) {
                     Ok(made) => {
-                        undo_label = format!("compress to {}", fs::display_name(&made));
+                        undo_label = trf!("compress to {}", fs::display_name(&made));
                         steps.push(UndoStep::Remove(made.clone()));
                         select = Some(made);
                     }
@@ -806,7 +806,7 @@ impl<'a> Worker<'a> {
                 }
             }
             Op::Extract { archive, parent, here } => {
-                undo_label = format!("extract of {}", fs::display_name(&archive));
+                undo_label = trf!("extract of {}", fs::display_name(&archive));
                 match self.extract(&archive, &parent, here) {
                     Ok(made) => {
                         select = made.first().cloned();
@@ -835,9 +835,9 @@ impl<'a> Worker<'a> {
             } else {
                 count(no_trash.len())
             };
-            let mut message = format!("{what} can't go to the {TRASH_NAME} on this drive");
+            let mut message = trf!("{what} can't go to the {TRASH_NAME} on this drive");
             if !errors.is_empty() {
-                message.push_str(&format!("; also: {}", list_errors(&errors)));
+                message.push_str(&trf!("; also: {}", list_errors(&errors)));
             }
             return OpResult {
                 message,
@@ -851,9 +851,9 @@ impl<'a> Worker<'a> {
         if errors.is_empty() {
             OpResult {
                 message: if self.replaced_running {
-                    format!("{summary}: done. Restart CircleBack to use the new version")
+                    trf!("{summary}: done. Restart CircleBack to use the new version")
                 } else {
-                    format!("{summary}: done")
+                    trf!("{summary}: done")
                 },
                 is_error: false,
                 select,
@@ -864,9 +864,9 @@ impl<'a> Worker<'a> {
         } else if cancelled && errors.len() == 1 {
             OpResult {
                 message: if undo.is_some() {
-                    format!("{summary}: cancelled (what was done can be undone)")
+                    trf!("{summary}: cancelled (what was done can be undone)")
                 } else {
-                    format!("{summary}: cancelled, nothing was changed")
+                    trf!("{summary}: cancelled, nothing was changed")
                 },
                 is_error: false,
                 select,
@@ -876,7 +876,7 @@ impl<'a> Worker<'a> {
             }
         } else {
             OpResult {
-                message: format!("{summary} failed: {}", list_errors(&errors)),
+                message: trf!("{summary} failed: {}", list_errors(&errors)),
                 is_error: true,
                 select,
                 undo,
@@ -925,23 +925,26 @@ impl<'a> Worker<'a> {
                 Err(e) => errors.push(format!("{}: {e}", fs::display_name(&s.src))),
             }
         }
-        let new = if auto { "new " } else { "" };
-        let files = |n: usize| format!("{n} {new}file{}", if n == 1 { "" } else { "s" });
-        let mut message = format!("Sorted {}", files(sorted));
+        let files = |n: usize| match (auto, n) {
+            (true, 1) => tr!("1 new file").to_owned(),
+            (true, n) => trf!("{n} new files"),
+            (false, n) => crate::i18n::files(n as u64),
+        };
+        let mut message = trf!("Sorted {}", files(sorted));
         if cancelled {
-            message.push_str(", then cancelled");
+            message.push_str(tr!(", then cancelled"));
         }
         if left > 0 {
-            message.push_str(&format!("; {left} in use or changed, left alone"));
+            message.push_str(&trf!("; {left} in use or changed, left alone"));
         }
         if !errors.is_empty() {
-            message.push_str(&format!("; {} failed: {}", errors.len(), list_errors(&errors)));
+            message.push_str(&trf!("; {} failed: {}", errors.len(), list_errors(&errors)));
         }
         OpResult {
             message,
             is_error: !errors.is_empty(),
             select: None,
-            undo: (sorted > 0).then(|| UndoEntry { label: format!("sorting of {}", files(sorted)), steps: undo }),
+            undo: (sorted > 0).then(|| UndoEntry { label: trf!("sorting of {}", files(sorted)), steps: undo }),
             no_trash: Vec::new(),
             auto,
         }
@@ -996,7 +999,7 @@ impl<'a> Worker<'a> {
                 continue; // moving into the same folder does nothing
             }
             if dest_dir.starts_with(s) {
-                errors.push(format!("{name}: cannot put a folder inside itself"));
+                errors.push(trf!("{name}: cannot put a folder inside itself"));
                 continue;
             }
             let mut dst = dest_dir.join(&name);
@@ -1049,7 +1052,7 @@ impl<'a> Worker<'a> {
                         steps.push(UndoStep::MoveBack { now: item.dst.clone(), was: s.clone() });
                         *select = Some(item.dst);
                     } else if let Err(e) = self.rename_item(&item.target, s) {
-                        errors.push(format!("{name}: it is now called {}: {e}", item.target.display()));
+                        errors.push(trf!("{name}: it is now called {}: {e}", item.target.display()));
                     }
                 }
                 Ok(false) => batch.add(item),
@@ -1085,7 +1088,7 @@ impl<'a> Worker<'a> {
             // needs administrator).
             let aside = elevate::aside_name(dst);
             if let Err(e) = self.guarded(Cmd::Rename(dst, &aside), || std::fs::rename(dst, &aside)) {
-                errors.push(format!("{name}: could not replace the running CircleBack: {e}"));
+                errors.push(trf!("{name}: could not replace the running CircleBack: {e}"));
                 return false;
             }
             if let Admin::Granted(h) = &mut self.admin {
@@ -1096,14 +1099,14 @@ impl<'a> Worker<'a> {
         } else {
             let r = self.guarded(Cmd::Trash(dst), || trash::delete(dst).map_err(elevate::trash_error));
             if let Err(e) = r {
-                errors.push(format!("{name}: could not replace: {e}"));
+                errors.push(trf!("{name}: could not replace: {e}"));
                 return false;
             }
             steps.push(UndoStep::Restore(dst.clone()));
         }
         let r = self.guarded(Cmd::Rename(&item.target, dst), || std::fs::rename(&item.target, dst));
         if let Err(e) = r {
-            errors.push(format!("{name}: could not replace: {e}"));
+            errors.push(trf!("{name}: could not replace: {e}"));
             return false;
         }
         true
@@ -1293,7 +1296,7 @@ impl<'a> Worker<'a> {
                     let what = if *p == item.src {
                         format!("{name}: {e}")
                     } else {
-                        format!("{name}: {} not copied: {}: {e}", count(failed.len()), fs::display_name(p))
+                        trf!("{name}: {} not copied: {}: {e}", count(failed.len()), fs::display_name(p))
                     };
                     errors.push(what);
                 }
@@ -1319,13 +1322,13 @@ impl<'a> Worker<'a> {
             } else {
                 match self.remove_originals(&tree) {
                     Ok(()) => steps.push(UndoStep::MoveBack { now: item.dst.clone(), was: item.src }),
-                    Err(e) => errors.push(format!("{name}: copied, but the original could not be removed: {e}")),
+                    Err(e) => errors.push(trf!("{name}: copied, but the original could not be removed: {e}")),
                 }
             }
             *select = Some(item.dst);
         }
         if full {
-            errors.push(format!("there is not enough space in {}", fs::display_name(dest_dir)));
+            errors.push(trf!("there is not enough space in {}", fs::display_name(dest_dir)));
         }
         if cancelled {
             errors.push(CANCELLED.into());
@@ -1347,7 +1350,7 @@ impl<'a> Worker<'a> {
             let r = if same {
                 self.guarded(Cmd::Remove(&f.src), || remove_original(&f.src, false))
             } else {
-                Err(std::io::Error::other("it changed during the move, so it was kept"))
+                Err(std::io::Error::other(tr!("it changed during the move, so it was kept")))
             };
             note(&f.src, r);
         }
@@ -1446,9 +1449,9 @@ fn remove_original(p: &Path, dir: bool) -> std::io::Result<()> {
 /// The errors of a job in one line, the first few of many.
 fn list_errors(errors: &[String]) -> String {
     const MOST: usize = 5;
-    let mut s = errors[..errors.len().min(MOST)].join("; ");
+    let mut s = errors[..errors.len().min(MOST)].join("; ").replace(CANCELLED, tr!("cancelled"));
     if errors.len() > MOST {
-        s.push_str(&format!("; and {} more", errors.len() - MOST));
+        s.push_str(&trf!("; and {} more", errors.len() - MOST));
     }
     s
 }
@@ -1456,7 +1459,7 @@ fn list_errors(errors: &[String]) -> String {
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 fn count(n: usize) -> String {
-    if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
+    crate::i18n::items(n)
 }
 
 fn remove_any(p: &Path) -> std::io::Result<()> {
@@ -1475,7 +1478,7 @@ fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     let sources: std::collections::HashSet<&PathBuf> = pairs.iter().map(|p| &p.0).collect();
     for (from, to) in pairs {
         if from != to && to.exists() && !sources.contains(to) && !same_ignoring_case(from, to) {
-            return Err(format!("{} already exists", to.display()));
+            return Err(trf!("{} already exists", to.display()));
         }
     }
     let stamp = std::process::id();
@@ -1568,7 +1571,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
                 tick(self, fs::display_name(was));
                 // Something else took the old name meanwhile: keep it.
                 if was.symlink_metadata().is_ok() && !same_ignoring_case(now, was) {
-                    errors.push(format!("{} already exists", was.display()));
+                    errors.push(trf!("{} already exists", was.display()));
                     continue;
                 }
                 if let Err(e) = self.move_one(now, was) {
@@ -1636,13 +1639,13 @@ fn restore_from_trash(paths: &[PathBuf]) -> Result<(), String> {
         if missing.is_empty() {
             Ok(())
         } else {
-            Err(format!("not in the Recycle Bin any more: {}", missing.join(", ")))
+            Err(trf!("not in the Recycle Bin any more: {}", missing.join(", ")))
         }
     }
     #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
     {
         let _ = paths;
-        Err("restoring from the trash is not supported here".into())
+        Err(tr!("restoring from the trash is not supported here").into())
     }
 }
 
@@ -1716,7 +1719,7 @@ impl Worker<'_> {
     fn compress(&self, sources: &[PathBuf], dest: &Path) -> std::io::Result<PathBuf> {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
-        let parent = dest.parent().ok_or_else(|| std::io::Error::other("no folder for the zip"))?;
+        let parent = dest.parent().ok_or_else(|| std::io::Error::other(tr!("no folder for the zip")))?;
         let name = fs::display_name(dest);
         self.update(|p| {
             p.scanning = true;
