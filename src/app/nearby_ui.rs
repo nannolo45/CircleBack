@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, Align2, Color32, FontId, Id, Key, Layout, Modifiers, Rect, RichText, Sense, Ui, vec2};
 
-use super::{Action, App, close_x, primary_button};
+use super::{Action, App, close_x, primary_button, thin_bar};
 use crate::fs;
 use crate::share::{Answer, Peer, Share, State, Transfer, View};
 use crate::theme::{self, Glyph, Palette, paint_glyph};
@@ -588,7 +588,8 @@ fn transfer_row(ui: &mut Ui, pal: &Palette, s: &Share, t: &Transfer, pin: Option
         let line = if note.is_empty() { line } else { format!("{line} \u{b7} {note}") };
         if matches!(st, State::Running | State::Reconnecting | State::Interrupted) {
             let f = if total > 0 { done as f32 / total as f32 } else { 0.0 };
-            ui.add(egui::ProgressBar::new(f).desired_height(6.0).fill(if st == State::Running { pal.accent } else { pal.faint }));
+            let w = ui.available_width();
+            thin_bar(ui, pal, f, w, if st == State::Running { pal.accent } else { pal.faint });
         }
         let color = if matches!(st, State::Failed(_)) { ui.visuals().error_fg_color } else { pal.muted };
         match pace {

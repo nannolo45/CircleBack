@@ -7319,13 +7319,7 @@ impl App {
                 } else {
                     format!("{:.0}%", frac * 100.0)
                 };
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .desired_width(w)
-                        .desired_height(14.0)
-                        .text(small(text, pal.text))
-                        .fill(if paused { pal.faint } else { pal.accent }),
-                );
+                labeled_bar(ui, &pal, frac, &text, w, if paused { pal.faint } else { pal.accent });
                 let mut info = String::new();
                 if let Some(t0) = p.started {
                     let secs = t0.elapsed().as_secs_f64();
@@ -11571,6 +11565,31 @@ fn sort_label(key: SortKey) -> String {
         SortKey::Size => "Size",
     };
     format!("Sort: {name}")
+}
+
+/// A progress bar whose empty part shows on every background (egui's own
+/// track is the panel's color in some designs).
+fn thin_bar(ui: &mut Ui, pal: &Palette, frac: f32, width: f32, fill: Color32) {
+    ui.scope(|ui| {
+        ui.visuals_mut().extreme_bg_color = pal.text.gamma_multiply(0.18);
+        ui.add(egui::ProgressBar::new(frac).desired_width(width).desired_height(6.0).fill(fill));
+    });
+}
+
+/// A progress bar with its text beside it. Never on the bar: no one color
+/// reads well on both the filled and the empty part.
+fn labeled_bar(ui: &mut Ui, pal: &Palette, frac: f32, text: &str, width: f32, fill: Color32) {
+    const TEXT_W: f32 = 62.0;
+    let gap = theme::SP_S;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        thin_bar(ui, pal, frac, (width - TEXT_W - gap).max(40.0), fill);
+        // A fixed width, so the bar doesn't move when the text changes.
+        ui.allocate_ui_with_layout(vec2(TEXT_W, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(TEXT_W);
+            ui.add(egui::Label::new(RichText::new(text).size(theme::TEXT_S).color(pal.text)).extend());
+        });
+    });
 }
 
 /// A compact button for rows and headings: small text, but always with room
