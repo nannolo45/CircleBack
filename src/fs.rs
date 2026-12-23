@@ -20,8 +20,18 @@ pub struct Entry {
     pub hidden: bool,
 }
 
-/// The virtual root. On Windows this is "This PC" (the list of drives),
-/// represented by an empty path. Elsewhere it is "/".
+/// The list of drives, a place of its own: the empty path. On Windows it is
+/// also the root above every drive.
+pub fn drives_dir() -> PathBuf {
+    PathBuf::new()
+}
+
+pub fn is_drives(p: &Path) -> bool {
+    p.as_os_str().is_empty()
+}
+
+/// The virtual root. On Windows this is the list of drives, represented by
+/// an empty path. Elsewhere it is "/".
 pub fn root() -> PathBuf {
     if cfg!(windows) {
         PathBuf::new()
@@ -37,7 +47,7 @@ pub fn is_root(p: &Path) -> bool {
 /// Display name for a directory (used in column headers and breadcrumbs).
 pub fn display_name(p: &Path) -> String {
     if p.as_os_str().is_empty() {
-        return "This PC".to_owned();
+        return "Drives".to_owned();
     }
     if let Some(name) = drive_name(p) {
         return name;
@@ -380,7 +390,16 @@ pub fn drives_signature() -> u64 {
         }
         (mask as u64) | ((ready as u64) << 32)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for m in crate::linux::mounts() {
+            m.path.hash(&mut h);
+        }
+        h.finish()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         0
     }
@@ -448,6 +467,17 @@ fn list_drives() -> Vec<Entry> {
                 });
             }
         }
+    }
+    #[cfg(target_os = "linux")]
+    for m in crate::linux::mounts() {
+        let name = if m.path == Path::new("/") { crate::linux::os_name() } else { display_name(&m.path) };
+        out.push(Entry {
+            name_lower: name.to_lowercase(),
+            name,
+            path: m.path,
+            is_dir: true,
+            ..Entry::default()
+        });
     }
     out
 }

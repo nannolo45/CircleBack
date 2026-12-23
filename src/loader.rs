@@ -75,10 +75,10 @@ impl Loader {
 
         let (dirty_tx, dirty_rx) = unbounded::<PathBuf>();
 
-        // Windows doesn't send file-system events for "This PC": watch for
+        // There are no file-system events for the list of drives: watch for
         // drives and memory cards coming and going, and reload the drive
         // list (and folders that failed to load) when they do.
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "linux")) {
             let dirty_tx = dirty_tx.clone();
             let ctx = ctx.clone();
             let _ = std::thread::Builder::new().name("drive-watch".into()).spawn(move || {
@@ -89,7 +89,7 @@ impl Loader {
                     if now != last {
                         last = now;
                         fs::forget_drive_names();
-                        if dirty_tx.send(fs::root()).is_err() {
+                        if dirty_tx.send(fs::drives_dir()).is_err() {
                             break;
                         }
                         ctx.request_repaint();
@@ -220,7 +220,7 @@ impl Loader {
         }
         // Drives changed (a card was put in, say): folders that could not be
         // read get another go.
-        if dirty.contains(&fs::root()) {
+        if dirty.contains(&fs::drives_dir()) {
             let failed: Vec<PathBuf> = self.cache.iter().filter(|(_, l)| l.error.is_some()).map(|(p, _)| p.clone()).collect();
             for p in failed {
                 self.retry(&p);
@@ -236,7 +236,7 @@ impl Loader {
     }
 
     fn watch(&mut self, path: &Path) {
-        if fs::is_root(path) && cfg!(windows) {
+        if fs::is_drives(path) {
             return;
         }
         if self.watched.contains(path) {

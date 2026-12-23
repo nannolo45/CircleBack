@@ -33,6 +33,7 @@ mod extract_ui;
 mod rules_ui;
 mod nearby_ui;
 mod search_list_ui;
+mod drives_ui;
 
 /// A drive's sidebar name: "Fedora Linux" for / on Linux.
 fn platform_drive_name(d: &Path) -> String {
@@ -449,12 +450,16 @@ struct ViewCache {
     generation: u64,
     filter: String,
     show_hidden: bool,
-    sort: Sort,
+    /// None: as listed.
+    sort: Option<Sort>,
     indices: Arc<Vec<usize>>,
 }
 
 struct Column {
     dir: PathBuf,
+    /// The list of drives as cards with their free space (see `drives_ui`),
+    /// rather than in the layout picked for folders.
+    overview: bool,
     selected: Option<PathBuf>,
     sel_hint: Option<usize>,
     /// Multi-selection. Empty means "just `selected`"; otherwise it holds
@@ -482,6 +487,7 @@ impl Column {
     fn new(dir: PathBuf) -> Self {
         Self {
             dir,
+            overview: false,
             selected: None,
             sel_hint: None,
             marked: HashSet::new(),
@@ -1452,7 +1458,7 @@ impl App {
         let start = persisted
             .last_dir
             .clone()
-            .filter(|p| p.is_dir())
+            .filter(|p| p.is_dir() || fs::is_drives(p))
             .or_else(|| home.clone())
             .unwrap_or_else(fs::root);
 
@@ -1646,7 +1652,7 @@ impl App {
         let last_tabs: Vec<PathBuf> = persisted
             .last_tabs
             .iter()
-            .filter(|d| d.is_dir())
+            .filter(|d| d.is_dir() || fs::is_drives(d))
             .cloned()
             .collect();
         if last_tabs.len() > 1 {
@@ -1659,7 +1665,7 @@ impl App {
         if persisted.split {
             let dir = persisted
                 .split_dir
-                .filter(|d| d.is_dir())
+                .filter(|d| d.is_dir() || fs::is_drives(d))
                 .unwrap_or_else(|| app.current_dir());
             app.open_split(&dir);
         }
@@ -1859,7 +1865,7 @@ impl App {
         if c.marked.len() <= 1 {
             c.marked.clear();
             if let Some(p) = c.selected.clone() {
-                if p.is_dir() && self.columns.len() == col + 1 {
+                if !c.overview && p.is_dir() && self.columns.len() == col + 1 {
                     self.columns.push(Column::new(p));
                 }
             }
@@ -1876,6 +1882,10 @@ impl App {
     fn navigate(&mut self, dir: &Path, record: bool) {
         let cur = self.current_dir();
         if cur == dir {
+            // The drives in the layout for folders: back to the overview.
+            if fs::is_drives(dir) && !self.at_overview() {
+                self.set_chain(dir);
+            }
             return;
         }
         if record {
@@ -1885,8 +1895,15 @@ impl App {
         self.set_chain(dir);
     }
 
+    /// The drives overview is in front.
+    fn at_overview(&self) -> bool {
+        self.columns[self.active].overview
+    }
+
     fn select(&mut self, col: usize, path: PathBuf, is_dir: bool) {
         self.active = col;
+        // The overview has no next column to show a folder in.
+        let is_dir = is_dir && !self.columns[col].overview;
         let c = &mut self.columns[col];
         c.anchor = Some(path.clone());
         if !c.marked.is_empty() {
@@ -1967,7 +1984,10 @@ impl App {
     }
 
     fn activate(&mut self, col: usize, path: PathBuf, is_dir: bool) {
-        if is_dir {
+        if is_dir && self.columns[col].overview {
+            self.active = col;
+            self.navigate(&path, true);
+        } else if is_dir {
             self.select(col, path, true);
             if self.view != ViewMode::Columns {
                 self.back.push(self.columns[col].dir.clone());
@@ -2020,6 +2040,9 @@ impl App {
             self.columns.truncate(self.active + 1);
             self.columns[self.active].scroll_to_sel = true;
             self.scroll_columns_to_active = true;
+            if self.view != ViewMode::Columns && fs::is_drives(&self.columns[self.active].dir) {
+                self.columns[self.active].overview = true;
+            }
         }
     }
 
@@ -2057,7 +2080,10 @@ impl App {
 
     fn column_view(&mut self, i: usize) -> Option<ColView> {
         let show_hidden = self.show_hidden;
-        let sort = self.sort_for(&self.columns[i].dir);
+        // Drives stay in the order of their letters, unless sorted by hand.
+        let dir = &self.columns[i].dir;
+        let as_listed = fs::is_drives(dir) && !self.folder_sorts.iter().any(|(p, _)| p == dir);
+        let sort = (!as_listed).then(|| self.sort_for(dir));
         let col = &mut self.columns[i];
         let listing = self.loader.get(&col.dir)?;
         let generation = listing.generation;
@@ -2074,7 +2100,9 @@ impl App {
                 .filter(|(_, e)| (show_hidden || !e.hidden) && (f.is_empty() || f.matches(e)))
                 .map(|(k, _)| k)
                 .collect();
-            sort_indices(&entries, &mut indices, sort);
+            if let Some(sort) = sort {
+                sort_indices(&entries, &mut indices, sort);
+            }
             col.cache = Some(ViewCache {
                 generation,
                 filter: col.filter.clone(),
@@ -2176,7 +2204,7 @@ impl App {
     }
 
     fn page_rows(&self) -> usize {
-        if self.view == ViewMode::Grid {
+        if self.view == ViewMode::Grid || self.at_overview() {
             return (self.grid_rows.saturating_sub(1).max(1)) * self.grid_cols.max(1);
         }
         ((self.columns[self.active].last_view_h / self.row_h) as usize)
@@ -2323,6 +2351,7 @@ impl App {
                 }
             }
             Action::OpenTerminal(dir) => {
+                let dir = if fs::is_drives(&dir) { home_dir().unwrap_or(dir) } else { dir };
                 if let Err(e) = shell::open_terminal(&dir) {
                     self.status = Some((format!("Could not open a terminal: {e}"), true));
                 }
@@ -2330,7 +2359,7 @@ impl App {
             Action::Compress => {
                 let sources = self.selection();
                 let dir = self.current_dir();
-                if sources.is_empty() || fs::is_root(&dir) && cfg!(windows) {
+                if sources.is_empty() || fs::is_drives(&dir) {
                     return;
                 }
                 let base = if sources.len() == 1 {
@@ -2352,7 +2381,7 @@ impl App {
             Action::CloseNearby => self.nearby_close(),
             Action::SendNearby => {
                 let dir = self.current_dir();
-                let mut sel = if fs::is_root(&dir) && cfg!(windows) { Vec::new() } else { self.selection() };
+                let mut sel = if fs::is_drives(&dir) { Vec::new() } else { self.selection() };
                 // Inside a folder with nothing selected: the folder itself.
                 if sel.is_empty() && self.active > 0 && dir.file_name().is_some() {
                     sel = vec![dir];
@@ -2379,7 +2408,7 @@ impl App {
                 self.extract(archives, here);
             }
             Action::NewTextFile(dir) => {
-                if !(fs::is_root(&dir) && cfg!(windows)) {
+                if !fs::is_drives(&dir) {
                     let path = fs::unique_dest(&dir, "New Text Document.txt");
                     self.ops.submit(Op::NewFile { path });
                 }
@@ -2618,6 +2647,7 @@ impl App {
             Action::Refresh => {
                 self.loader.refresh_all();
                 self.counts.clear();
+                self.drives.expire();
                 self.status = Some(("Refreshed".to_owned(), false));
             }
             Action::ColumnWidth(d) => {
@@ -2670,6 +2700,7 @@ impl App {
             Action::ToggleListThumbs => self.list_thumbs = !self.list_thumbs,
             Action::SetView(v) => {
                 self.view = v;
+                self.columns[self.active].overview = false;
                 self.scroll_columns_to_active = true;
                 self.columns[self.active].scroll_to_sel = true;
             }
@@ -2738,7 +2769,7 @@ impl App {
                 });
             }
             Action::Paste(dir) => {
-                if fs::is_root(&dir) && cfg!(windows) {
+                if fs::is_drives(&dir) {
                     return;
                 }
                 // Files copied in Explorer since our last Copy/Cut win;
@@ -2837,7 +2868,7 @@ impl App {
                 }
             }
             Action::NewFolder(dir) => {
-                if !(fs::is_root(&dir) && cfg!(windows)) {
+                if !fs::is_drives(&dir) {
                     self.dialog = Some(Dialog::NewFolder {
                         dir,
                         name: "New folder".to_owned(),
@@ -2885,7 +2916,7 @@ impl App {
                 }
                 if paths.is_empty()
                     || fs::is_root(&self.current_dir())
-                    || (fs::is_root(&dest) && cfg!(windows))
+                    || fs::is_drives(&dest)
                 {
                     return;
                 }
@@ -3486,6 +3517,8 @@ impl App {
             let search_label = searching.map(|s| s.title.clone().unwrap_or_else(|| format!("“{}”", s.query)));
             if search_label.is_some() {
                 paint_glyph(&painter, icon, Glyph::Search, pal.accent);
+            } else if fs::is_drives(&dir) {
+                paint_glyph(&painter, icon, Glyph::Drive, pal.accent);
             } else {
                 let (fc, fe) = self.folder_look(&dir);
                 theme::paint_folder(&painter, icon, fc, fe, false);
@@ -3654,7 +3687,7 @@ impl App {
             .chain(self.col_zones.iter())
             .find(|(r, _)| r.contains(pos))
             .map(|(_, p)| p.clone())
-            .filter(|p| !(cfg!(windows) && fs::is_root(p)))
+            .filter(|p| !fs::is_drives(p))
     }
 
     /// Pointer position for drag and drop. During a native drag Windows does
@@ -4315,6 +4348,7 @@ impl App {
                     C::ColumnsView => Action::SetView(ViewMode::Columns),
                     C::DetailsView => Action::SetView(ViewMode::Details),
                     C::GridView => Action::SetView(ViewMode::Grid),
+                    C::Drives => Action::Navigate(fs::drives_dir()),
                     C::TogglePreview => Action::TogglePreview,
                     C::InfoPanel => Action::ToggleInfo,
                     C::Terminal => Action::ToggleTerminal,
@@ -4398,7 +4432,7 @@ impl App {
 
         let page = self.page_rows();
         // Thumbnails layout: Up/Down move a whole row, Left/Right one tile.
-        let grid = self.view == ViewMode::Grid && self.search.is_none();
+        let grid = (self.view == ViewMode::Grid || self.at_overview()) && self.search.is_none();
         let gcols = if grid { self.grid_cols.max(1) as isize } else { 1 };
         let row_start = !grid
             || self
@@ -4601,7 +4635,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 2.0;
             let km = self.keymap.clone();
             let dir = self.current_dir();
-            let at_root = fs::is_root(&dir) && cfg!(windows);
+            let at_root = fs::is_drives(&dir);
             let has_sel = self.columns[self.active].selected.is_some() && !at_root;
             let can_paste = !at_root && self.can_paste();
             let single = |i: ToolItem| matches!(i, ToolItem::Path | ToolItem::Search | ToolItem::Sort | ToolItem::Views);
@@ -4709,7 +4743,7 @@ impl App {
                                     (Glyph::Details, ViewMode::Details, keymap::Command::DetailsView),
                                     (Glyph::Grid, ViewMode::Grid, keymap::Command::GridView),
                                 ] {
-                                    let on = self.view == v;
+                                    let on = self.view == v && !self.at_overview();
                                     let r = small_toggle(ui, &pal, g, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
                                     self.ring_reg(Zone::Top, r.rect, Action::SetView(v));
                                     if r.clicked() {
@@ -4781,7 +4815,10 @@ impl App {
             Some((n, rest)) => (n.clone(), rest.to_vec()),
             None => (dir.to_string_lossy().into_owned(), Vec::new()),
         };
-        let crumbs = if parents.is_empty() {
+        let name = if fs::is_drives(&dir) { fs::display_name(&dir) } else { name };
+        let crumbs = if fs::is_drives(&dir) {
+            "This computer".to_owned()
+        } else if parents.is_empty() {
             "/".to_owned()
         } else {
             format!("{} /", parents.join(" / "))
@@ -4798,7 +4835,7 @@ impl App {
         let pal = self.pal;
         let km = self.keymap.clone();
         let dir = self.current_dir();
-        let at_root = fs::is_root(&dir) && cfg!(windows);
+        let at_root = fs::is_drives(&dir);
         let sel = self.selection();
         let n = if at_root { 0 } else { sel.len() };
         let can_paste = !at_root && self.can_paste();
@@ -5280,7 +5317,7 @@ impl App {
                     _ => text.trim().to_owned(),
                 };
                 let p = fs::typed_path(&typed);
-                if p.is_dir() || fs::is_unc_server(&p) || (cfg!(windows) && typed.is_empty()) {
+                if p.is_dir() || fs::is_unc_server(&p) || typed.is_empty() {
                     self.actions.push(Action::Navigate(p));
                 } else if p.is_file() {
                     if let Some(par) = p.parent() {
@@ -5637,6 +5674,16 @@ impl App {
                 if r.clicked() {
                     self.actions.push(Action::ShowStarred);
                 }
+                let all = fs::drives_dir();
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Drive), "Drives", "", cur == all && showing.is_none())
+                    .on_hover_text(format!("All drives and their free space ({})", self.keymap.label(keymap::Command::Drives)));
+                self.side_register(&r, SideTarget::Dir(all.clone(), false), "Drives");
+                if r.clicked() {
+                    self.actions.push(Action::Navigate(all.clone()));
+                }
+                if r.middle_clicked() {
+                    self.actions.push(Action::NewTab(all));
+                }
 
                 if self.section(ui, "Favorites") {
                     let places: Vec<(String, PathBuf)> = self
@@ -5750,15 +5797,14 @@ impl App {
                             .unwrap_or_default();
                         let on = cur == d;
                         let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Drive), &name, &meta, on);
-                        if let Some(i) = info.filter(|i| i.total > 0) {
-                            let used = 1.0 - i.free as f32 / i.total as f32;
+                        if let Some((i, used)) = info.and_then(|i| i.used().map(|u| (i, u))) {
                             let bar = Rect::from_min_size(
                                 egui::pos2(r.rect.left() + 36.0, r.rect.bottom() - 3.0),
                                 vec2(r.rect.width() - 44.0, 3.0),
                             );
-                            ui.painter().rect_filled(bar, 1.5, pal.border);
-                            let fill = if used > 0.9 {
-                                Color32::from_rgb(0xe0, 0x5d, 0x44)
+                            ui.painter().rect_filled(bar, 1.5, pal.text.gamma_multiply(0.18));
+                            let fill = if i.nearly_full() {
+                                drives_ui::FULL
                             } else {
                                 pal.faint
                             };
@@ -5798,7 +5844,7 @@ impl App {
             v.push(PaletteItem { group, label, keys, acts });
         };
         let dir = self.current_dir();
-        let at_root = fs::is_root(&dir) && cfg!(windows);
+        let at_root = fs::is_drives(&dir);
         let sel = self.focused_entry();
         let nsel = self.selection().len();
 
@@ -5853,7 +5899,7 @@ impl App {
                 add("Folder", "Paste".into(), "Ctrl+V".into(), vec![Action::Paste(dir.clone())]);
             }
             add("Folder", "New folder".into(), k(C::NewFolder), vec![Action::NewFolder(dir.clone())]);
-            if !(cfg!(windows) && fs::is_root(&dir)) {
+            if !fs::is_drives(&dir) {
                 add("Folder", format!("Open this folder in {SYSTEM_FM}"), String::new(), vec![Action::OpenInExplorer(dir.clone())]);
             }
             add("Folder", "New text document".into(), String::new(), vec![Action::NewTextFile(dir.clone())]);
@@ -5948,6 +5994,7 @@ impl App {
             add("Saved view", format!("Open view {}", view.name), String::new(), vec![Action::ApplyView(i)]);
         }
         add("Saved view", "Save current view…".into(), String::new(), vec![Action::SaveViewDialog]);
+        add("Go to", "Drives: free space on all drives".into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
         add("Go to", "Back".into(), k(C::Back), vec![Action::Back]);
         add("Go to", "Forward".into(), k(C::Forward), vec![Action::Forward]);
         add("Go to", "Parent folder".into(), k(C::Up), vec![Action::Up]);
@@ -7589,6 +7636,7 @@ impl App {
                 self.sorted_badge(ui);
                 ui.label(small(
                     match self.view {
+                        _ if self.at_overview() => "Drives",
                         ViewMode::Columns => "Columns",
                         ViewMode::Details => "Details",
                         ViewMode::Grid => "Thumbnails",
@@ -8108,7 +8156,7 @@ impl App {
             });
             return;
         };
-        let at_drives = cfg!(windows) && fs::is_root(&self.columns[a].dir);
+        let at_drives = fs::is_drives(&self.columns[a].dir);
         self.preview_entry(ui, e, at_drives);
     }
 
@@ -8284,6 +8332,10 @@ impl App {
     fn pane_view(&mut self, ui: &mut Ui) {
         if self.search.is_some() && self.drawing_focused {
             self.search_view(ui);
+            return;
+        }
+        if self.at_overview() {
+            self.drives_view(ui);
             return;
         }
         if self.view != ViewMode::Grid && ui.rect_contains_pointer(ui.max_rect()) {
@@ -9091,7 +9143,7 @@ impl App {
             self.row_zones.push((zone, e.path.clone()));
             self.spring_zones.push((zone, self.spring_folder(col, &e.path)));
         }
-        let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
+        let is_drive = fs::is_drives(&self.columns[col].dir);
         let custom = e.is_dir && !is_drive && self.custom_folder(&e.path);
         let native_icon = if custom {
             None
@@ -9155,7 +9207,7 @@ impl App {
             color = color.gamma_multiply(0.5);
         }
         let kind = if e.is_dir {
-            if cfg!(windows) && fs::is_root(&self.columns[col].dir) {
+            if fs::is_drives(&self.columns[col].dir) {
                 IconKind::Drive
             } else {
                 IconKind::Folder
@@ -9326,7 +9378,7 @@ impl App {
     fn item_menu(&mut self, ui: &mut Ui, col: usize, path: &Path, is_dir: bool) {
         menu_look(ui);
         let dir = self.columns[col].dir.clone();
-        let at_root = fs::is_root(&dir) && cfg!(windows);
+        let at_root = fs::is_drives(&dir);
         if shell::NATIVE {
             if ui
                 .button("Show more options (Windows menu)")
@@ -9586,7 +9638,7 @@ impl App {
                     } else if ui.button("Try again").clicked() {
                         self.actions.push(Action::RetryDir(dir.to_path_buf()));
                     }
-                    if !(cfg!(windows) && fs::is_root(dir))
+                    if !fs::is_drives(dir)
                         && ui.button(format!("Open in {SYSTEM_FM}")).on_hover_text("Look at this folder with the system's own file manager").clicked()
                     {
                         self.actions.push(Action::OpenInExplorer(dir.to_path_buf()));
@@ -9598,7 +9650,7 @@ impl App {
 
     fn background_menu(&mut self, ui: &mut Ui, dir: &Path) {
         menu_look(ui);
-        let at_root = fs::is_root(dir) && cfg!(windows);
+        let at_root = fs::is_drives(dir);
         if ui
             .add_enabled(self.can_paste() && !at_root, egui::Button::new("Paste"))
             .clicked()
@@ -10048,7 +10100,7 @@ impl App {
             painter.rect_filled(r.expand(1.0), 2.0, pal.border);
             painter.image(tex, r, uv, tint);
         } else {
-            let is_drive = cfg!(windows) && fs::is_root(&self.columns[col].dir);
+            let is_drive = fs::is_drives(&self.columns[col].dir);
             let icon = Rect::from_center_size(pic.center(), Vec2::splat((size * 0.55).min(96.0)));
             if e.is_dir && !is_drive {
                 let (c, g) = self.folder_look(&e.path);
@@ -11384,6 +11436,7 @@ fn chain_columns(dir: &Path) -> Vec<Column> {
     }
     if let Some(last) = cols.last_mut() {
         last.select_first = true;
+        last.overview = fs::is_drives(dir);
     }
     cols
 }
@@ -12170,9 +12223,7 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let p = Persisted {
-            last_dir: self
-                .pane_dir(0)
-                .filter(|d| !d.as_os_str().is_empty()),
+            last_dir: self.pane_dir(0),
             view: self.view,
             show_hidden: self.show_hidden,
             sort: self.sort,

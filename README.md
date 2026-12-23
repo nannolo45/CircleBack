@@ -39,6 +39,7 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | Type letters | Filter the current folder (Esc clears) |
 | Ctrl+F | The path box becomes the search box: filters as you type, **Enter searches all subfolders**; type **/** for a path, **>** for a command |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | Columns / Details / Thumbnails view |
+| Ctrl+4 | Drives: all drives and their free space |
 | Ctrl+wheel, Ctrl+Plus / Minus | Bigger pictures: thumbnail size, or row height in Columns/Details |
 | Space | Full-screen preview (images, PDFs, text); ↑ ↓ flip through files |
 | Ctrl+Shift+F | Search everywhere: big search bar with live results and filter chips |

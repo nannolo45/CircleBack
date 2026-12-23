@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.42
+- New Drives page, like "This PC" in Windows: every drive as a card with its kind, how full it is and the space left. Open it from the sidebar or with Ctrl+4
+- Drives that are nearly full are shown in red, and a slow network drive no longer holds up the numbers of the others
+- Linux: USB sticks and cards that come and go show up by themselves
+
 ## 0.17.41
 - The percentage of a copy, and of the search list in Settings, stands beside its bar instead of on it, so you can read it in every design and color
 - The empty part of progress bars is visible in every design

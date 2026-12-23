@@ -31,6 +31,7 @@ pub enum Command {
     ColumnsView,
     DetailsView,
     GridView,
+    Drives,
     TogglePreview,
     InfoPanel,
     Terminal,
@@ -68,7 +69,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 57] = [
+    pub const ALL: [Command; 58] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -92,6 +93,7 @@ impl Command {
         Command::ColumnsView,
         Command::DetailsView,
         Command::GridView,
+        Command::Drives,
         Command::TogglePreview,
         Command::InfoPanel,
         Command::Terminal,
@@ -153,6 +155,7 @@ impl Command {
             Command::ColumnsView => "Columns layout",
             Command::DetailsView => "Details layout",
             Command::GridView => "Thumbnails layout",
+            Command::Drives => "Drives: all drives and their free space",
             Command::TogglePreview => "Preview pane on/off",
             Command::InfoPanel => "Info panel: photo and audio details",
             Command::Terminal => "Terminal panel (follows the folder)",
@@ -263,6 +266,7 @@ impl Command {
             Command::ColumnsView => vec![c(K::Num1)],
             Command::DetailsView => vec![c(K::Num2)],
             Command::GridView => vec![c(K::Num3)],
+            Command::Drives => vec![c(K::Num4)],
             Command::TogglePreview => vec![a(K::P)],
             Command::InfoPanel => vec![n(K::F11)],
             Command::Terminal => vec![n(K::F4)],
