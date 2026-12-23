@@ -1,7 +1,7 @@
 //! Small facts fetched in the background: how many items a folder holds
 //! (shown next to folders in the columns) and drive labels / free space.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -78,62 +78,113 @@ impl Counts {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DriveKind {
+    #[default]
+    Local,
+    /// USB sticks and memory cards (USB hard drives count as local on Windows).
+    Removable,
+    Network,
+    Disc,
+}
+
+impl DriveKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            DriveKind::Local => "Local disk",
+            DriveKind::Removable => "Removable drive",
+            DriveKind::Network => "Network drive",
+            DriveKind::Disc => "CD or DVD",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Drive {
-    #[allow(dead_code)]
-    pub label: String,
+    pub kind: DriveKind,
+    /// The file system: "NTFS", "exFAT", "btrfs"; empty when not known.
+    pub format: String,
     pub free: u64,
     pub total: u64,
 }
 
-/// Drive labels and free space, refreshed every few seconds off the UI thread
-/// (a sleeping disk or a network drive can take a while to answer).
+impl Drive {
+    /// How full it is, 0 to 1. None when the size is not known.
+    pub fn used(&self) -> Option<f32> {
+        (self.total > 0).then(|| (1.0 - self.free as f64 / self.total as f64).clamp(0.0, 1.0) as f32)
+    }
+
+    /// Little room left: shown in red.
+    pub fn nearly_full(&self) -> bool {
+        self.used().is_some_and(|u| u > 0.9)
+    }
+}
+
+/// How long the numbers of a drive stay fresh.
+pub const DRIVE_TTL: Duration = Duration::from_secs(10);
+
+/// Kind and free space of drives, refreshed every few seconds off the UI
+/// thread. Each drive is asked on its own, so a sleeping disk or a network
+/// drive that takes a while to answer doesn't hold up the others.
 pub struct Drives {
-    info: HashMap<PathBuf, Drive>,
-    asked: Option<Instant>,
-    rx: Option<Receiver<HashMap<PathBuf, Drive>>>,
+    info: HashMap<PathBuf, Option<Drive>>,
+    /// When each drive was last asked.
+    asked: HashMap<PathBuf, Instant>,
+    /// Asked, and no answer yet.
+    waiting: HashSet<PathBuf>,
+    tx: Sender<(PathBuf, Option<Drive>)>,
+    rx: Receiver<(PathBuf, Option<Drive>)>,
     ctx: egui::Context,
 }
 
 impl Drives {
     pub fn new(ctx: egui::Context) -> Self {
+        let (tx, rx) = unbounded();
         Self {
             info: HashMap::new(),
-            asked: None,
-            rx: None,
+            asked: HashMap::new(),
+            waiting: HashSet::new(),
+            tx,
+            rx,
             ctx,
         }
     }
 
-    /// Ask for fresh numbers for `roots` if the last ones are older than 10 s.
+    /// Ask for fresh numbers for those of `roots` whose last ones are old.
     pub fn refresh(&mut self, roots: &[PathBuf]) {
-        if let Some(rx) = &self.rx {
-            if let Ok(m) = rx.try_recv() {
-                self.info = m;
-                self.rx = None;
+        while let Ok((r, d)) = self.rx.try_recv() {
+            self.waiting.remove(&r);
+            self.info.insert(r, d);
+        }
+        for r in roots {
+            if self.waiting.contains(r) || self.asked.get(r).is_some_and(|t| t.elapsed() < DRIVE_TTL) {
+                continue;
             }
-            return;
+            self.asked.insert(r.clone(), Instant::now());
+            let (tx, ctx, root) = (self.tx.clone(), self.ctx.clone(), r.clone());
+            let started = std::thread::Builder::new().name("drive-info".into()).spawn(move || {
+                let d = query(&root);
+                let _ = tx.send((root, d));
+                ctx.request_repaint();
+            });
+            if started.is_ok() {
+                self.waiting.insert(r.clone());
+            }
         }
-        if self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) || roots.is_empty() {
-            return;
-        }
-        self.asked = Some(Instant::now());
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        let roots = roots.to_vec();
-        let ctx = self.ctx.clone();
-        std::thread::spawn(move || {
-            let m: HashMap<PathBuf, Drive> = roots
-                .into_iter()
-                .filter_map(|r| query(&r).map(|d| (r, d)))
-                .collect();
-            let _ = tx.send(m);
-            ctx.request_repaint();
-        });
-        self.rx = Some(rx);
+    }
+
+    /// Ask again at the next `refresh`, however fresh the numbers are.
+    pub fn expire(&mut self) {
+        self.asked.clear();
     }
 
     pub fn get(&self, root: &Path) -> Option<&Drive> {
-        self.info.get(root)
+        self.info.get(root)?.as_ref()
+    }
+
+    /// The drive has answered, even if only that it can't say.
+    pub fn answered(&self, root: &Path) -> bool {
+        self.info.contains_key(root)
     }
 
     /// The drive (volume root) that holds `p`.
@@ -145,7 +196,7 @@ impl Drives {
 #[cfg(windows)]
 fn query(root: &Path) -> Option<Drive> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW};
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW};
     use windows::core::PCWSTR;
     let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
     let (mut free, mut total) = (0u64, 0u64);
@@ -154,34 +205,44 @@ fn query(root: &Path) -> Option<Drive> {
             .ok()?;
     }
     let mut name = [0u16; 261];
-    let label = unsafe {
-        GetVolumeInformationW(
-            PCWSTR(wide.as_ptr()),
-            Some(&mut name),
-            None,
-            None,
-            None,
-            None,
-        )
-    }
-    .ok()
-    .map(|_| {
-        let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-        String::from_utf16_lossy(&name[..n])
-    })
-    .unwrap_or_default();
-    Some(Drive { label, free, total })
+    let format = unsafe { GetVolumeInformationW(PCWSTR(wide.as_ptr()), None, None, None, None, Some(&mut name)) }
+        .ok()
+        .map(|_| {
+            let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            String::from_utf16_lossy(&name[..n])
+        })
+        .unwrap_or_default();
+    // DRIVE_REMOVABLE 2, REMOTE 4, CDROM 5
+    let kind = match unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) } {
+        2 => DriveKind::Removable,
+        4 => DriveKind::Network,
+        5 => DriveKind::Disc,
+        _ => DriveKind::Local,
+    };
+    Some(Drive { kind, format, free, total })
 }
 
 #[cfg(target_os = "linux")]
 fn query(root: &Path) -> Option<Drive> {
     let (free, total) = crate::linux::disk_space(root)?;
-    let label = if root == Path::new("/") {
-        crate::linux::os_name()
+    let format = crate::linux::mounts().into_iter().find(|m| m.path == root).map(|m| m.fstype).unwrap_or_default();
+    let kind = linux_kind(root, &format);
+    Some(Drive { kind, format, free, total })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_kind(root: &Path, format: &str) -> DriveKind {
+    if matches!(format, "cifs" | "smb3" | "nfs" | "nfs4" | "9p" | "fuse.sshfs" | "fuse.rclone" | "davfs" | "fuse.davfs2")
+        || root.starts_with("/run/user")
+    {
+        DriveKind::Network
+    } else if matches!(format, "iso9660" | "udf") {
+        DriveKind::Disc
+    } else if crate::linux::is_removable_mount(root) {
+        DriveKind::Removable
     } else {
-        String::new()
-    };
-    Some(Drive { label, free, total })
+        DriveKind::Local
+    }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -196,9 +257,56 @@ fn query(root: &Path) -> Option<Drive> {
     let cols: Vec<&str> = text.lines().nth(1)?.split_whitespace().collect();
     let total = cols.get(1)?.parse::<u64>().ok()? * 1024;
     let free = cols.get(3)?.parse::<u64>().ok()? * 1024;
-    Some(Drive {
-        label: String::new(),
-        free,
-        total,
-    })
+    Some(Drive { free, total, ..Drive::default() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_full_a_drive_is() {
+        let d = |free, total| Drive { free, total, ..Drive::default() };
+        assert_eq!(d(25, 100).used(), Some(0.75));
+        assert!(!d(25, 100).nearly_full());
+        assert!(d(5, 100).nearly_full());
+        // Unknown size, and a quota that reports more free than total.
+        assert_eq!(d(0, 0).used(), None);
+        assert!(!d(0, 0).nearly_full());
+        assert_eq!(d(200, 100).used(), Some(0.0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kinds_on_linux() {
+        for (root, format, kind) in [
+            ("/", "btrfs", DriveKind::Local),
+            ("/run/media/tom/CARD", "exfat", DriveKind::Removable),
+            ("/run/media/tom/DISC", "iso9660", DriveKind::Disc),
+            ("/mnt/nas", "nfs4", DriveKind::Network),
+            ("/run/user/1000/gvfs/smb-share:server=nas,share=a", "", DriveKind::Network),
+        ] {
+            assert_eq!(linux_kind(Path::new(root), format), kind, "{root}");
+        }
+    }
+
+    #[test]
+    fn every_drive_answers_on_its_own() {
+        let root = if cfg!(windows) { PathBuf::from("C:\\") } else { PathBuf::from("/") };
+        let missing = std::env::temp_dir().join("circleback-no-such-drive");
+        let mut d = Drives::new(egui::Context::default());
+        let roots = [root.clone(), missing.clone()];
+        for _ in 0..200 {
+            d.refresh(&roots);
+            if d.answered(&root) && d.answered(&missing) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(d.get(&root).is_some_and(|x| x.total > 0));
+        assert!(d.answered(&missing));
+        // Asking for one drive keeps what is known of the others.
+        d.refresh(std::slice::from_ref(&missing));
+        assert!(d.get(&root).is_some());
+    }
 }

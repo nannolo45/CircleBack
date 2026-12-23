@@ -71,7 +71,8 @@ Prefer a separate search box? Tick **Separate search box** in **Settings → Top
 - **Sidebar:** Home, your Favorites (Desktop, Documents, Downloads, Pictures, Music,
   Videos and any folder you pin), saved views and drives with their free space.
   Under the drives come your cloud and sync folders (MEGA, OneDrive, Dropbox,
-  Google Drive and others that Windows or Explorer knows about).
+  Google Drive and others that Windows or Explorer knows about). **Drives**, near the
+  top, opens a page with all of them (see [Drives](#drives)).
 - **Columns:** each open folder. Folders show how many items they hold; the open
   path stays highlighted in the accent color.
 - **Preview pane** (right): a picture, the first page of a PDF, the start of a text
@@ -215,6 +216,21 @@ Images and PDFs show a picture of themselves without pressing Space:
 
 Pictures are made in the background, a few at a time, starting with what is on
 screen, and kept for as long as you scroll around, so big folders stay quick.
+
+### Drives
+
+**Drives** in the sidebar (or **Ctrl+4**) shows every drive as a card, like "This PC"
+in Windows: its name, what kind it is (local disk, removable, network) and its file
+system, a bar for how full it is, and the space left. The bar turns red when more than
+90% is used. The numbers stay current while the page is open, and USB sticks and memory
+cards appear and disappear by themselves.
+
+![The Drives page](img/32-drives.png)
+
+Double-click a card or press **Enter** to open the drive; the arrows move between
+cards, and typing filters them. Drop files on a card to put them on that drive. The
+layout buttons (Ctrl+1, 2, 3) show the drives as a plain list instead; **Ctrl+4**
+brings the cards back.
 
 ## 4. Sorting
 
@@ -824,6 +840,7 @@ and maximize buttons on the left or the right.
 | Split view on/off | Ctrl+Shift+E |
 | Copy / Move to other pane | F5 / F6 (split view) |
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
+| Drives: all drives and their free space | Ctrl+4 |
 | Wider / narrower column | Ctrl+Shift+Right / Ctrl+Shift+Left |
 | Fit column / all columns to content | Ctrl+Shift+W / Ctrl+Shift+A |
 | Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |

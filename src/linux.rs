@@ -112,6 +112,8 @@ pub fn trash_files_dir() -> PathBuf {
 #[derive(Clone, Debug)]
 pub struct Mount {
     pub path: PathBuf,
+    /// "btrfs", "exfat", "fuse.gvfsd-fuse", ...
+    pub fstype: String,
 }
 
 /// "/" plus user-visible mounts (USB sticks, other disks, network shares
@@ -133,6 +135,7 @@ pub fn mounts() -> Vec<Mount> {
 fn read_mounts() -> Vec<Mount> {
     let mut out = vec![Mount {
         path: PathBuf::from("/"),
+        fstype: String::new(),
     }];
     let text = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let user_media = ["/run/media/", "/media/", "/mnt/"];
@@ -147,6 +150,11 @@ fn read_mounts() -> Vec<Mount> {
             .and_then(|i| cols.get(i + 1))
             .copied()
             .unwrap_or("");
+        if mp == "/" {
+            // The last one listed is on top.
+            out[0].fstype = fstype.to_owned();
+            continue;
+        }
         let visible = user_media.iter().any(|m| mp.starts_with(m))
             || (mp.starts_with("/run/user/") && mp.contains("/gvfs/"));
         if !visible || matches!(fstype, "autofs" | "tmpfs" | "squashfs" | "fuse.portal") {
@@ -156,7 +164,7 @@ fn read_mounts() -> Vec<Mount> {
         if out.iter().any(|m| m.path == path) {
             continue;
         }
-        out.push(Mount { path });
+        out.push(Mount { path, fstype: fstype.to_owned() });
     }
     out
 }

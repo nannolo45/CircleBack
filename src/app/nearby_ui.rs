@@ -299,7 +299,7 @@ fn incoming(ctx: &egui::Context, pal: &Palette, s: &Share, v: &View, here: PathB
             if ui.add(primary_button(ui, &to)).on_hover_text(inbox.display().to_string()).clicked() {
                 answer = Some(Answer::Accept(inbox.clone()));
             }
-            let can = here != inbox && !(cfg!(windows) && fs::is_root(&here));
+            let can = here != inbox && !fs::is_drives(&here);
             if can && ui.button("Save here").on_hover_text(here.display().to_string()).clicked() {
                 answer = Some(Answer::Accept(here.clone()));
             }
@@ -647,7 +647,7 @@ fn receiving(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win, here:
     ui.horizontal(|ui| {
         ui.label("Files are saved in");
         ui.label(RichText::new(fs::display_name(&inbox)).strong()).on_hover_text(inbox.display().to_string());
-        if inbox != here && !(cfg!(windows) && fs::is_root(here)) && super::mini_button(ui, format!("Use {}", fs::display_name(here))).on_hover_text(here.display().to_string()).clicked() {
+        if inbox != here && !fs::is_drives(here) && super::mini_button(ui, format!("Use {}", fs::display_name(here))).on_hover_text(here.display().to_string()).clicked() {
             let d = here.to_owned();
             s.change(|c| c.inbox = Some(d));
         }
