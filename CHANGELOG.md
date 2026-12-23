@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.41
+- The percentage of a copy, and of the search list in Settings, stands beside its bar instead of on it, so you can read it in every design and color
+- The empty part of progress bars is visible in every design
+- Light designs: the chosen tab in Settings and other chosen options are readable (their text was white on a pale color)
+
 ## 0.17.40
 - Windows: when you accept files from a phone or computer, the sender hears it at once instead of up to a minute later
 - While files arrive or go out, the time left is easy to see, and it follows the current speed

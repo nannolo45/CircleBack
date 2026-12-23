@@ -47,13 +47,8 @@ fn drive(ui: &mut Ui, pal: &Palette, s: &Status) {
     match s.doing {
         Doing::Making(done) => {
             line(ui, pal, true, &format!("Making the list… {count} so far"));
-            ui.add(
-                egui::ProgressBar::new(done)
-                    .desired_width(ui.available_width().min(460.0))
-                    .desired_height(14.0)
-                    .text(RichText::new(format!("{:.0}%", done * 100.0)).size(theme::TEXT_S).color(pal.text))
-                    .fill(pal.accent),
-            );
+            let w = ui.available_width().min(460.0);
+            labeled_bar(ui, pal, done, &format!("{:.0}%", done * 100.0), w, pal.accent);
             set_hint(ui, pal, "The percentage is an estimate. You can search already; it gets fast when the list is ready.");
         }
         Doing::Waiting => line(ui, pal, true, "Starting soon…"),

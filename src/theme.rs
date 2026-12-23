@@ -656,7 +656,9 @@ impl Palette {
         v.faint_bg_color = self.chrome;
         v.hyperlink_color = self.accent;
         v.selection.bg_fill = self.tint(0.4);
-        v.selection.stroke = Stroke::new(1.0, if self.glass() { self.text } else { self.sel_text });
+        // On that pale fill the normal text color reads best (`sel_text` is for
+        // rows filled with `sel_bg`).
+        v.selection.stroke = Stroke::new(1.0, self.text);
         v.window_stroke = Stroke::new(1.0, self.border);
         v.override_text_color = None;
         let r = self.r.round().clamp(0.0, 20.0) as u8;
