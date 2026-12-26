@@ -32,6 +32,7 @@ mod linux;
 mod loader;
 mod logo;
 mod meta;
+mod onscreen;
 mod ops;
 mod places;
 #[cfg(not(windows))]

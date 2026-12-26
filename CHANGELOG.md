@@ -4,6 +4,10 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.44
+- Windows: on a laptop, the window no longer opens partly off the screen with minimize, maximize and close out of sight. It also moves back into view after you unplug a monitor
+- With many tabs open, the tabs get narrower instead of running under the window buttons
+
 ## 0.17.43
 - CircleBack now speaks German, Italian and Russian as well as English. It follows the language of your system; Settings > General > Language picks another one
 - New folders, copies, dates and sizes are named and written the way your language does it
