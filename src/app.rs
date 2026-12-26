@@ -929,6 +929,7 @@ pub struct App {
     icons: Icons,
     /// Native window handle (Windows), for shell menus and drag and drop.
     hwnd: Option<isize>,
+    on_screen: crate::onscreen::KeepOnScreen,
     /// Design and accent the window icon was last drawn for.
     logo_key: Option<(Look, Color32)>,
     /// In-app drag in progress (platforms without native drag and drop).
@@ -1505,6 +1506,7 @@ impl App {
             ops,
             icons: Icons::new(&ctx),
             hwnd: None,
+            on_screen: Default::default(),
             logo_key: None,
             dragging: None,
             release_after_drag: false,
@@ -3478,7 +3480,8 @@ impl App {
 
         let n = self.tabs.len();
         let avail = full.right() - trail - 48.0 - x;
-        let tab_w = (avail / n as f32).clamp(72.0, 210.0);
+        // Many tabs get narrow, so they never run under the window buttons.
+        let tab_w = (avail / n as f32).clamp(4.0, 210.0);
         let top = full.top() + 6.0;
         for k in 0..n {
             let mut r = Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + tab_w - 2.0, full.bottom()));
@@ -3512,7 +3515,9 @@ impl App {
                 painter.rect_stroke(r.shrink2(vec2(0.0, 2.0)), 6.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
             }
             let dir = self.tab_dir(k);
-            let icon = Rect::from_center_size(r.left_center() + vec2(18.0, 0.0), vec2(15.0, 15.0));
+            // Too narrow for a name: only the icon, in the middle.
+            let icon_x = (r.width() / 2.0).min(18.0);
+            let icon = Rect::from_center_size(r.left_center() + vec2(icon_x, 0.0), Vec2::splat(15.0f32.min(r.width())));
             let searching = if k == self.tab { self.search.as_ref() } else { self.tabs[k].search.as_ref() };
             let search_label = searching.map(|s| s.title.clone().unwrap_or_else(|| format!("“{}”", s.query)));
             if search_label.is_some() {
@@ -3523,7 +3528,7 @@ impl App {
                 let (fc, fe) = self.folder_look(&dir);
                 theme::paint_folder(&painter, icon, fc, fe, false);
             }
-            let show_close = n > 1 && (current || resp.hovered());
+            let show_close = n > 1 && tab_w >= 64.0 && (current || resp.hovered());
             let text_right = r.right() - if show_close { 28.0 } else { 10.0 };
             painter
                 .with_clip_rect(Rect::from_min_max(r.min, egui::pos2(text_right, r.bottom())))
@@ -11728,6 +11733,9 @@ impl eframe::App for App {
             }
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| crate::crash::log("first frame"));
+        }
+        if self.on_screen.check(self.hwnd) {
+            ctx.request_repaint();
         }
         #[cfg(target_os = "linux")]
         if !self.wl_drag_tried {
