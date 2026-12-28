@@ -2387,7 +2387,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("a")).unwrap();
         std::fs::write(dir.join("a/fine.txt"), "fine").unwrap();
         #[cfg(windows)]
-        let (locked, _hold) = {
+        let (locked, hold) = {
             use std::os::windows::fs::OpenOptionsExt;
             let p = dir.join("mem");
             std::fs::write(&p, "held").unwrap();
@@ -2410,6 +2410,9 @@ mod tests {
         assert!(r.is_error && r.undo.is_none(), "{}", r.message);
         assert!(!zip.exists());
         assert!(!std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+        // Windows can't delete the folder while the file is open.
+        #[cfg(windows)]
+        drop(hold);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
