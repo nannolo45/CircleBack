@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.48
+- Making a ZIP is much faster: it now uses your processor's cores side by side, about 3 times as fast on a PC with 4 cores. The ZIP is as small as before and opens everywhere
+- Photos, videos, installers and other files that are packed already go into a ZIP without trying to shrink them, which is faster still
+- A file that can't be read, for example because another program has locked it, no longer stops the whole ZIP. CircleBack makes the ZIP without it and tells you which one is missing
+
 ## 0.17.47
 - New Clean up page: pick one or more drives and CircleBack looks for duplicates, large files, old downloads, installers, unfinished downloads, old screenshots, JPGs next to raw photos and empty folders. Open it from the sidebar, with Ctrl+5, or by right-clicking a drive
 - You tick what goes, it moves to the Recycle Bin, and Ctrl+Z brings it back. Duplicates are compared by their contents, and one copy always stays
