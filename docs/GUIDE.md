@@ -332,7 +332,18 @@ best match) and **Group** splits them into sections by type (Folders, Images,
 Documents…) or by date (Today, Yesterday, Earlier this week…); **Ctrl+G** cycles
 the groups. Up/Down move through the results and the preview follows, **Enter**
 goes to the item in its folder (the tab becomes that folder), **Ctrl+Enter** opens
-it, **Esc** closes the search tab. Typing more refines the search. Turn off
+it, **Esc** closes the search tab.
+
+Drag the line between two column titles to make a column wider or narrower
+(**Ctrl+Shift+Right / Left** does it for the names); double-click the line for the
+automatic width. CircleBack remembers the widths. A click on a title sorts by it.
+
+Select several results with **Ctrl+click**, **Shift+click**, **Shift+Up / Down** or
+**Ctrl+A**, then copy, cut, rename, delete, star, zip or send them together. When a
+folder and things inside it are both selected, the folder brings them along: they are
+not copied or deleted a second time.
+
+Typing more refines the search. Turn off
 "Open searches in a new tab" in the **⋯** menu to search in place instead.
 
 **Search everywhere:** press **Ctrl+Shift+F**. A large search bar opens over the

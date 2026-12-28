@@ -35,6 +35,8 @@ mod rules_ui;
 mod nearby_ui;
 mod search_list_ui;
 mod drives_ui;
+mod results_ui;
+use results_ui::{Picked, ResultCols, outermost, result_row, result_titles};
 
 /// A drive's sidebar name: "Fedora Linux" for / on Linux.
 fn platform_drive_name(d: &Path) -> String {
@@ -358,6 +360,8 @@ struct Persisted {
     miller_w: f32,
     /// Widths of the Details columns set by dragging.
     field_w: Vec<(Field, f32)>,
+    /// Widths of the columns of search results.
+    result_cols: ResultCols,
     /// Widths of single Miller columns, by folder.
     col_w: Vec<(PathBuf, f32)>,
     last_active_tab: usize,
@@ -437,6 +441,7 @@ impl Default for Persisted {
             row_h: ROW_H,
             miller_w: 0.0,
             field_w: Vec::new(),
+            result_cols: ResultCols::default(),
             col_w: Vec::new(),
             collapsed: Vec::new(),
             folder_colors: Vec::new(),
@@ -1010,6 +1015,10 @@ pub struct App {
     col_w: HashMap<PathBuf, f32>,
     /// Details column widths changed by dragging.
     field_w: HashMap<Field, f32>,
+    /// Widths of the columns of search results.
+    result_cols: ResultCols,
+    /// Items deleted for good while results may still show them.
+    deleted: Vec<PathBuf>,
     /// Column divider being dragged: (column, width when the drag started).
     col_drag: Option<(usize, f32)>,
     /// Rubber-band selection being dragged over blank space.
@@ -1594,6 +1603,8 @@ impl App {
             miller_w: persisted.miller_w,
             col_w: persisted.col_w.iter().cloned().collect(),
             field_w: persisted.field_w.iter().copied().collect(),
+            result_cols: persisted.result_cols,
+            deleted: Vec::new(),
             col_drag: None,
             marquee: None,
             packed_name_w: None,
@@ -1783,10 +1794,13 @@ impl App {
     }
 
     /// Everything selected in the active column, in display order; or the
-    /// picked search result.
+    /// picked search results.
     fn selection(&mut self) -> Vec<PathBuf> {
         let a = self.active;
-        if self.search.is_some() || self.columns[a].marked.is_empty() {
+        if let Some(s) = &self.search {
+            return s.selection().into_iter().map(|e| e.path.clone()).collect();
+        }
+        if self.columns[a].marked.is_empty() {
             return self.selected_path().into_iter().collect();
         }
         let Some(view) = self.column_view(a) else {
@@ -1798,6 +1812,52 @@ impl App {
             .filter(|p| marked.contains(*p))
             .cloned()
             .collect()
+    }
+
+    /// The selection for work on the files themselves. Among search results, a
+    /// selected folder stands for the selected items inside it.
+    fn work_selection(&mut self) -> Vec<PathBuf> {
+        let sel = self.selection();
+        if self.search.is_some() { outermost(sel) } else { sel }
+    }
+
+    /// Whether the list in front holds drives, which can't be copied, renamed
+    /// or deleted. Search results are always files and folders.
+    fn at_drives(&self) -> bool {
+        self.search.is_none() && fs::is_root(&self.current_dir())
+    }
+
+    /// Bring search results up to date after files were moved, renamed or deleted.
+    fn refresh_results(&mut self, undo: Option<&crate::ops::UndoEntry>) {
+        use crate::ops::UndoStep;
+        let gone = |p: &Path| p.symlink_metadata().is_err();
+        let mut changes: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+        for s in undo.iter().flat_map(|u| &u.steps) {
+            match s {
+                UndoStep::MoveBack { now, was } => {
+                    changes.insert(was.clone(), Some(now.clone()));
+                }
+                UndoStep::Restore(p) if gone(p) => {
+                    changes.insert(p.clone(), None);
+                }
+                _ => {}
+            }
+        }
+        for p in std::mem::take(&mut self.deleted) {
+            if gone(&p) {
+                changes.insert(p, None);
+            } else {
+                // Perhaps still waiting for its turn.
+                self.deleted.push(p);
+            }
+        }
+        if self.ops.jobs.is_empty() {
+            self.deleted.clear();
+        }
+        let others = self.other.iter_mut().chain(&mut self.tabs).filter_map(|t| t.search.as_mut());
+        for s in self.search.iter_mut().chain(others) {
+            s.update_paths(&changes);
+        }
     }
 
     /// Ctrl+click: add or remove one item from the selection.
@@ -1855,6 +1915,10 @@ impl App {
     }
 
     fn select_all(&mut self) {
+        if let Some(s) = self.search.as_mut() {
+            s.select_all();
+            return;
+        }
         let a = self.active;
         let Some(view) = self.column_view(a) else {
             return;
@@ -2370,7 +2434,7 @@ impl App {
                 }
             }
             Action::Compress => {
-                let sources = self.selection();
+                let sources = self.work_selection();
                 let dir = self.current_dir();
                 if sources.is_empty() || fs::is_drives(&dir) {
                     return;
@@ -2394,7 +2458,7 @@ impl App {
             Action::CloseNearby => self.nearby_close(),
             Action::SendNearby => {
                 let dir = self.current_dir();
-                let mut sel = if fs::is_drives(&dir) { Vec::new() } else { self.selection() };
+                let mut sel = if fs::is_drives(&dir) { Vec::new() } else { self.work_selection() };
                 // Inside a folder with nothing selected: the folder itself.
                 if sel.is_empty() && self.active > 0 && dir.file_name().is_some() {
                     sel = vec![dir];
@@ -2596,10 +2660,7 @@ impl App {
                 self.show_list(tr!("Starred"), entries, crate::search::Grouping::Kind, crate::search::ResultSort::Name);
             }
             Action::ToggleStar => {
-                let sel = match self.search.as_ref() {
-                    Some(s) => s.selected().map(|e| vec![e.path.clone()]).unwrap_or_default(),
-                    None => self.selection(),
-                };
+                let sel = self.selection();
                 if sel.is_empty() {
                     return;
                 }
@@ -2663,6 +2724,10 @@ impl App {
                 self.drives.expire();
                 self.status = Some((tr!("Refreshed").to_owned(), false));
             }
+            Action::ColumnWidth(d) if self.search.is_some() => {
+                let w = self.search.as_ref().map_or(0.0, |s| s.last_view_w);
+                self.result_cols.widen_name(d, w);
+            }
             Action::ColumnWidth(d) => {
                 if self.view != ViewMode::Columns {
                     self.status = Some((tr!("Column width: in Details, drag the edges of the column titles").to_owned(), false));
@@ -2696,6 +2761,7 @@ impl App {
                 self.miller_w = 0.0;
                 self.col_w.clear();
                 self.field_w.clear();
+                self.result_cols = ResultCols::default();
                 self.status = Some((tr!("Column widths back to automatic").to_owned(), false));
             }
             Action::ThumbSize(f) => {
@@ -2749,8 +2815,8 @@ impl App {
             }
             Action::Copy | Action::Cut => {
                 let cut = matches!(action, Action::Cut);
-                let paths = self.selection();
-                if paths.is_empty() || fs::is_root(&self.current_dir()) {
+                let paths = self.work_selection();
+                if paths.is_empty() || self.at_drives() {
                     return;
                 }
                 let what = if paths.len() == 1 {
@@ -2821,19 +2887,17 @@ impl App {
                 }
             }
             Action::Rename if self.selection().len() > 1 => {
-                let paths = self.selection();
-                if fs::is_root(&self.current_dir()) {
+                let paths = self.work_selection();
+                if self.at_drives() {
                     return;
                 }
-                let a = self.active;
-                let Some(view) = self.column_view(a) else { return };
-                let items = paths
-                    .iter()
-                    .map(|p| {
-                        let m = (0..view.len()).map(|k| view.get(k)).find(|e| &e.path == p).and_then(|e| e.modified);
-                        (fs::display_name(p), m)
-                    })
-                    .collect();
+                let modified: HashMap<PathBuf, Option<std::time::SystemTime>> = if let Some(s) = &self.search {
+                    s.selection().into_iter().map(|e| (e.path.clone(), e.modified)).collect()
+                } else {
+                    let Some(view) = self.column_view(self.active) else { return };
+                    (0..view.len()).map(|k| view.get(k)).map(|e| (e.path.clone(), e.modified)).collect()
+                };
+                let items = paths.iter().map(|p| (fs::display_name(p), modified.get(p).copied().flatten())).collect();
                 self.dialog = Some(Dialog::BatchRename {
                     paths,
                     items,
@@ -2843,7 +2907,7 @@ impl App {
             }
             Action::Rename => {
                 if let Some(p) = self.selected_path() {
-                    if p.parent().is_some() && !fs::is_root(&self.current_dir()) {
+                    if p.parent().is_some() && !self.at_drives() {
                         let name = fs::display_name(&p);
                         self.dialog = Some(Dialog::Rename {
                             from: p,
@@ -2854,8 +2918,8 @@ impl App {
                 }
             }
             Action::Delete { permanent } => {
-                let paths = self.selection();
-                if paths.is_empty() || fs::is_root(&self.current_dir()) {
+                let paths = self.work_selection();
+                if paths.is_empty() || self.at_drives() {
                     return;
                 }
                 // Windows can't delete the folder CircleBack itself runs from.
@@ -2921,13 +2985,13 @@ impl App {
                 else {
                     return;
                 };
-                let paths = self.selection();
-                if dest == self.current_dir() {
+                let paths = self.work_selection();
+                if self.search.is_none() && dest == self.current_dir() {
                     self.status = Some((tr!("Both panes show the same folder").to_owned(), true));
                     return;
                 }
                 if paths.is_empty()
-                    || fs::is_root(&self.current_dir())
+                    || self.at_drives()
                     || fs::is_drives(&dest)
                 {
                     return;
@@ -2982,6 +3046,14 @@ impl App {
             },
             Action::SortByRules => self.sort_by_rules(),
             Action::UndoAutoSort => self.undo_auto_sort(),
+            Action::MarkCursor { advance } if self.search.is_some() => {
+                if let Some(s) = self.search.as_mut() {
+                    s.toggle_mark(s.sel);
+                    if advance {
+                        s.step_cursor(1);
+                    }
+                }
+            }
             Action::MarkCursor { advance } => {
                 let a = self.active;
                 if let Some(p) = self.columns[a].selected.clone() {
@@ -3016,6 +3088,11 @@ impl App {
                 });
             }
             Action::SelectPattern { pattern, add } => {
+                if let Some(s) = self.search.as_mut() {
+                    let n = s.select_where(add, |e| crate::batch::glob_match(&pattern, &e.name));
+                    self.status = Some((trf!("{n} item(s) match {pattern}"), false));
+                    return;
+                }
                 let a = self.active;
                 let Some(view) = self.column_view(a) else { return };
                 let hits: Vec<PathBuf> = (0..view.len())
@@ -3036,6 +3113,10 @@ impl App {
                 self.status = Some((trf!("{n} item(s) match {pattern}"), false));
             }
             Action::InvertSelection => {
+                if let Some(s) = self.search.as_mut() {
+                    s.invert_selection();
+                    return;
+                }
                 let a = self.active;
                 let Some(view) = self.column_view(a) else { return };
                 let all: Vec<PathBuf> = (0..view.len()).map(|k| view.get(k).path.clone()).collect();
@@ -3234,6 +3315,10 @@ impl App {
 
     /// After deleting items, put the cursor on the nearest item that survives.
     fn select_after_delete(&mut self, deleted: &[PathBuf]) {
+        // Results move their own cursor once the items are gone.
+        if self.search.is_some() {
+            return;
+        }
         let a = self.active;
         let Some(view) = self.column_view(a) else {
             return;
@@ -4322,6 +4407,7 @@ impl App {
         let keys = self.keymap.clone();
         let filter_empty = self.columns[self.active].filter.is_empty();
         let selection_mode = self.selection_mode;
+        let searching = self.search.is_some();
         ctx.input_mut(|i| {
             use keymap::Command as C;
             // Split view: F5/F6 copy or move across (Total Commander style).
@@ -4376,6 +4462,8 @@ impl App {
                 if c.global()
                     || matches!(c, C::CopyToOther | C::MoveToOther)
                     || (c == C::QuickLook && !filter_empty)
+                    // These sort the results instead (see `search_keys`).
+                    || (searching && matches!(c, C::SortName | C::SortDate | C::SortType | C::SortSize))
                 {
                     continue;
                 }
@@ -4842,7 +4930,7 @@ impl App {
         let dir = self.current_dir();
         let at_root = fs::is_drives(&dir);
         let sel = self.selection();
-        let n = if at_root { 0 } else { sel.len() };
+        let n = if self.at_drives() { 0 } else { sel.len() };
         let can_paste = !at_root && self.can_paste();
         ui.horizontal(|ui| {
             ui.set_height(28.0);
@@ -6706,7 +6794,9 @@ impl App {
                     ui.label(RichText::new(status).size(theme::TEXT_S).color(pal.muted));
                 });
                 ui.separator();
-                let max_h = (screen.height() - 330.0).max(160.0);
+                result_titles(ui, &pal, &mut self.result_cols, None);
+                let cols = self.result_cols;
+                let max_h = (screen.height() - 330.0 - results_ui::TITLES_H).max(160.0);
                 let root = s.root.clone();
                 let sel = s.sel;
                 let mut sa = egui::ScrollArea::vertical()
@@ -6726,7 +6816,8 @@ impl App {
                 let out = sa.show_rows(ui, ROW_H, n, |ui, range| {
                     for k in range {
                         if let crate::search::Row::Item(i) = s.rows[k] {
-                            let resp = result_row(ui, &pal, &s.results[i], &root, k == sel);
+                            let picked = if k == sel { Picked::Yes } else { Picked::No };
+                            let resp = result_row(ui, &pal, &cols, &s.results[i], &root, picked);
                             if resp.double_clicked() {
                                 clicked = Some((k, true));
                             } else if resp.clicked() {
@@ -7565,7 +7656,19 @@ impl App {
             ui.spacing_mut().item_spacing.x = 14.0;
             let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
             let a = self.active;
-            if let Some(view) = self.column_view(a) {
+            if let Some(s) = &self.search {
+                ui.label(small(trf!("{} items", s.count()), pal.text));
+                let n = s.marked_count();
+                if n > 0 {
+                    let (files, bytes) = s.marked_files();
+                    let t = if files > 0 {
+                        trf!("{n} selected · {}", fs::format_size(bytes))
+                    } else {
+                        trf!("{n} selected")
+                    };
+                    ui.label(small(t, pal.accent));
+                }
+            } else if let Some(view) = self.column_view(a) {
                 let total = view
                     .entries
                     .iter()
@@ -8149,6 +8252,12 @@ impl App {
     fn preview_pane(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let a = self.active;
+        if let Some(s) = self.search.as_ref().filter(|s| s.marked_count() > 0) {
+            let (files, bytes) = s.marked_files();
+            ui.add_space(theme::SP_M);
+            multi_summary(ui, s.marked_count(), files, bytes);
+            return;
+        }
         if let Some(e) = self.search.as_ref().and_then(|s| s.selected()).cloned() {
             self.preview_entry(ui, e, false);
             return;
@@ -8489,6 +8598,12 @@ impl App {
             );
             return;
         }
+        body_ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some(k) = result_titles(&mut body_ui, &pal, &mut self.result_cols, Some((s.sort, s.ascending))) {
+            s.toggle_sort(k);
+        }
+        let cols = self.result_cols;
+        let selection_mode = self.selection_mode;
         let mut sa = egui::ScrollArea::vertical()
             .id_salt("search_results")
             .auto_shrink([false, false]);
@@ -8524,7 +8639,15 @@ impl App {
                         );
                     }
                     crate::search::Row::Item(i) => {
-                        let resp = result_row(ui, &pal, &s.results[*i], &s.root, k == sel);
+                        let outline = k == sel && !s.is_marked(*i) && (selection_mode || s.marked_count() > 0);
+                        let picked = if outline {
+                            Picked::CursorOnly
+                        } else if s.is_marked(*i) || k == sel {
+                            Picked::Yes
+                        } else {
+                            Picked::No
+                        };
+                        let resp = result_row(ui, &pal, &cols, &s.results[*i], &s.root, picked);
                         if resp.double_clicked() {
                             clicked = Some((k, true));
                         } else if resp.clicked() {
@@ -8537,13 +8660,20 @@ impl App {
         if let Some(s) = self.search.as_mut() {
             s.last_offset = out.state.clamped_offset().y;
             s.last_view_h = out.inner_rect.height();
+            s.last_view_w = out.inner_rect.width();
         }
         match clicked {
             Some((k, true)) => self.actions.push(Action::RevealResult(k)),
             Some((k, false)) => {
+                let m = body_ui.input(|i| i.modifiers);
                 if let Some(s) = self.search.as_mut() {
-                    s.sel = k;
-                    s.moved = true;
+                    if m.command || self.selection_mode {
+                        s.toggle_mark(k);
+                    } else if m.shift {
+                        s.range_to(k);
+                    } else {
+                        s.pick(k);
+                    }
                 }
             }
             None => {}
@@ -8558,13 +8688,26 @@ impl App {
         };
         let n = s.count();
         let page = ((s.last_view_h / ROW_H) as isize - 1).max(1);
+        let selection_mode = self.selection_mode;
         let mut acts = Vec::new();
         let mut typed = String::new();
         ctx.input_mut(|i| {
+            let (mut copy, mut cut) = (false, false);
             for ev in &i.events {
-                if let egui::Event::Text(t) = ev {
-                    typed.push_str(t);
+                match ev {
+                    egui::Event::Text(t) => typed.push_str(t),
+                    egui::Event::Copy => copy = true,
+                    egui::Event::Cut => cut = true,
+                    _ => {}
                 }
+            }
+            copy |= i.consume_key(Modifiers::COMMAND, Key::C);
+            cut |= i.consume_key(Modifiers::COMMAND, Key::X);
+            if copy {
+                acts.push(Action::Copy);
+            }
+            if cut {
+                acts.push(Action::Cut);
             }
             for (key, step) in [
                 (Key::ArrowDown, 1),
@@ -8574,8 +8717,15 @@ impl App {
                 (Key::Home, isize::MIN),
                 (Key::End, isize::MAX),
             ] {
+                if i.consume_key(Modifiers::SHIFT, key) && n > 0 {
+                    s.step_range(step);
+                }
                 if i.consume_key(Modifiers::NONE, key) && n > 0 {
-                    s.step(step);
+                    if selection_mode {
+                        s.step_cursor(step);
+                    } else {
+                        s.step(step);
+                    }
                 }
             }
             // The sort keys sort the results; Ctrl+G cycles the groups.
@@ -8604,7 +8754,7 @@ impl App {
                 acts.push(Action::RevealResult(s.sel));
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
-                acts.push(Action::CloseSearch);
+                acts.push(if selection_mode { Action::ToggleSelectionMode } else { Action::CloseSearch });
             }
             if i.consume_key(Modifiers::NONE, Key::Backspace) {
                 acts.push(Action::FocusSearch);
@@ -10309,13 +10459,16 @@ impl App {
                         if first.has_focus() { *focus = false; } else { ui.ctx().request_repaint(); }
                     }
                     let names = batch::new_names(items, spec);
+                    let folders: Vec<PathBuf> = paths.iter().map(|p| p.parent().unwrap_or(Path::new("")).to_path_buf()).collect();
+                    let counts = batch::count_names(&names, &folders);
                     let mut bad = 0;
                     let mut changed = 0;
                     ui.add_space(theme::SP_S);
-                    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                    // Long names scroll sideways instead of widening the window.
+                    egui::ScrollArea::both().max_width(560.0).max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
                         egui::Grid::new("batch_preview").num_columns(3).striped(true).show(ui, |ui| {
                             for (k, ((old, _), new)) in items.iter().zip(&names).enumerate() {
-                                let prob = if new == old { None } else { batch::problem(new, &names, k) };
+                                let prob = if new == old { None } else { batch::problem(new, &folders[k], &counts) };
                                 if new != old { changed += 1; }
                                 if prob.is_some() { bad += 1; }
                                 ui.label(RichText::new(old).weak());
@@ -10489,6 +10642,7 @@ impl App {
             if let Op::DeletePermanently { paths } = &op {
                 let paths = paths.clone();
                 self.select_after_delete(&paths);
+                self.deleted.extend(paths);
             }
             self.ops.submit(op);
         }
@@ -11759,6 +11913,7 @@ impl eframe::App for App {
             if let Some(p) = r.select {
                 self.pending_select = Some(p);
             }
+            self.refresh_results(r.undo.as_ref());
             if let Some(u) = r.undo {
                 self.undo_stack.push(u);
                 if self.undo_stack.len() > 100 {
@@ -12281,6 +12436,7 @@ impl eframe::App for App {
             list_thumbs: self.list_thumbs,
             miller_w: self.miller_w,
             field_w: self.field_w.iter().map(|(f, w)| (*f, *w)).collect(),
+            result_cols: self.result_cols,
             // Keep the list bounded.
             col_w: self.col_w.iter().take(400).map(|(d, w)| (d.clone(), *w)).collect(),
             row_h: self.row_h,
@@ -12328,72 +12484,6 @@ fn chip(ui: &mut Ui, pal: &Palette, label: &str, on: bool) -> egui::Response {
         egui::StrokeKind::Inside,
     );
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, pal.text);
-    resp
-}
-
-/// One search result: icon, name, folder, date and size.
-fn result_row(ui: &mut Ui, pal: &Palette, e: &Entry, root: &Path, on: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-    let row = rect.shrink2(vec2(6.0, 1.0));
-    if on {
-        ui.painter().rect_filled(row, pal.r, pal.sel_fill());
-    } else if resp.hovered() {
-        ui.painter().rect_filled(row, 5.0, pal.hover);
-    }
-    let kind = if e.is_dir { IconKind::Folder } else { file_kind(&e.name) };
-    paint_icon(
-        ui.painter(),
-        Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), vec2(15.0, 15.0)),
-        kind,
-        false,
-    );
-    let w = rect.width();
-    let name_r = Rect::from_min_max(rect.min, egui::pos2(rect.left() + w * 0.42, rect.bottom()));
-    ui.painter().with_clip_rect(name_r).text(
-        rect.left_center() + vec2(40.0, 0.0),
-        Align2::LEFT_CENTER,
-        &e.name,
-        FontId::proportional(theme::TEXT_M),
-        if on { pal.sel_text } else { pal.text },
-    );
-    let rel = if fs::is_root(root) {
-        e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()
-    } else {
-        e.path
-            .parent()
-            .and_then(|p| p.strip_prefix(root).ok())
-            .map(|p| p.display().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| ".".to_owned())
-    };
-    let muted = if on { pal.sel_text.gamma_multiply(0.75) } else { pal.muted };
-    let folder_r = Rect::from_min_max(
-        egui::pos2(rect.left() + w * 0.44, rect.top()),
-        egui::pos2(rect.right() - 200.0, rect.bottom()),
-    );
-    ui.painter().with_clip_rect(folder_r).text(
-        folder_r.left_center(),
-        Align2::LEFT_CENTER,
-        rel,
-        FontId::proportional(theme::TEXT_S),
-        muted,
-    );
-    ui.painter().text(
-        egui::pos2(rect.right() - 90.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        fs::format_short_time(e.modified),
-        FontId::proportional(theme::TEXT_S),
-        muted,
-    );
-    if !e.is_dir {
-        ui.painter().text(
-            egui::pos2(rect.right() - 16.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            fs::format_size(e.size),
-            FontId::proportional(theme::TEXT_S),
-            muted,
-        );
-    }
     resp
 }
 

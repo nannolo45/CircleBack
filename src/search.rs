@@ -4,7 +4,7 @@
 //! for changes; other places are read from the disk. Results stream in all the
 //! while. Starting a new search (or closing it) cancels the old one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -119,9 +119,15 @@ pub struct Search {
     pub elapsed: Duration,
     /// Cursor in `rows` (always on an item while there are results).
     pub sel: usize,
+    /// Results selected together (indices into `results`); empty when only
+    /// the one under the cursor is.
+    marked: HashSet<usize>,
+    /// Where a Shift selection starts (index into `results`).
+    anchor: Option<usize>,
     pub scroll_to_sel: bool,
     pub last_offset: f32,
     pub last_view_h: f32,
+    pub last_view_w: f32,
     scanned: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     rx: Receiver<Vec<Entry>>,
@@ -181,9 +187,12 @@ impl Search {
             started: Instant::now(),
             elapsed: Duration::ZERO,
             sel: 0,
+            marked: HashSet::new(),
+            anchor: None,
             scroll_to_sel: true,
             last_offset: 0.0,
             last_view_h: 400.0,
+            last_view_w: 0.0,
             scanned,
             cancel,
             rx,
@@ -213,9 +222,12 @@ impl Search {
             started: Instant::now(),
             elapsed: Duration::ZERO,
             sel: 0,
+            marked: HashSet::new(),
+            anchor: None,
             scroll_to_sel: true,
             last_offset: 0.0,
             last_view_h: 400.0,
+            last_view_w: 0.0,
             scanned: Arc::new(AtomicUsize::new(0)),
             cancel: Arc::new(AtomicBool::new(false)),
             rx,
@@ -351,9 +363,199 @@ impl Search {
         }
         let cur = items.iter().position(|&r| r >= self.sel).unwrap_or(0) as isize;
         let next = cur.saturating_add(step).clamp(0, items.len() as isize - 1);
-        self.sel = items[next as usize];
-        self.moved = true;
+        self.pick(items[next as usize]);
         self.scroll_to_sel = true;
+    }
+
+    /// Move the cursor by `step` items and select everything from where the
+    /// selection started up to it (Shift+arrows).
+    pub fn step_range(&mut self, step: isize) {
+        let (marked, anchor) = (std::mem::take(&mut self.marked), self.anchor);
+        let from = self.item_at(self.sel);
+        self.step(step);
+        self.marked = marked;
+        self.anchor = anchor.or(from);
+        self.range_to(self.sel);
+    }
+
+    /// Move the cursor without touching what is selected (selection mode).
+    pub fn step_cursor(&mut self, step: isize) {
+        let (marked, anchor) = (std::mem::take(&mut self.marked), self.anchor);
+        self.step(step);
+        self.marked = marked;
+        self.anchor = anchor;
+    }
+
+    fn item_at(&self, row: usize) -> Option<usize> {
+        match self.rows.get(row)? {
+            Row::Item(k) => Some(*k),
+            Row::Header(..) => None,
+        }
+    }
+
+    /// A plain click: only the result on `row` is selected.
+    pub fn pick(&mut self, row: usize) {
+        self.sel = row;
+        self.moved = true;
+        self.marked.clear();
+        self.anchor = self.item_at(row);
+    }
+
+    /// Ctrl+click: add the result on `row` to the selection or take it out.
+    pub fn toggle_mark(&mut self, row: usize) {
+        let Some(k) = self.item_at(row) else { return };
+        // The first result is under the cursor before anything was picked;
+        // it only counts once the user has moved there.
+        if self.marked.is_empty() && self.moved {
+            self.marked.extend(self.item_at(self.sel));
+        }
+        if !self.marked.remove(&k) {
+            self.marked.insert(k);
+        }
+        self.sel = row;
+        self.moved = true;
+        self.anchor = Some(k);
+        self.collapse_single_mark();
+    }
+
+    /// Shift+click: select from where the selection started up to `row`.
+    pub fn range_to(&mut self, row: usize) {
+        if self.item_at(row).is_none() {
+            return;
+        }
+        let from = self
+            .anchor
+            .and_then(|a| self.rows.iter().position(|r| matches!(r, Row::Item(k) if *k == a)))
+            .unwrap_or(self.sel);
+        self.anchor = self.item_at(from);
+        self.marked = (from.min(row)..=from.max(row)).filter_map(|r| self.item_at(r)).collect();
+        self.sel = row;
+        self.moved = true;
+        self.collapse_single_mark();
+    }
+
+    pub fn select_all(&mut self) {
+        self.marked = (0..self.results.len()).collect();
+        self.moved = true;
+        self.collapse_single_mark();
+    }
+
+    /// Select the results `keep` says yes to, on top of the selection if `add`.
+    /// Returns how many fit.
+    pub fn select_where(&mut self, add: bool, keep: impl Fn(&Entry) -> bool) -> usize {
+        let hits: Vec<usize> = (0..self.results.len()).filter(|&k| keep(&self.results[k])).collect();
+        if hits.is_empty() {
+            return 0;
+        }
+        if !add {
+            self.marked.clear();
+        } else if self.marked.is_empty() && self.moved {
+            self.marked.extend(self.item_at(self.sel));
+        }
+        self.marked.extend(&hits);
+        self.moved = true;
+        self.collapse_single_mark();
+        hits.len()
+    }
+
+    pub fn invert_selection(&mut self) {
+        if self.marked.is_empty() {
+            self.marked.extend(self.item_at(self.sel));
+        }
+        self.marked = (0..self.results.len()).filter(|k| !self.marked.contains(k)).collect();
+        self.moved = true;
+        self.collapse_single_mark();
+    }
+
+    /// One selected result is just the one under the cursor.
+    fn collapse_single_mark(&mut self) {
+        if self.marked.len() > 1 {
+            return;
+        }
+        if let Some(k) = self.marked.drain().next() {
+            if let Some(row) = self.rows.iter().position(|r| matches!(r, Row::Item(i) if *i == k)) {
+                self.sel = row;
+            }
+        }
+    }
+
+    /// Whether result `k` is one of several selected ones.
+    pub fn is_marked(&self, k: usize) -> bool {
+        self.marked.contains(&k)
+    }
+
+    /// How many results are selected together (0: only the one under the cursor).
+    pub fn marked_count(&self) -> usize {
+        self.marked.len()
+    }
+
+    /// Files among the results selected together, and their size.
+    pub fn marked_files(&self) -> (usize, u64) {
+        self.marked
+            .iter()
+            .filter_map(|&k| self.results.get(k))
+            .filter(|e| !e.is_dir)
+            .fold((0, 0), |(n, bytes), e| (n + 1, bytes + e.size))
+    }
+
+    /// Everything selected, in the order shown.
+    pub fn selection(&self) -> Vec<&Entry> {
+        if self.marked.is_empty() {
+            return self.selected().into_iter().collect();
+        }
+        self.rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Item(k) if self.marked.contains(k) => self.results.get(*k),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Items were moved, renamed (to the path given) or deleted (None):
+    /// bring the results up to date, with those inside such folders.
+    pub fn update_paths(&mut self, changes: &HashMap<PathBuf, Option<PathBuf>>) {
+        if changes.is_empty() {
+            return;
+        }
+        let root_known = !self.root.as_os_str().is_empty();
+        let mut kept = vec![None; self.results.len()];
+        let mut results = Vec::with_capacity(self.results.len());
+        let mut ranks = Vec::with_capacity(self.ranks.len());
+        let mut changed = false;
+        for (k, mut e) in std::mem::take(&mut self.results).into_iter().enumerate() {
+            let hit = e.path.ancestors().find_map(|a| changes.get(a).map(|to| (a.to_path_buf(), to)));
+            if let Some((from, to)) = hit {
+                changed = true;
+                let new = to.as_ref().map(|to| match e.path.strip_prefix(&from) {
+                    Ok(rest) if !rest.as_os_str().is_empty() => to.join(rest),
+                    _ => to.clone(),
+                });
+                match new.filter(|p| !root_known || p.starts_with(&self.root)).and_then(|p| fs::entry_of(&p)) {
+                    Some(new) => e = new,
+                    None => continue,
+                }
+            }
+            kept[k] = Some(results.len());
+            results.push(e);
+            ranks.push(self.ranks[k]);
+        }
+        // The cursor goes to the nearest result that is still there.
+        let cursor = (self.sel..self.rows.len())
+            .chain((0..self.sel.min(self.rows.len())).rev())
+            .find_map(|r| self.item_at(r).and_then(|k| kept[k]));
+        self.results = results;
+        self.ranks = ranks;
+        if !changed {
+            return;
+        }
+        self.marked = self.marked.iter().filter_map(|&k| kept[k]).collect();
+        self.anchor = self.anchor.and_then(|k| kept[k]);
+        // `rebuild` keeps the cursor on the item it is on now.
+        self.rows = cursor.map(Row::Item).into_iter().collect();
+        self.sel = 0;
+        self.rebuild();
+        self.collapse_single_mark();
     }
 
     /// Whether this searches everywhere rather than one folder.
@@ -803,6 +1005,73 @@ mod tests {
         let mut v: Vec<String> = rx.try_iter().flatten().map(|e| e.name).collect();
         v.sort();
         v
+    }
+
+    fn picked(s: &Search) -> Vec<&str> {
+        s.selection().iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn several_results_can_be_selected() {
+        let base = std::env::temp_dir().join(format!("cb-results-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("dir")).unwrap();
+        let paths = ["a.txt", "b.txt", "c.txt", "d.jpg", "dir/e.txt"].map(|n| base.join(n));
+        for p in &paths {
+            std::fs::write(p, b"12345").unwrap();
+        }
+        let list = || Search::fixed("List", paths.iter().filter_map(|p| fs::entry_of(p)).collect(), Grouping::None);
+
+        // Ctrl+click before anything was picked leaves the first result out.
+        let mut s = list();
+        s.toggle_mark(2);
+        assert_eq!(picked(&s), ["c.txt"]);
+        s.toggle_mark(4);
+        assert_eq!(picked(&s), ["c.txt", "e.txt"]);
+        assert_eq!(s.marked_files(), (2, 10));
+        s.toggle_mark(4);
+        assert_eq!((picked(&s), s.marked_count()), (vec!["c.txt"], 0));
+
+        // Shift: from where it started, in both directions, headers left out.
+        let mut s = list();
+        s.set_order(ResultSort::Name, true, Grouping::Kind);
+        let rows: Vec<usize> = (0..s.rows.len()).filter(|&r| s.entry_at(r).is_some()).collect();
+        s.pick(rows[2]);
+        s.range_to(rows[4]);
+        assert_eq!(picked(&s).len(), 3);
+        s.range_to(rows[1]);
+        assert_eq!(picked(&s).len(), 2);
+        s.step_range(-1);
+        assert_eq!(picked(&s).len(), 3);
+        s.step(1);
+        assert_eq!(picked(&s).len(), 1);
+
+        // Ctrl+A, and the selection outlives another order.
+        let mut s = list();
+        s.select_all();
+        s.toggle_mark(0);
+        s.set_order(ResultSort::Name, false, Grouping::None);
+        assert_eq!(picked(&s), ["e.txt", "d.jpg", "c.txt", "b.txt"]);
+        s.invert_selection();
+        assert_eq!(picked(&s), ["a.txt"]);
+        assert_eq!(s.select_where(false, |e| e.name.ends_with(".txt")), 4);
+
+        // Deleted, renamed and moved with their folder.
+        let mut s = list();
+        s.pick(1);
+        std::fs::remove_file(&paths[1]).unwrap();
+        std::fs::rename(&paths[0], base.join("new.txt")).unwrap();
+        std::fs::rename(base.join("dir"), base.join("other")).unwrap();
+        s.update_paths(&HashMap::from([
+            (paths[1].clone(), None),
+            (paths[0].clone(), Some(base.join("new.txt"))),
+            (base.join("dir"), Some(base.join("other"))),
+        ]));
+        assert_eq!(picked(&s), ["c.txt"]);
+        s.select_all();
+        assert_eq!(picked(&s), ["new.txt", "c.txt", "d.jpg", "e.txt"]);
+        assert_eq!(s.selection()[3].path, base.join("other/e.txt"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

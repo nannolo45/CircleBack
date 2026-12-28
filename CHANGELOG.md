@@ -4,6 +4,13 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.45
+- Search results have column titles: drag the line between two to make columns wider or narrower, double-click it for the automatic width, click a title to sort
+- Select several search results with Ctrl+click, Shift+click, Shift+arrows or Ctrl+A, then copy, cut, rename, delete, star, zip or send them together
+- Ctrl+C and Ctrl+X now work on search results, and Ctrl+Shift+1 to 4 sort them
+- Results that you rename, move or delete are updated in the list
+- Renaming several items with long names no longer makes the window wider than the screen
+
 ## 0.17.44
 - Windows: on a laptop, the window no longer opens partly off the screen with minimize, maximize and close out of sight. It also moves back into view after you unplug a monitor
 - With many tabs open, the tabs get narrower instead of running under the window buttons
