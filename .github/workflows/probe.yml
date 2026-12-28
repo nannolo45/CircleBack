@@ -1,0 +1,15 @@
+name: probe
+# Temporary: how the Recycle Bin behaves on a real Windows. Removed again before merging.
+on:
+  push:
+    branches: [claude/project-thread-3frq0w]
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      - run: cargo test --locked recycle::tests::probe -- --exact --ignored --nocapture

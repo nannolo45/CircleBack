@@ -75,6 +75,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-core = "0.62"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 wayland-backend = { version = "0.3", features = ["client_system"] }
