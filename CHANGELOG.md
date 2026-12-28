@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.47
+- New Clean up page: pick one or more drives and CircleBack looks for duplicates, large files, old downloads, installers, unfinished downloads, old screenshots, JPGs next to raw photos and empty folders. Open it from the sidebar, with Ctrl+5, or by right-clicking a drive
+- You tick what goes, it moves to the Recycle Bin, and Ctrl+Z brings it back. Duplicates are compared by their contents, and one copy always stays
+- The Recycle Bin and old temporary files can be cleared at once, after a second click. System folders, programs, app data and hidden folders are never looked at for the rest
+
 ## 0.17.46
 - You can now move the window by dragging its tabs, the top bar, the path box, the row of file actions or the line at the bottom. Before, only the empty bit after the tabs worked, and with several tabs open that was tiny
 

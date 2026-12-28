@@ -1,0 +1,1134 @@
+//! The Clean up page, in place of the files: pick drives, scan them, clear
+//! what is safe at once, and review the rest group by group.
+
+use super::results_ui::cell_text;
+use super::*;
+use crate::cleanup::{self, Item, Kind, Phase, Places, Progress, Report, Swept};
+use crate::info::DriveKind;
+use crate::search::ResultSort;
+use crossbeam_channel::{Receiver, bounded};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+/// How long the clean button waits for the second click.
+const ARMED_FOR: Duration = Duration::from_secs(5);
+const CARD_H: f32 = 104.0;
+/// Room for the tick box in front of a row.
+const TICK_W: f32 = 26.0;
+
+/// Something the keyboard can stand on, on the first page.
+#[derive(Clone, PartialEq, Debug)]
+enum Stop {
+    Drive(PathBuf),
+    Scan,
+    Safe(Kind),
+    Clean,
+    Card(Kind),
+}
+
+struct Review {
+    kind: Kind,
+    query: String,
+    sort: Option<(ResultSort, bool)>,
+    /// Row the keyboard is on, and where Shift+click started.
+    cursor: usize,
+    anchor: usize,
+    reveal: bool,
+    page: usize,
+    /// Items in the order shown, and what that was made for.
+    rows: Vec<usize>,
+    rows_for: Option<(u64, String, Option<(ResultSort, bool)>)>,
+}
+
+impl Review {
+    fn new(kind: Kind) -> Self {
+        Self { kind, query: String::new(), sort: None, cursor: 0, anchor: 0, reveal: false, page: 10, rows: Vec::new(), rows_for: None }
+    }
+}
+
+struct Scan {
+    progress: Arc<Progress>,
+    places: Places,
+    rx: Receiver<Report>,
+}
+
+#[derive(Default)]
+pub(super) struct Page {
+    pub open: bool,
+    /// The tab, folder and search it was opened over: going elsewhere closes it.
+    over: Option<(usize, PathBuf, Option<String>)>,
+    /// Ticked drives (None: the built-in ones).
+    picked: Option<HashSet<PathBuf>>,
+    scan: Option<Scan>,
+    report: Option<Report>,
+    /// Where the report is from.
+    places: Places,
+    /// Changes when the lists do.
+    rev: u64,
+    review: Option<Review>,
+    at: Option<Stop>,
+    reveal: bool,
+    /// What the keyboard can reach, as drawn last frame.
+    stops: Vec<(Rect, Stop)>,
+    /// Safe groups that were unticked.
+    off: HashSet<Kind>,
+    armed: Option<Instant>,
+    sweep: Option<(Arc<AtomicUsize>, usize, Receiver<Swept>)>,
+    swept: Option<Swept>,
+    /// Items of a group, looked at again before they go: (still fine, how many
+    /// changed).
+    checking: Option<(Kind, Receiver<(Vec<Item>, usize)>)>,
+    /// Sent to the Recycle Bin, and gone from their place.
+    pending: Vec<(Kind, Item)>,
+    removed: Vec<(Kind, Item)>,
+    trash: Option<Receiver<Vec<Item>>>,
+}
+
+impl Page {
+    /// The items of a group are showing.
+    pub fn reviewing(&self) -> bool {
+        self.review.is_some()
+    }
+
+    fn busy(&self) -> bool {
+        self.scan.is_some() || self.sweep.is_some()
+    }
+
+    fn drop_paths(&mut self, gone: &HashSet<PathBuf>) -> Vec<(Kind, Item)> {
+        self.rev += 1;
+        self.report.as_mut().map(|r| r.take(gone)).unwrap_or_default()
+    }
+}
+
+/// Runs `f` on its own thread; the answer comes through the channel.
+fn background<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
+    let (tx, rx) = bounded(1);
+    let ctx = ctx.clone();
+    std::thread::Builder::new()
+        .name("cleanup".into())
+        .spawn(move || {
+            let _ = tx.send(f());
+            ctx.request_repaint();
+        })
+        .ok()
+        .map(|_| rx)
+}
+
+fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Color32) {
+    let r = Rect::from_center_size(c, Vec2::splat(15.0));
+    let round = pal.r.min(4.0);
+    if on {
+        p.rect_filled(r, round, ink);
+        paint_glyph(p, r.shrink(2.0), Glyph::Check, theme::on_color(ink));
+    } else {
+        p.rect_stroke(r, round, Stroke::new(1.2, pal.muted), egui::StrokeKind::Inside);
+    }
+}
+
+fn line(p: &egui::Painter, at: egui::Pos2, w: f32, text: &str, font: FontId, color: Color32) -> Rect {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(20.0));
+    let g = p.layout_job(job);
+    let r = Rect::from_min_size(at, g.size());
+    p.galley(at, g, color);
+    r
+}
+
+fn group_size(g: &cleanup::Group) -> String {
+    if g.kind == Kind::Empty { crate::i18n::items(g.items.len()) } else { fs::format_size(g.bytes()) }
+}
+
+impl App {
+    fn all_drives(&mut self) -> Vec<PathBuf> {
+        let root = fs::root();
+        if cfg!(windows) {
+            self.loader.get(&root).map(|l| l.entries.iter().map(|e| e.path.clone()).collect()).unwrap_or_default()
+        } else {
+            platform_drives(&root)
+        }
+    }
+
+    /// Built-in drives are ticked to begin with. Cloud drives show up as local
+    /// ones with a simple format (Google Drive) or as "fuse" mounts; comparing
+    /// their files would download them.
+    fn scanned_by_default(&self, d: &Path) -> bool {
+        self.drives.get(d).is_some_and(|i| {
+            i.kind == DriveKind::Local && !i.format.starts_with("fuse.") && !(cfg!(windows) && i.format.starts_with("FAT"))
+        })
+    }
+
+    fn drive_ticked(&self, d: &Path) -> bool {
+        match &self.cleanup.picked {
+            Some(p) => p.contains(d),
+            None => self.scanned_by_default(d),
+        }
+    }
+
+    fn cleanup_place(&self) -> (usize, PathBuf, Option<String>) {
+        (self.tab, self.current_dir(), self.search.as_ref().map(|s| s.title.clone().unwrap_or_else(|| s.query.clone())))
+    }
+
+    /// Show the page; with a drive, that one is the only one ticked.
+    pub(super) fn cleanup_open(&mut self, drive: Option<PathBuf>) {
+        self.cleanup.over = Some(self.cleanup_place());
+        self.cleanup.open = true;
+        self.cleanup.review = None;
+        self.cleanup.at = None;
+        self.quick_look = None;
+        if let Some(d) = drive {
+            self.cleanup.picked = Some(HashSet::from([d]));
+        }
+    }
+
+    /// Actions while the page is in front. The files behind it can't be seen,
+    /// so nothing may act on them. True: the action is dealt with.
+    pub(super) fn cleanup_gate(&mut self, a: &Action) -> bool {
+        if !self.cleanup.open {
+            return false;
+        }
+        match a {
+            Action::Back => {
+                self.cleanup_back();
+                true
+            }
+            Action::Refresh => {
+                self.cleanup_scan();
+                true
+            }
+            Action::CloseTab(k) if *k == self.tab => {
+                self.cleanup.open = false;
+                true
+            }
+            Action::Navigate(_)
+            | Action::NewTab(_)
+            | Action::ApplyView(_)
+            | Action::ShowRecent
+            | Action::ShowStarred
+            | Action::ShowFile(_)
+            | Action::FocusSearch
+            | Action::StartSearch
+            | Action::SetFilter(_)
+            | Action::SetView(_)
+            | Action::ToggleSplit
+            | Action::FocusPane(_) => {
+                self.cleanup.open = false;
+                false
+            }
+            Action::Up
+            | Action::Forward
+            | Action::LeftKey
+            | Action::Copy
+            | Action::Cut
+            | Action::Paste(_)
+            | Action::Rename
+            | Action::Delete { .. }
+            | Action::NewFolder(_)
+            | Action::NewTextFile(_)
+            | Action::Compress
+            | Action::Extract { .. }
+            | Action::ExtractDialog
+            | Action::SendNearby
+            | Action::CopySelectedPaths
+            | Action::PropertiesOfSelection
+            | Action::ShellMenu
+            | Action::StartDrag(_)
+            | Action::ToggleStar
+            | Action::FolderColor(_)
+            | Action::SelectAll
+            | Action::SelectPatternDialog
+            | Action::SelectPattern { .. }
+            | Action::InvertSelection
+            | Action::MarkCursor { .. }
+            | Action::ToggleSelectionMode
+            | Action::CopyToOther { .. }
+            | Action::SortPicker => true,
+            _ => false,
+        }
+    }
+
+    /// One step back: from a group to the first page, from there to the files.
+    fn cleanup_back(&mut self) {
+        let c = &mut self.cleanup;
+        match c.review.take() {
+            Some(r) => {
+                c.at = Some(Stop::Card(r.kind));
+                c.reveal = true;
+            }
+            None => c.open = false,
+        }
+    }
+
+    fn cleanup_scan(&mut self) {
+        let drives = self.all_drives();
+        let roots: Vec<PathBuf> = drives.iter().filter(|d| self.drive_ticked(d)).cloned().collect();
+        if self.cleanup.busy() || roots.is_empty() {
+            return;
+        }
+        let places = Places::system(roots, drives);
+        let progress = Arc::new(Progress::default());
+        let (p, pr) = (places.clone(), progress.clone());
+        let c = &mut self.cleanup;
+        if let Some(rx) = background(&self.ctx, move || cleanup::scan(&p, &pr, SystemTime::now())) {
+            c.scan = Some(Scan { progress, places, rx });
+            (c.report, c.review, c.swept, c.armed) = (None, None, None, None);
+            c.pending.clear();
+            c.removed.clear();
+            // An answer about the lists before is of no use to the new ones.
+            (c.trash, c.checking) = (None, None);
+        }
+    }
+
+    fn cleanup_stop(&mut self) {
+        if let Some(s) = &self.cleanup.scan {
+            s.progress.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Clear the ticked safe groups: the first press asks, the second does it.
+    fn cleanup_clean(&mut self) {
+        let c = &mut self.cleanup;
+        if c.busy() {
+            return;
+        }
+        if c.armed.take().is_none_or(|t| t.elapsed() > ARMED_FOR) {
+            c.armed = Some(Instant::now());
+            return;
+        }
+        let items: Vec<(Kind, Item)> = c
+            .report
+            .iter()
+            .flat_map(|r| &r.groups)
+            .filter(|g| g.kind.safe() && !c.off.contains(&g.kind))
+            .flat_map(|g| g.items.iter().map(|i| (g.kind, i.clone())))
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let done = Arc::new(AtomicUsize::new(0));
+        let (n, d) = (items.len(), done.clone());
+        c.swept = None;
+        c.sweep = background(&self.ctx, move || cleanup::sweep(&items, &d, SystemTime::now())).map(|rx| (done, n, rx));
+    }
+
+    /// Send the ticked items of the open group to the Recycle Bin.
+    fn cleanup_remove(&mut self) {
+        let (Some(r), Some(v)) = (&self.cleanup.report, &self.cleanup.review) else { return };
+        let kind = v.kind;
+        let items: Vec<Item> = r.group(kind).iter().flat_map(|g| &g.items).filter(|i| i.ticked).cloned().collect();
+        if items.is_empty() || self.cleanup_moving() {
+            return;
+        }
+        let rx = background(&self.ctx, move || {
+            let n = items.len();
+            let ok = cleanup::still_true(items);
+            let changed = n - ok.len();
+            (ok, changed)
+        });
+        self.cleanup.checking = rx.map(|rx| (kind, rx));
+    }
+
+    /// Ticked items are on their way to the Recycle Bin.
+    fn cleanup_moving(&self) -> bool {
+        self.cleanup.checking.is_some() || !self.cleanup.pending.is_empty() && !self.ops.jobs.is_empty()
+    }
+
+    /// File operations ended: take out what is gone, put back what Undo
+    /// returned, and see what is in the Recycle Bin now.
+    pub(super) fn cleanup_ops_done(&mut self) {
+        let gone = |p: &Path| p.symlink_metadata().is_err();
+        let c = &mut self.cleanup;
+        if c.report.is_none() || c.pending.is_empty() && c.removed.is_empty() {
+            return;
+        }
+        let (out, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut c.pending).into_iter().partition(|(_, i)| gone(&i.path));
+        // Some may still go: where there is no Trash, the user is asked first.
+        c.pending = rest;
+        let (still_gone, back): (Vec<_>, Vec<_>) = std::mem::take(&mut c.removed).into_iter().partition(|(_, i)| gone(&i.path));
+        c.removed = still_gone;
+        if out.is_empty() && back.is_empty() {
+            return;
+        }
+        let paths = out.into_iter().map(|(_, i)| i.path).collect();
+        let taken = c.drop_paths(&paths);
+        c.removed.extend(taken);
+        if let Some(r) = &mut c.report {
+            for (k, i) in back {
+                r.put_back(k, i);
+            }
+        }
+        let places = c.places.clone();
+        c.trash = background(&self.ctx, move || cleanup::trash_items(&places));
+    }
+
+    pub(super) fn cleanup_poll(&mut self) {
+        let c = &mut self.cleanup;
+        if let Some(s) = c.scan.take() {
+            match s.rx.try_recv() {
+                Ok(r) => {
+                    c.report = Some(r);
+                    c.places = s.places;
+                    c.rev += 1;
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    if c.open {
+                        self.ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                    c.scan = Some(s);
+                }
+                Err(_) => self.status = Some((tr!("The scan failed").to_owned(), true)),
+            }
+        }
+        if let Some(sweep) = c.sweep.take() {
+            match sweep.2.try_recv() {
+                Ok(s) => {
+                    c.drop_paths(&s.gone);
+                    c.swept = Some(s);
+                    self.drives.expire();
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    self.ctx.request_repaint_after(Duration::from_millis(100));
+                    c.sweep = Some(sweep);
+                }
+                Err(_) => {}
+            }
+        }
+        if let Some(items) = c.trash.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            c.trash = None;
+            if let Some(r) = &mut c.report {
+                r.set(Kind::Trash, items);
+                c.rev += 1;
+            }
+        }
+        if let Some((kind, (items, changed))) = c.checking.as_ref().and_then(|(k, rx)| Some((*k, rx.try_recv().ok()?))) {
+            c.checking = None;
+            if changed > 0 {
+                self.status = Some((trf!("Changed since the scan, so left alone: {}", crate::i18n::items(changed)), true));
+            }
+            if !items.is_empty() {
+                let paths: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+                c.pending.retain(|(_, i)| !paths.contains(&i.path));
+                c.pending.extend(items.into_iter().map(|i| (kind, i)));
+                self.ops.submit(Op::Trash { paths });
+            }
+        }
+        if self.cleanup.open && self.cleanup.over.as_ref() != Some(&self.cleanup_place()) {
+            self.cleanup.open = false;
+        }
+    }
+
+    /// The file under the cursor in a group, for the preview.
+    pub(super) fn cleanup_entry(&self) -> Option<Entry> {
+        let v = self.cleanup.review.as_ref()?;
+        let g = self.cleanup.report.as_ref()?.group(v.kind)?;
+        let i = g.items.get(*v.rows.get(v.cursor)?)?;
+        Some(Entry {
+            name: i.name.clone(),
+            name_lower: i.name.to_lowercase(),
+            path: i.path.clone(),
+            is_dir: i.is_dir,
+            size: i.bytes,
+            modified: i.modified,
+            ..Entry::default()
+        })
+    }
+
+    pub(super) fn cleanup_step(&mut self, step: isize) {
+        if let Some(v) = &mut self.cleanup.review
+            && !v.rows.is_empty()
+        {
+            v.cursor = step_pos(step, Some(v.cursor), v.rows.len());
+            v.anchor = v.cursor;
+            v.reveal = true;
+        }
+    }
+
+    /// Tick or untick the rows `from..=to` of the open group.
+    fn cleanup_tick(&mut self, from: usize, to: usize, on: Option<bool>) {
+        let c = &mut self.cleanup;
+        let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
+        let Some(g) = r.group_mut(v.kind) else { return };
+        for k in from.min(to)..=from.max(to) {
+            if let Some(i) = v.rows.get(k).and_then(|&k| g.items.get_mut(k)) {
+                i.ticked = on.unwrap_or(!i.ticked);
+            }
+        }
+    }
+
+    fn cleanup_press(&mut self, s: Stop) {
+        self.cleanup.at = Some(s.clone());
+        match s {
+            Stop::Drive(d) => {
+                if self.cleanup.scan.is_some() {
+                    return;
+                }
+                let mut set: HashSet<PathBuf> = self.all_drives().into_iter().filter(|d| self.drive_ticked(d)).collect();
+                if !set.remove(&d) {
+                    set.insert(d);
+                }
+                self.cleanup.picked = Some(set);
+            }
+            Stop::Scan if self.cleanup.scan.is_some() => self.cleanup_stop(),
+            Stop::Scan => self.cleanup_scan(),
+            Stop::Safe(k) => {
+                self.cleanup.armed = None;
+                if !self.cleanup.off.remove(&k) {
+                    self.cleanup.off.insert(k);
+                }
+            }
+            Stop::Clean => self.cleanup_clean(),
+            Stop::Card(k) => self.cleanup.review = Some(Review::new(k)),
+        }
+    }
+
+    pub(super) fn cleanup_keys(&mut self, ctx: &egui::Context) {
+        // An open menu has the keyboard: Esc closes only that.
+        if egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        let keys = self.keymap.clone();
+        let mut acts = Vec::new();
+        let mut moves: Vec<(Key, bool)> = Vec::new();
+        let (mut press, mut enter, mut esc, mut all, mut delete) = (false, false, false, false, false);
+        ctx.input_mut(|i| {
+            use keymap::Command as C;
+            if keys.pressed(i, C::Undo) {
+                acts.push(Action::Undo);
+            }
+            esc = keys.pressed(i, C::Back)
+                | i.consume_key(Modifiers::NONE, Key::Escape)
+                | i.consume_key(Modifiers::NONE, Key::Backspace);
+            all = keys.pressed(i, C::SelectAll);
+            delete = keys.pressed(i, C::Delete);
+            enter = i.consume_key(Modifiers::NONE, Key::Enter);
+            press = i.consume_key(Modifiers::NONE, Key::Space);
+            for k in [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
+                if i.consume_key(Modifiers::SHIFT, k) {
+                    moves.push((k, true));
+                }
+                if i.consume_key(Modifiers::NONE, k) {
+                    moves.push((k, false));
+                }
+            }
+            // Nothing typed here is meant for the files behind the page.
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+        });
+        for a in acts {
+            self.apply(a);
+        }
+        if esc {
+            if self.cleanup.scan.is_some() && self.cleanup.review.is_none() {
+                self.cleanup_stop();
+            } else {
+                self.cleanup_back();
+            }
+            return;
+        }
+        if let Some(v) = &self.cleanup.review {
+            let (page, last) = (v.page as isize, v.rows.len().saturating_sub(1));
+            for (k, shift) in moves {
+                let step = match k {
+                    Key::ArrowUp => -1,
+                    Key::ArrowDown => 1,
+                    Key::PageUp => -page,
+                    Key::PageDown => page,
+                    Key::Home => isize::MIN,
+                    Key::End => isize::MAX,
+                    Key::ArrowLeft if !shift => {
+                        self.cleanup_back();
+                        return;
+                    }
+                    _ => continue,
+                };
+                let from = self.cleanup.review.as_ref().map_or(0, |v| v.cursor);
+                self.cleanup_step(step);
+                if shift {
+                    let to = self.cleanup.review.as_ref().map_or(0, |v| v.cursor);
+                    self.cleanup_tick(from, to, Some(true));
+                }
+            }
+            let at = self.cleanup.review.as_ref().map_or(0, |v| v.cursor);
+            if press {
+                self.cleanup_tick(at, at, None);
+            }
+            if all {
+                let on = !self.cleanup_all_ticked();
+                self.cleanup_tick(0, last, Some(on));
+            }
+            if delete {
+                self.cleanup_remove();
+            }
+            if enter {
+                self.apply(Action::QuickLook);
+            }
+            return;
+        }
+        for (k, _) in moves {
+            self.cleanup_move(k);
+        }
+        if press || enter {
+            let at = self.cleanup.at.clone().filter(|s| self.cleanup.stops.iter().any(|x| x.1 == *s));
+            self.cleanup_press(at.unwrap_or(Stop::Scan));
+        }
+    }
+
+    /// Arrow keys on the first page.
+    fn cleanup_move(&mut self, k: Key) {
+        let c = &mut self.cleanup;
+        let Some(at) = c.at.as_ref().and_then(|s| c.stops.iter().position(|x| x.1 == *s)) else {
+            c.at = c.stops.first().map(|s| s.1.clone());
+            c.reveal = true;
+            return;
+        };
+        let to = match k {
+            Key::ArrowLeft => at.saturating_sub(1),
+            Key::ArrowRight => at + 1,
+            Key::Home | Key::PageUp => 0,
+            Key::End | Key::PageDown => usize::MAX,
+            _ => {
+                let (down, here) = (k == Key::ArrowDown, c.stops[at].0);
+                let nearest = c
+                    .stops
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (r, _))| if down { r.top() >= here.bottom() - 1.0 } else { r.bottom() <= here.top() + 1.0 })
+                    .min_by(|a, b| {
+                        let far = |r: &Rect| {
+                            let y = if down { r.top() - here.bottom() } else { here.top() - r.bottom() };
+                            // The closest row first, then what is right above or below.
+                            (y / 8.0).round() * 10_000.0 + (r.center().x - here.center().x).abs()
+                        };
+                        far(&a.1.0).total_cmp(&far(&b.1.0))
+                    });
+                nearest.map_or(at, |(k, _)| k)
+            }
+        };
+        c.at = c.stops.get(to.min(c.stops.len() - 1)).map(|s| s.1.clone());
+        c.reveal = true;
+    }
+
+    fn cleanup_all_ticked(&self) -> bool {
+        let c = &self.cleanup;
+        let (Some(r), Some(v)) = (&c.report, &c.review) else { return false };
+        r.group(v.kind).is_some_and(|g| v.rows.iter().all(|&k| g.items.get(k).is_some_and(|i| i.ticked)))
+    }
+
+    // ------------------------------------------------------------------
+    // Drawing
+
+    pub(super) fn cleanup_view(&mut self, ui: &mut Ui) {
+        let full = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(full, 0.0, self.pal.over_sheet());
+        // The group is empty now: back to the others.
+        if let Some(k) = self.cleanup.review.as_ref().map(|v| v.kind)
+            && self.cleanup.report.as_ref().is_none_or(|r| r.group(k).is_none())
+        {
+            self.cleanup.review = None;
+        }
+        let mut body = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(egui::Layout::top_down(egui::Align::Min)));
+        body.set_clip_rect(full.intersect(ui.clip_rect()));
+        if self.cleanup.review.is_some() {
+            self.cleanup_review(&mut body, full);
+        } else {
+            self.cleanup_overview(&mut body, full);
+        }
+    }
+
+    /// A place for the keyboard: remembers where it is and draws the ring.
+    fn cleanup_stop_at(&mut self, ui: &Ui, rect: Rect, s: Stop) {
+        if self.cleanup.at.as_ref() == Some(&s) {
+            ui.painter().rect_stroke(rect.expand(2.0), self.pal.r + 2.0, Stroke::new(1.5, self.pal.accent), egui::StrokeKind::Outside);
+            if std::mem::take(&mut self.cleanup.reveal) {
+                ui.scroll_to_rect(rect.expand(theme::SP_L), None);
+            }
+        }
+        self.cleanup.stops.push((rect, s));
+    }
+
+    fn cleanup_overview(&mut self, ui: &mut Ui, full: Rect) {
+        let pal = self.pal;
+        let drives = self.all_drives();
+        self.drives.refresh(&drives);
+        self.cleanup.stops.clear();
+        let mut pressed: Option<Stop> = None;
+        let pad = theme::SP_XL.min(full.width() * 0.04);
+        egui::ScrollArea::vertical().id_salt("cleanup_scroll").auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(pad as i8, theme::SP_L as i8)).show(ui, |ui| {
+                ui.set_max_width((full.width() - 2.0 * pad - 8.0).clamp(200.0, 1000.0));
+                ui.spacing_mut().item_spacing = vec2(theme::SP_S, theme::SP_XS);
+                ui.label(RichText::new(tr!("Clean up")).font(theme::heading(theme::TEXT_XL + 4.0)).color(pal.text));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr!(
+                            "Finds duplicates, large files and other things that take up space. Programs, system folders and hidden folders are left out."
+                        ))
+                        .color(pal.muted),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(theme::SP_M);
+                self.cleanup_drives(ui, &drives, &mut pressed);
+                ui.add_space(theme::SP_S);
+                self.cleanup_scan_row(ui, &drives, &mut pressed);
+                if self.cleanup.report.is_some() {
+                    ui.add_space(theme::SP_L);
+                    self.cleanup_safe(ui, &mut pressed);
+                    ui.add_space(theme::SP_L);
+                    self.cleanup_cards(ui, &mut pressed);
+                }
+                ui.add_space(theme::SP_L);
+            });
+        });
+        if let Some(s) = pressed {
+            self.cleanup_press(s);
+            // The ring is for the keyboard.
+            self.cleanup.at = None;
+        }
+    }
+
+    fn cleanup_drives(&mut self, ui: &mut Ui, drives: &[PathBuf], pressed: &mut Option<Stop>) {
+        let pal = self.pal;
+        let scanning = self.cleanup.scan.is_some();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(theme::SP_S);
+            for d in drives {
+                let on = match &self.cleanup.scan {
+                    Some(s) => s.places.roots.contains(d),
+                    None => self.drive_ticked(d),
+                };
+                let info = self.drives.get(d).cloned();
+                let w = 236.0f32.min(ui.max_rect().width());
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, 48.0), if scanning { Sense::hover() } else { Sense::click() });
+                let p = ui.painter();
+                p.rect_filled(rect, pal.r, if on { pal.tint(0.14) } else if resp.hovered() && !scanning { pal.hover } else { pal.chrome });
+                p.rect_stroke(rect, pal.r, Stroke::new(1.0, if on { pal.accent } else { pal.border }), egui::StrokeKind::Inside);
+                tick_box(p, &pal, rect.left_center() + vec2(18.0, 0.0), on, pal.accent);
+                let x = rect.left() + 36.0;
+                let room = rect.right() - theme::SP_S - x;
+                line(p, egui::pos2(x, rect.top() + 7.0), room, &platform_drive_name(d), FontId::proportional(theme::TEXT_M), pal.text);
+                let (text, color) = match &info {
+                    Some(i) if i.total > 0 => (
+                        trf!("{} free of {}", fs::format_size(i.free), fs::format_size(i.total)),
+                        if i.nearly_full() { drives_ui::FULL } else { pal.muted },
+                    ),
+                    Some(i) => (i.kind.label().to_owned(), pal.muted),
+                    None => (String::new(), pal.muted),
+                };
+                line(p, egui::pos2(x, rect.top() + 26.0), room, &text, FontId::proportional(theme::TEXT_S), color);
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !scanning, on, platform_drive_name(d)));
+                if resp.on_hover_text(d.display().to_string()).clicked() {
+                    *pressed = Some(Stop::Drive(d.clone()));
+                }
+                self.cleanup_stop_at(ui, rect, Stop::Drive(d.clone()));
+            }
+        });
+        if !scanning && drives.iter().any(|d| self.drive_ticked(d) && self.drives.answered(d) && !self.scanned_by_default(d)) {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr!("To find duplicates, files are read in full. On network and cloud drives they are downloaded for that."))
+                        .size(theme::TEXT_S)
+                        .color(pal.muted),
+                )
+                .wrap(),
+            );
+        }
+    }
+
+    fn cleanup_scan_row(&mut self, ui: &mut Ui, drives: &[PathBuf], pressed: &mut Option<Stop>) {
+        let pal = self.pal;
+        let any = drives.iter().any(|d| self.drive_ticked(d));
+        let running = self.cleanup.scan.as_ref().map(|s| s.progress.clone());
+        ui.horizontal(|ui| {
+            let text = match (&running, &self.cleanup.report) {
+                (Some(_), _) => tr!("Stop"),
+                (None, Some(_)) => tr!("Scan again"),
+                (None, None) => tr!("Scan"),
+            };
+            let enabled = running.is_some() || any && self.cleanup.sweep.is_none();
+            let button = if running.is_some() { egui::Button::new(text) } else { primary_button(ui, text) };
+            let r = ui.add_enabled(enabled, button.min_size(vec2(96.0, 30.0)));
+            if r.clicked() {
+                *pressed = Some(Stop::Scan);
+            }
+            self.cleanup_stop_at(ui, r.rect, Stop::Scan);
+            let note = |t: String| egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).truncate();
+            if let Some(p) = &running {
+                ui.spinner();
+                let n = crate::i18n::files(p.files.load(Ordering::Relaxed) as u64);
+                match p.phase() {
+                    Phase::Listing => {
+                        let folder = p.folder.lock().map(|f| f.display().to_string()).unwrap_or_default();
+                        ui.add(note(trf!("Looking around: {n} so far · {folder}")));
+                    }
+                    Phase::Comparing => {
+                        let (done, all) = (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
+                        ui.add(note(trf!("Comparing possible duplicates: {} of {}", fs::format_size(done.min(all)), fs::format_size(all))));
+                    }
+                }
+            } else if let Some(r) = &self.cleanup.report {
+                let n = crate::i18n::files(r.files as u64);
+                let mut t = if r.stopped { trf!("Stopped after {n}: there may be more to find") } else { trf!("{n} checked") };
+                if r.unread > 0 {
+                    t.push_str(" · ");
+                    t.push_str(&trf!("folders that could not be read: {}", r.unread));
+                }
+                ui.add(note(t));
+            } else if !any {
+                ui.add(note(tr!("Pick at least one drive").to_owned()));
+            }
+        });
+        if let Some(p) = &running
+            && p.phase() == Phase::Comparing
+        {
+            let (done, all) = (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
+            ui.add_space(theme::SP_XS);
+            thin_bar(ui, &pal, if all > 0 { done as f32 / all as f32 } else { 0.0 }, ui.available_width(), pal.accent);
+        }
+    }
+
+    /// What can go at once.
+    fn cleanup_safe(&mut self, ui: &mut Ui, pressed: &mut Option<Stop>) {
+        let pal = self.pal;
+        let rows: Vec<(Kind, String, u64)> = self
+            .cleanup
+            .report
+            .iter()
+            .flat_map(|r| &r.groups)
+            .filter(|g| g.kind.safe())
+            .map(|g| (g.kind, group_size(g), g.bytes()))
+            .collect();
+        if self.cleanup.armed.is_some_and(|t| t.elapsed() > ARMED_FOR) {
+            self.cleanup.armed = None;
+        }
+        egui::Frame::new()
+            .fill(if pal.glass() { pal.pane } else { pal.chrome })
+            .stroke(Stroke::new(1.0, pal.border))
+            .corner_radius(pal.r + 3.0)
+            .inner_margin(egui::Margin::same(theme::SP_L as i8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(tr!("Safe to clean now")).size(theme::TEXT_L).color(pal.text));
+                if let Some(s) = &self.cleanup.swept {
+                    let mut t = trf!("Freed {}", fs::format_size(s.freed));
+                    if s.failed > 0 {
+                        t.push_str(" · ");
+                        t.push_str(&trf!("In use, so left alone: {}", crate::i18n::items(s.failed)));
+                    }
+                    ui.label(RichText::new(t).color(pal.accent));
+                }
+                if rows.is_empty() {
+                    ui.label(RichText::new(tr!("Nothing here, all clean.")).color(pal.muted));
+                    return;
+                }
+                ui.add_space(theme::SP_XS);
+                let sweeping = self.cleanup.sweep.is_some();
+                let mut sum = 0;
+                for (k, size, bytes) in rows {
+                    let on = !self.cleanup.off.contains(&k);
+                    if on {
+                        sum += bytes;
+                    }
+                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), if sweeping { Sense::hover() } else { Sense::click() });
+                    let p = ui.painter();
+                    if resp.hovered() && !sweeping {
+                        p.rect_filled(rect, pal.r, pal.hover);
+                    }
+                    tick_box(p, &pal, rect.left_center() + vec2(14.0, 0.0), on, pal.accent);
+                    let size = p.text(rect.right_center() - vec2(theme::SP_S, 0.0), Align2::RIGHT_CENTER, size, FontId::proportional(theme::TEXT_M), pal.text);
+                    let x = rect.left() + 32.0;
+                    let name = line(p, egui::pos2(x, rect.center().y - 8.0), size.left() - x - theme::SP_S, k.label(), FontId::proportional(theme::TEXT_M), pal.text);
+                    let x = name.right() + theme::SP_M;
+                    if size.left() - x > 120.0 {
+                        line(p, egui::pos2(x, rect.center().y - 7.0), size.left() - x - theme::SP_M, k.hint(), FontId::proportional(theme::TEXT_S), pal.muted);
+                    }
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !sweeping, on, k.label()));
+                    if resp.on_hover_text(k.hint()).clicked() {
+                        *pressed = Some(Stop::Safe(k));
+                    }
+                    self.cleanup_stop_at(ui, rect, Stop::Safe(k));
+                }
+                ui.add_space(theme::SP_S);
+                if let Some((done, all, _)) = &self.cleanup.sweep {
+                    let done = done.load(Ordering::Relaxed);
+                    labeled_bar(ui, &pal, done as f32 / (*all).max(1) as f32, &format!("{done} / {all}"), ui.available_width().min(420.0), pal.accent);
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    let size = fs::format_size(sum);
+                    let armed = self.cleanup.armed.is_some();
+                    let b = if armed {
+                        ui.ctx().request_repaint_after(ARMED_FOR);
+                        egui::Button::new(RichText::new(trf!("Delete {size} for good? Click again")).color(Color32::WHITE)).fill(drives_ui::FULL)
+                    } else {
+                        primary_button(ui, &trf!("Clean {size}"))
+                    };
+                    let r = ui.add_enabled(sum > 0 && !self.cleanup.busy(), b.min_size(vec2(96.0, 30.0)));
+                    if r.clicked() {
+                        *pressed = Some(Stop::Clean);
+                    }
+                    self.cleanup_stop_at(ui, r.rect, Stop::Clean);
+                    ui.add(egui::Label::new(RichText::new(tr!("This can't be undone")).size(theme::TEXT_S).color(pal.muted)).truncate());
+                });
+            });
+    }
+
+    /// What needs a decision, as cards.
+    fn cleanup_cards(&mut self, ui: &mut Ui, pressed: &mut Option<Stop>) {
+        let pal = self.pal;
+        let mut cards: Vec<(Kind, String, usize, u64)> = self
+            .cleanup
+            .report
+            .iter()
+            .flat_map(|r| &r.groups)
+            .filter(|g| !g.kind.safe())
+            .map(|g| (g.kind, group_size(g), g.items.len(), g.bytes()))
+            .collect();
+        cards.sort_by_key(|c| std::cmp::Reverse(c.3));
+        ui.label(RichText::new(tr!("Worth a look")).size(theme::TEXT_L).color(pal.text));
+        if cards.is_empty() {
+            ui.label(RichText::new(tr!("Nothing found that is worth removing.")).color(pal.muted));
+            return;
+        }
+        let to = if cfg!(windows) { tr!("You choose what goes. It moves to the Recycle Bin.") } else { tr!("You choose what goes. It moves to the Trash.") };
+        ui.label(RichText::new(to).size(theme::TEXT_S).color(pal.muted));
+        ui.add_space(theme::SP_XS);
+        let gap = theme::SP_S;
+        let cols = ((ui.available_width() + gap) / (220.0 + gap)).floor().max(1.0);
+        let w = (ui.available_width() - gap * (cols - 1.0)) / cols;
+        for row in cards.chunks(cols as usize) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (k, size, n, _) in row {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, CARD_H), Sense::click());
+                    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                    p.rect_filled(rect, pal.r + 3.0, if pal.glass() { pal.pane } else { pal.chrome });
+                    if resp.hovered() {
+                        p.rect_filled(rect, pal.r + 3.0, pal.hover);
+                    }
+                    p.rect_stroke(rect, pal.r + 3.0, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                    let at = rect.min + vec2(theme::SP_L, theme::SP_M);
+                    let room = w - 2.0 * theme::SP_L;
+                    line(&p, at, room, size, theme::heading(theme::TEXT_XL + 2.0), pal.text);
+                    line(&p, at + vec2(0.0, 31.0), room, k.label(), FontId::proportional(theme::TEXT_M), pal.text);
+                    let small = FontId::proportional(theme::TEXT_S);
+                    // Empty folders are counted in the big number already.
+                    let mut y = 50.0;
+                    if *k != Kind::Empty {
+                        line(&p, at + vec2(0.0, y), room, &crate::i18n::files(*n as u64), small.clone(), pal.muted);
+                        y += 16.0;
+                    }
+                    line(&p, at + vec2(0.0, y), room, k.hint(), small, pal.muted);
+                    let arrow = Rect::from_center_size(rect.right_top() + vec2(-20.0, 24.0), Vec2::splat(12.0));
+                    paint_glyph(&p, arrow, Glyph::Chevron, pal.muted);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} {size}", k.label())));
+                    if resp.on_hover_text(k.hint()).clicked() {
+                        *pressed = Some(Stop::Card(*k));
+                    }
+                    self.cleanup_stop_at(ui, rect, Stop::Card(*k));
+                }
+            });
+            ui.add_space(gap - theme::SP_XS);
+        }
+    }
+
+    /// The items of one group, to tick what goes.
+    fn cleanup_review(&mut self, ui: &mut Ui, full: Rect) {
+        let pal = self.pal;
+        let Some(mut v) = self.cleanup.review.take() else { return };
+        let rev = self.cleanup.rev;
+        let Some(g) = self.cleanup.report.as_ref().and_then(|r| r.group(v.kind)) else { return };
+
+        // The rows, when something about them changed.
+        let key = (rev, v.query.trim().to_lowercase(), v.sort);
+        if v.rows_for.as_ref() != Some(&key) {
+            let q = &key.1;
+            v.rows = (0..g.items.len())
+                .filter(|&k| q.is_empty() || g.items[k].path.to_string_lossy().to_lowercase().contains(q.as_str()) || g.items[k].name.to_lowercase().contains(q.as_str()))
+                .collect();
+            if let Some((by, up)) = v.sort {
+                v.rows.sort_by(|&a, &b| {
+                    let (a, b) = (&g.items[a], &g.items[b]);
+                    let o = match by {
+                        ResultSort::Size => a.bytes.cmp(&b.bytes),
+                        ResultSort::Modified => a.modified.cmp(&b.modified),
+                        _ => fs::natural_cmp(&a.name.to_lowercase(), &b.name.to_lowercase()),
+                    };
+                    if up { o } else { o.reverse() }
+                });
+            }
+            v.cursor = v.cursor.min(v.rows.len().saturating_sub(1));
+            v.anchor = v.anchor.min(v.cursor);
+            v.rows_for = Some(key);
+        }
+        let (n, bytes) = g.items.iter().filter(|i| i.ticked).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
+        let all = !v.rows.is_empty() && v.rows.iter().all(|&k| g.items[k].ticked);
+
+        let (mut back, mut tick_all, mut remove) = (false, false, false);
+        // Head: what this is, a search box and "Select all".
+        let head = Rect::from_min_size(full.min, vec2(full.width(), 84.0));
+        let mut h = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(theme::SP_S, theme::SP_XS))).layout(egui::Layout::top_down(egui::Align::Min)));
+        h.horizontal(|ui| {
+            back = icon_button(ui, &pal, Glyph::Back, true, false).on_hover_text(tr!("Back")).clicked();
+            ui.label(RichText::new(v.kind.label()).font(theme::heading(theme::TEXT_XL)).color(pal.text));
+            ui.add(egui::Label::new(RichText::new(v.kind.hint()).size(theme::TEXT_S).color(pal.muted)).truncate());
+        });
+        h.add_space(theme::SP_XS);
+        h.horizontal(|ui| {
+            ui.add_space(theme::SP_S);
+            let w = (ui.available_width() - 200.0).clamp(90.0, 320.0);
+            ui.add(egui::TextEdit::singleline(&mut v.query).hint_text(tr!("Find in this list")).desired_width(w).margin(vec2(8.0, 5.0)));
+            let t = if all { tr!("Select none") } else { tr!("Select all") };
+            tick_all = ui.add(egui::Button::new(t).min_size(vec2(0.0, 26.0))).clicked();
+        });
+
+        // Foot: what goes, and the button.
+        let foot = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - 46.0), full.max);
+        ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal.divider));
+        let mut f = ui.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(theme::SP_L, theme::SP_XS))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let going = self.cleanup_moving();
+        let label = if cfg!(windows) { tr!("Move to Recycle Bin") } else { tr!("Move to Trash") };
+        let b = primary_button(&f, label).min_size(vec2(96.0, 30.0));
+        let r = f.add_enabled(n > 0 && !going, b).on_hover_text(self.keymap.label(keymap::Command::Delete));
+        remove |= r.clicked();
+        if going {
+            f.spinner();
+        }
+        f.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let t = if n > 0 { trf!("{n} selected · {}", fs::format_size(bytes)) } else { tr!("Nothing selected").to_owned() };
+            ui.add(egui::Label::new(RichText::new(t).color(if n > 0 { pal.accent } else { pal.muted })).truncate());
+        });
+
+        // The list.
+        let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
+        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+        list.spacing_mut().item_spacing = Vec2::ZERO;
+        let mut titles = list.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(body.min + vec2(TICK_W, 0.0), body.max)).layout(egui::Layout::top_down(egui::Align::Min)));
+        if let Some(by) = result_titles(&mut titles, &pal, &mut self.result_cols, Some(v.sort.unwrap_or((ResultSort::Size, false)))) {
+            v.sort = Some(match v.sort.or(Some((ResultSort::Size, false))) {
+                Some((now, up)) if now == by => (by, !up),
+                _ => (by, by.natural_ascending()),
+            });
+        }
+        list.add_space(results_ui::TITLES_H);
+        let cols = self.result_cols;
+        let row_h = if v.kind == Kind::Duplicates { 42.0 } else { ROW_H };
+        let mut area = egui::ScrollArea::vertical().id_salt(("cleanup_list", v.kind)).auto_shrink([false, false]);
+        let view_h = body.height() - results_ui::TITLES_H;
+        v.page = ((view_h / row_h) as usize).max(1);
+        let offset_id = Id::unique(("cleanup_offset", v.kind));
+        if std::mem::take(&mut v.reveal) {
+            let now: f32 = ui.data(|d| d.get_temp(offset_id)).unwrap_or(0.0);
+            let top = v.cursor as f32 * row_h;
+            if top < now {
+                area = area.vertical_scroll_offset(top);
+            } else if top + row_h > now + view_h {
+                area = area.vertical_scroll_offset(top + row_h - view_h);
+            }
+        }
+        if v.rows.is_empty() {
+            list.label(RichText::new(tr!("    No matches")).color(pal.muted));
+        }
+        let mut ticks: Option<(usize, usize, Option<bool>)> = None;
+        let mut keep: Option<PathBuf> = None;
+        let mut acts = Vec::new();
+        let items = &g.items;
+        let out = area.show_rows(&mut list, row_h, v.rows.len(), |ui, range| {
+            for row in range {
+                let i = &items[v.rows[row]];
+                let resp = item_row(ui, &pal, &cols, i, row_h, row == v.cursor);
+                if resp.clicked() {
+                    ticks = Some(if ui.input(|x| x.modifiers.shift) { (v.anchor, row, Some(true)) } else { (row, row, None) });
+                    (v.cursor, v.anchor) = (row, row);
+                }
+                if resp.secondary_clicked() {
+                    (v.cursor, v.anchor) = (row, row);
+                }
+                resp.context_menu(|ui| {
+                    menu_look(ui);
+                    if ui.add(egui::Button::new(tr!("Full-screen preview")).shortcut_text(tr!("Enter"))).clicked() {
+                        acts.push(Action::QuickLook);
+                        ui.close();
+                    }
+                    if ui.button(tr!("Show in its folder")).clicked() {
+                        acts.push(Action::ShowFile(i.path.clone()));
+                        ui.close();
+                    }
+                    if let Some(k) = &i.keep {
+                        if ui.button(tr!("Show the copy that stays")).clicked() {
+                            acts.push(Action::ShowFile(k.path.clone()));
+                            ui.close();
+                        }
+                        if ui.button(tr!("Keep this one instead")).clicked() {
+                            keep = Some(i.path.clone());
+                            ui.close();
+                        }
+                    }
+                    if ui.button(tr!("Copy path")).clicked() {
+                        acts.push(Action::CopyPath(i.path.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(offset_id, out.state.clamped_offset().y));
+        let last = v.rows.len().saturating_sub(1);
+        self.cleanup.review = Some(v);
+        self.actions.extend(acts);
+        // While a move runs, the ticks say what is moving.
+        if !going {
+            if let Some((a, b, on)) = ticks {
+                self.cleanup_tick(a, b, on);
+            }
+            if tick_all {
+                self.cleanup_tick(0, last, Some(!all));
+            }
+            if let Some(p) = keep
+                && let Some(r) = &mut self.cleanup.report
+            {
+                r.keep_instead(&p);
+                self.cleanup.rev += 1;
+            }
+        }
+        if remove {
+            self.cleanup_remove();
+        }
+        if back {
+            self.cleanup_back();
+        }
+    }
+}
+
+fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cursor: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let row = rect.shrink2(vec2(6.0, 1.0));
+    if i.ticked {
+        ui.painter().rect_filled(row, pal.r, pal.tint(0.14));
+    } else if resp.hovered() {
+        ui.painter().rect_filled(row, pal.r, pal.hover);
+    }
+    if cursor {
+        ui.painter().rect_stroke(row, pal.r, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+    }
+    tick_box(ui.painter(), pal, rect.left_center() + vec2(20.0, 0.0), i.ticked, pal.accent);
+    let left = rect.left() + TICK_W;
+    let kind = if i.is_dir { IconKind::Folder } else { file_kind(&i.name) };
+    let first = Rect::from_min_size(rect.min, vec2(rect.width(), if i.keep.is_some() { 24.0 } else { h }));
+    paint_icon(ui.painter(), Rect::from_center_size(egui::pos2(left + 24.0, first.center().y), Vec2::splat(15.0)), kind, false);
+    let [name, date, size] = cols.edges(left, rect.right());
+    let cell = |l: f32, r: f32| Rect::from_min_max(egui::pos2(l, first.top()), egui::pos2(r.max(l), first.bottom()));
+    cell_text(ui, cell(left + 32.0, name), &i.name, theme::TEXT_M, pal.text, false);
+    let mut folder = i.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    if i.managed {
+        folder = trf!("Part of a program or project · {folder}");
+    }
+    cell_text(ui, cell(name, date), &folder, theme::TEXT_S, pal.muted, false);
+    cell_text(ui, cell(date, size), &fs::format_short_time(i.modified), theme::TEXT_S, pal.muted, true);
+    if !i.is_dir {
+        cell_text(ui, cell(size, rect.right() - 8.0), &fs::format_size(i.bytes), theme::TEXT_S, pal.text, true);
+    }
+    if let Some(k) = &i.keep {
+        let under = Rect::from_min_max(egui::pos2(left + 32.0, rect.top() + 20.0), rect.max - vec2(8.0, 3.0));
+        cell_text(ui, under, &trf!("Stays: {}", k.path.display()), theme::TEXT_S, pal.muted, false);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, i.ticked, &i.name));
+    resp
+}

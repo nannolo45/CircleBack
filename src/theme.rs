@@ -851,6 +851,7 @@ pub enum Glyph {
     Eye,
     Phone,
     Send,
+    Broom,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -1076,6 +1077,11 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
                 color,
                 Stroke::NONE,
             ));
+        }
+        Glyph::Broom => {
+            line(&[(13.5, 2.0), (9.3, 6.7)]);
+            line(&[(6.8, 5.6), (11.0, 9.4), (8.2, 14.0), (2.2, 9.6), (6.8, 5.6)]);
+            line(&[(7.4, 9.3), (5.4, 11.9)]);
         }
         Glyph::Restore => {
             rect_at(3.5, 5.5, 10.5, 12.5, 0.5);

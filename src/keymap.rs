@@ -32,6 +32,7 @@ pub enum Command {
     DetailsView,
     GridView,
     Drives,
+    Cleanup,
     TogglePreview,
     InfoPanel,
     Terminal,
@@ -69,7 +70,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 58] = [
+    pub const ALL: [Command; 59] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -94,6 +95,7 @@ impl Command {
         Command::DetailsView,
         Command::GridView,
         Command::Drives,
+        Command::Cleanup,
         Command::TogglePreview,
         Command::InfoPanel,
         Command::Terminal,
@@ -156,6 +158,7 @@ impl Command {
             Command::DetailsView => tr!("Details layout"),
             Command::GridView => tr!("Thumbnails layout"),
             Command::Drives => tr!("Drives: all drives and their free space"),
+            Command::Cleanup => tr!("Clean up: duplicates, large files and more"),
             Command::TogglePreview => tr!("Preview pane on/off"),
             Command::InfoPanel => tr!("Info panel: photo and audio details"),
             Command::Terminal => tr!("Terminal panel (follows the folder)"),
@@ -267,6 +270,7 @@ impl Command {
             Command::DetailsView => vec![c(K::Num2)],
             Command::GridView => vec![c(K::Num3)],
             Command::Drives => vec![c(K::Num4)],
+            Command::Cleanup => vec![c(K::Num5)],
             Command::TogglePreview => vec![a(K::P)],
             Command::InfoPanel => vec![n(K::F11)],
             Command::Terminal => vec![n(K::F4)],
