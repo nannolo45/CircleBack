@@ -1666,11 +1666,25 @@ struct ZipItem {
 fn zip_items(sources: &[PathBuf], mut check: impl FnMut(usize, u64) -> std::io::Result<()>) -> std::io::Result<Vec<ZipItem>> {
     let mut out = Vec::new();
     let mut bytes = 0u64;
+    // Items picked in search results can come from different folders and have
+    // the same name; a zip can't hold that twice.
+    let mut taken = std::collections::HashSet::new();
     let mut stack: Vec<(PathBuf, String)> = sources
         .iter()
-        .rev()
-        .map(|s| (s.clone(), s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
+        .map(|s| {
+            let name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (stem, ext) = match name.rfind('.') {
+                Some(i) if i > 0 => name.split_at(i),
+                _ => (name.as_str(), ""),
+            };
+            let free = std::iter::once(name.clone())
+                .chain((2..).map(|n| format!("{stem} ({n}){ext}")))
+                .find(|n| taken.insert(if cfg!(windows) { n.to_lowercase() } else { n.clone() }))
+                .unwrap_or_default();
+            (s.clone(), free)
+        })
         .collect();
+    stack.reverse();
     while let Some((path, name)) = stack.pop() {
         let meta = std::fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() && cfg!(windows) {
@@ -2313,6 +2327,19 @@ mod tests {
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("b/p.txt")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(dir.join("b/q.txt")).unwrap(), "old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zip_takes_the_same_name_from_two_folders() {
+        let dir = std::env::temp_dir().join(format!("cb-zip3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("cover.jpg"), d).unwrap();
+        }
+        let items = zip_items(&[dir.join("a/cover.jpg"), dir.join("b/cover.jpg")], |_, _| Ok(())).unwrap();
+        assert_eq!(items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["cover.jpg", "cover (2).jpg"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

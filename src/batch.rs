@@ -1,6 +1,8 @@
 //! Batch rename (find and replace, or a numbered template) and glob
 //! patterns for "select by pattern". Pure functions, so they are easy to test.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -117,8 +119,17 @@ pub fn new_names(items: &[(String, Option<SystemTime>)], spec: &Spec) -> Vec<Str
         .collect()
 }
 
-/// Why a new name can't be used, if it can't.
-pub fn problem(new: &str, others: &[String], k: usize) -> Option<&'static str> {
+/// How often each new name comes up in its folder (`folders`: where each item is).
+pub fn count_names(names: &[String], folders: &[PathBuf]) -> HashMap<(PathBuf, String), usize> {
+    let mut n = HashMap::new();
+    for (name, folder) in names.iter().zip(folders) {
+        *n.entry((folder.clone(), name.trim().to_lowercase())).or_default() += 1;
+    }
+    n
+}
+
+/// Why a new name can't be used in `folder`, if it can't.
+pub fn problem(new: &str, folder: &Path, counts: &HashMap<(PathBuf, String), usize>) -> Option<&'static str> {
     let t = new.trim();
     if t.is_empty() {
         return Some(tr!("empty name"));
@@ -126,11 +137,7 @@ pub fn problem(new: &str, others: &[String], k: usize) -> Option<&'static str> {
     if t.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
         return Some(tr!("not allowed: / \\ : * ? \" < > |"));
     }
-    if others
-        .iter()
-        .enumerate()
-        .any(|(j, o)| j != k && o.eq_ignore_ascii_case(t))
-    {
+    if counts.get(&(folder.to_path_buf(), t.to_lowercase())).is_some_and(|n| *n > 1) {
         return Some(tr!("same name twice"));
     }
     None
@@ -213,8 +220,12 @@ mod tests {
             ["Rome 009.jpg", "Rome 010.JPG", "Rome 011"]
         );
         let names = vec!["a".to_string(), "A".to_string()];
-        assert_eq!(problem("a", &names, 0), Some("same name twice"));
-        assert_eq!(problem("b", &names, 0), None);
+        let (x, y) = (PathBuf::from("/x"), PathBuf::from("/y"));
+        let same = count_names(&names, &[x.clone(), x.clone()]);
+        assert_eq!(problem("a", &x, &same), Some("same name twice"));
+        assert_eq!(problem("b", &x, &same), None);
+        // Search results from different folders can get the same name.
+        assert_eq!(problem("a", &x, &count_names(&names, &[x.clone(), y])), None);
     }
 
     #[test]
