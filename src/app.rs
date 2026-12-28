@@ -3563,6 +3563,15 @@ impl App {
         let (lead, trail) = if left_buttons { (caption_w, 0.0) } else { (0.0, caption_w) };
         let mut x = full.left() + lead + 8.0;
 
+        // The strip moves the window, the tabs on it included, so there is
+        // always something to grab. Double-click on an empty part maximizes.
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let grip = Rect::from_min_max(egui::pos2(full.left() + lead, full.top()), egui::pos2(full.right() - trail, full.bottom()));
+        if self.moves_window(ui, grip).is_some_and(|d| d.double_clicked()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+
         let n = self.tabs.len();
         let avail = full.right() - trail - 48.0 - x;
         // Many tabs get narrow, so they never run under the window buttons.
@@ -3662,19 +3671,6 @@ impl App {
         if !self.custom_titlebar {
             return;
         }
-        // Empty strip: move the window, double-click to maximize.
-        let ctx = ui.ctx().clone();
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        let drag = Rect::from_min_max(
-            egui::pos2(pr.right() + 4.0, full.top()),
-            egui::pos2(full.right() - trail, full.bottom()),
-        );
-        let d = ui.interact(drag, ui.scope_id().with("caption_drag"), Sense::click_and_drag());
-        if d.double_clicked() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-        } else if d.drag_started_by(egui::PointerButton::Primary) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
         let mut buttons = vec![
             (Glyph::Minimize, tr!("Minimize")),
             (
@@ -3727,35 +3723,37 @@ impl App {
         }
     }
 
+    /// Makes a bar of the window something to grab the window by, when the
+    /// system frame is off. Call it before adding the bar's widgets: they stay
+    /// on top and keep their clicks, and egui gives a drag that starts on one
+    /// that only takes clicks to the bar.
+    fn moves_window(&mut self, ui: &Ui, bar: Rect) -> Option<egui::Response> {
+        if !self.custom_titlebar {
+            return None;
+        }
+        let r = ui.interact(bar, ui.scope_id().with("moves_window"), Sense::click_and_drag());
+        if r.drag_started_by(egui::PointerButton::Primary) {
+            let ctx = ui.ctx();
+            // A press on the very edge is already resizing the window.
+            let origin = ctx.input(|i| i.pointer.press_origin());
+            if origin.is_some_and(|p| resize_edge(ctx, p).is_none()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                // The system takes the mouse from here, and may keep the release.
+                self.release_after_drag = true;
+            }
+        }
+        Some(r)
+    }
+
     /// Resize handles along the window edges when the system frame is off.
     fn resize_edges(&mut self, ctx: &egui::Context) {
-        if !self.custom_titlebar || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        if !self.custom_titlebar {
             return;
         }
         let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
             return;
         };
-        let r = ctx.content_rect();
-        let m = 5.0;
-        let (l, rt, t, b) = (
-            pos.x < r.left() + m,
-            pos.x > r.right() - m,
-            pos.y < r.top() + m,
-            pos.y > r.bottom() - m,
-        );
-        use egui::{CursorIcon as C, ResizeDirection as D};
-        let dir = match (l, rt, t, b) {
-            (true, _, true, _) => Some((D::NorthWest, C::ResizeNwSe)),
-            (_, true, true, _) => Some((D::NorthEast, C::ResizeNeSw)),
-            (true, _, _, true) => Some((D::SouthWest, C::ResizeNeSw)),
-            (_, true, _, true) => Some((D::SouthEast, C::ResizeNwSe)),
-            (true, ..) => Some((D::West, C::ResizeHorizontal)),
-            (_, true, ..) => Some((D::East, C::ResizeHorizontal)),
-            (_, _, true, _) => Some((D::North, C::ResizeVertical)),
-            (_, _, _, true) => Some((D::South, C::ResizeVertical)),
-            _ => None,
-        };
-        if let Some((d, cursor)) = dir {
+        if let Some((d, cursor)) = resize_edge(ctx, pos) {
             ctx.set_cursor_icon(cursor);
             if ctx.input(|i| i.pointer.primary_pressed()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
@@ -4713,6 +4711,7 @@ impl App {
         let items: Vec<ToolItem> = self.toolbar.iter().filter(|x| x.1).map(|x| x.0).collect();
         self.omni = items.contains(&ToolItem::Path) && !items.contains(&ToolItem::Search);
         let bar = ui.max_rect();
+        self.moves_window(ui, bar.expand2(vec2(8.0, 7.0)));
         // Right-click on an empty part of the bar: customize it. Made before
         // the buttons, so they sit on top and get their clicks.
         let bg = ui.interact(bar, ui.scope_id().with("toolbar_bg"), Sense::click());
@@ -4897,6 +4896,7 @@ impl App {
     /// selection, or in the folder when nothing is picked.
     /// The big folder name above the files (Swiss look; any look can turn it on).
     fn title_header(&mut self, ui: &mut Ui) {
+        self.moves_window(ui, ui.max_rect().expand2(vec2(22.0, 12.0)));
         let pal = self.pal;
         let dir = self.current_dir();
         let parts: Vec<String> = dir
@@ -4925,6 +4925,7 @@ impl App {
     }
 
     fn action_bar_ui(&mut self, ui: &mut Ui) {
+        self.moves_window(ui, ui.max_rect().expand2(vec2(8.0, 4.0)));
         let pal = self.pal;
         let km = self.keymap.clone();
         let dir = self.current_dir();
@@ -7650,6 +7651,7 @@ impl App {
     }
 
     fn status_bar(&mut self, ui: &mut Ui) {
+        self.moves_window(ui, ui.max_rect().expand2(vec2(12.0, 2.0)));
         let pal = self.pal;
         ui.horizontal(|ui| {
             ui.set_height(22.0);
@@ -11875,6 +11877,33 @@ fn setup_style(ctx: &egui::Context) {
         s.interaction.selectable_labels = false;
         s.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     });
+}
+
+/// The window edge under `pos` to resize by, and its cursor. None when maximized.
+fn resize_edge(ctx: &egui::Context, pos: egui::Pos2) -> Option<(egui::ResizeDirection, egui::CursorIcon)> {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return None;
+    }
+    let r = ctx.content_rect();
+    let m = 5.0;
+    let (l, rt, t, b) = (
+        pos.x < r.left() + m,
+        pos.x > r.right() - m,
+        pos.y < r.top() + m,
+        pos.y > r.bottom() - m,
+    );
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    match (l, rt, t, b) {
+        (true, _, true, _) => Some((D::NorthWest, C::ResizeNwSe)),
+        (_, true, true, _) => Some((D::NorthEast, C::ResizeNeSw)),
+        (true, _, _, true) => Some((D::SouthWest, C::ResizeNeSw)),
+        (_, true, _, true) => Some((D::SouthEast, C::ResizeNwSe)),
+        (true, ..) => Some((D::West, C::ResizeHorizontal)),
+        (_, true, ..) => Some((D::East, C::ResizeHorizontal)),
+        (_, _, true, _) => Some((D::North, C::ResizeVertical)),
+        (_, _, _, true) => Some((D::South, C::ResizeVertical)),
+        _ => None,
+    }
 }
 
 impl eframe::App for App {
