@@ -10464,7 +10464,8 @@ impl App {
                     let mut bad = 0;
                     let mut changed = 0;
                     ui.add_space(theme::SP_S);
-                    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                    // Long names scroll sideways instead of widening the window.
+                    egui::ScrollArea::both().max_width(560.0).max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
                         egui::Grid::new("batch_preview").num_columns(3).striped(true).show(ui, |ui| {
                             for (k, ((old, _), new)) in items.iter().zip(&names).enumerate() {
                                 let prob = if new == old { None } else { batch::problem(new, &folders[k], &counts) };

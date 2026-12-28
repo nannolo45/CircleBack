@@ -9,6 +9,7 @@ New versions go at the top, under a "## x.y.z" heading.
 - Select several search results with Ctrl+click, Shift+click, Shift+arrows or Ctrl+A, then copy, cut, rename, delete, star, zip or send them together
 - Ctrl+C and Ctrl+X now work on search results, and Ctrl+Shift+1 to 4 sort them
 - Results that you rename, move or delete are updated in the list
+- Renaming several items with long names no longer makes the window wider than the screen
 
 ## 0.17.44
 - Windows: on a laptop, the window no longer opens partly off the screen with minimize, maximize and close out of sight. It also moves back into view after you unplug a monitor
