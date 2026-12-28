@@ -35,6 +35,7 @@ mod rules_ui;
 mod nearby_ui;
 mod search_list_ui;
 mod drives_ui;
+mod cleanup_ui;
 mod results_ui;
 use results_ui::{Picked, ResultCols, outermost, result_row, result_titles};
 
@@ -864,6 +865,8 @@ enum Action {
     Nearby,
     CloseNearby,
     SendNearby,
+    /// The Clean up page, for one drive when given.
+    Cleanup(Option<PathBuf>),
     /// Go to a file's folder with it selected.
     ShowFile(PathBuf),
     NewTextFile(PathBuf),
@@ -1151,6 +1154,7 @@ pub struct App {
     auto_note: Option<(String, std::time::Instant)>,
     /// Sending to and receiving from devices on the network.
     nearby: nearby_ui::Nearby,
+    cleanup: cleanup_ui::Page,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1161,6 +1165,7 @@ enum SideTarget {
     SaveView,
     Recent,
     Starred,
+    Cleanup,
 }
 
 /// Ctrl+K: every command, searchable.
@@ -1669,6 +1674,7 @@ impl App {
                 .map(|v| crate::update::changelog_between(crate::update::CHANGELOG, v, env!("CARGO_PKG_VERSION")))
                 .filter(|n| !n.is_empty()),
             nearby: nearby_ui::Nearby::default(),
+            cleanup: cleanup_ui::Page::default(),
         };
         app.organizer.set(&app.rules);
         app.nearby_startup();
@@ -2293,6 +2299,9 @@ impl App {
     // Actions
 
     fn apply(&mut self, action: Action) {
+        if self.cleanup_gate(&action) {
+            return;
+        }
         match action {
             Action::Select { col, path, is_dir } => self.select(col, path, is_dir),
             Action::ToggleMark { col, path } => self.toggle_mark(col, path),
@@ -2454,6 +2463,7 @@ impl App {
                 let dest = fs::unique_dest(&dir, &format!("{base}.zip"));
                 self.ops.submit(Op::Compress { sources, dest });
             }
+            Action::Cleanup(drive) => self.cleanup_open(drive),
             Action::Nearby => self.nearby_open(Vec::new()),
             Action::CloseNearby => self.nearby_close(),
             Action::SendNearby => {
@@ -3612,9 +3622,12 @@ impl App {
             // Too narrow for a name: only the icon, in the middle.
             let icon_x = (r.width() / 2.0).min(18.0);
             let icon = Rect::from_center_size(r.left_center() + vec2(icon_x, 0.0), Vec2::splat(15.0f32.min(r.width())));
+            let cleaning = k == self.tab && self.cleanup.open;
             let searching = if k == self.tab { self.search.as_ref() } else { self.tabs[k].search.as_ref() };
             let search_label = searching.map(|s| s.title.clone().unwrap_or_else(|| format!("“{}”", s.query)));
-            if search_label.is_some() {
+            if cleaning {
+                paint_glyph(&painter, icon, Glyph::Broom, pal.accent);
+            } else if search_label.is_some() {
                 paint_glyph(&painter, icon, Glyph::Search, pal.accent);
             } else if fs::is_drives(&dir) {
                 paint_glyph(&painter, icon, Glyph::Drive, pal.accent);
@@ -3630,6 +3643,7 @@ impl App {
                     r.left_center() + vec2(32.0, 0.0),
                     Align2::LEFT_CENTER,
                     match &search_label {
+                        _ if cleaning => tr!("Clean up").to_owned(),
                         Some(q) => q.clone(),
                         None => fs::display_name(&dir),
                     },
@@ -4406,6 +4420,7 @@ impl App {
         let filter_empty = self.columns[self.active].filter.is_empty();
         let selection_mode = self.selection_mode;
         let searching = self.search.is_some();
+        let cleaning = self.cleanup.open;
         ctx.input_mut(|i| {
             use keymap::Command as C;
             // Split view: F5/F6 copy or move across (Total Commander style).
@@ -4438,6 +4453,7 @@ impl App {
                     C::DetailsView => Action::SetView(ViewMode::Details),
                     C::GridView => Action::SetView(ViewMode::Grid),
                     C::Drives => Action::Navigate(fs::drives_dir()),
+                    C::Cleanup => Action::Cleanup(None),
                     C::TogglePreview => Action::TogglePreview,
                     C::InfoPanel => Action::ToggleInfo,
                     C::Terminal => Action::ToggleTerminal,
@@ -4451,7 +4467,7 @@ impl App {
                     _ => continue,
                 });
             }
-            if text_focused {
+            if text_focused || cleaning {
                 return;
             }
             // Item commands: only when no text box has focus. A plain Space
@@ -4515,6 +4531,10 @@ impl App {
         }
         if self.side_focus.is_some() {
             self.sidebar_keys(ctx);
+            return;
+        }
+        if self.cleanup.open {
+            self.cleanup_keys(ctx);
             return;
         }
         if self.search_keys(ctx) {
@@ -4835,7 +4855,7 @@ impl App {
                                     (Glyph::Details, ViewMode::Details, keymap::Command::DetailsView),
                                     (Glyph::Grid, ViewMode::Grid, keymap::Command::GridView),
                                 ] {
-                                    let on = self.view == v && !self.at_overview();
+                                    let on = self.view == v && !self.at_overview() && !self.cleanup.open;
                                     let r = small_toggle(ui, &pal, g, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
                                     self.ring_reg(Zone::Top, r.rect, Action::SetView(v));
                                     if r.clicked() {
@@ -5718,7 +5738,9 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let cur = self.current_dir();
+        let cleaning = self.cleanup.open;
+        // No folder is lit up while the Clean up page is in front of it.
+        let cur = if cleaning { PathBuf::from("\0") } else { self.current_dir() };
         self.side_items_next.clear();
         // Settings, always at the bottom left.
         egui::Panel::bottom("side_settings")
@@ -5756,7 +5778,7 @@ impl App {
                         self.actions.push(Action::Navigate(h));
                     }
                 }
-                let showing = self.search.as_ref().and_then(|s| s.title.clone());
+                let showing = self.search.as_ref().filter(|_| !cleaning).and_then(|s| s.title.clone());
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Clock), tr!("Recent"), "", showing.as_deref() == Some(tr!("Recent")));
                 self.side_register(&r, SideTarget::Recent, tr!("Recent"));
                 if r.clicked() {
@@ -5777,6 +5799,12 @@ impl App {
                 }
                 if r.middle_clicked() {
                     self.actions.push(Action::NewTab(all));
+                }
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Broom), tr!("Clean up"), "", cleaning)
+                    .on_hover_text(trf!("Find duplicates, large files and more ({})", self.keymap.label(keymap::Command::Cleanup)));
+                self.side_register(&r, SideTarget::Cleanup, tr!("Clean up"));
+                if r.clicked() {
+                    self.actions.push(Action::Cleanup(None));
                 }
 
                 if self.section(ui, tr!("Favorites"), tr!("Favorites")) {
@@ -6089,6 +6117,7 @@ impl App {
         }
         add(tr!("Saved view"), tr!("Save current view…").into(), String::new(), vec![Action::SaveViewDialog]);
         add(tr!("Go to"), tr!("Drives: free space on all drives").into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
+        add(tr!("Go to"), tr!("Clean up: duplicates, large files and more").into(), k(C::Cleanup), vec![Action::Cleanup(None)]);
         add(tr!("Go to"), tr!("Back").into(), k(C::Back), vec![Action::Back]);
         add(tr!("Go to"), tr!("Forward").into(), k(C::Forward), vec![Action::Forward]);
         add(tr!("Go to"), tr!("Parent folder").into(), k(C::Up), vec![Action::Up]);
@@ -7057,6 +7086,7 @@ impl App {
                 SideTarget::SaveView => self.apply(Action::SaveViewDialog),
                 SideTarget::Recent => self.apply(Action::ShowRecent),
                 SideTarget::Starred => self.apply(Action::ShowStarred),
+                SideTarget::Cleanup => self.apply(Action::Cleanup(None)),
             }
         }
     }
@@ -7653,12 +7683,15 @@ impl App {
     fn status_bar(&mut self, ui: &mut Ui) {
         self.moves_window(ui, ui.max_rect().expand2(vec2(12.0, 2.0)));
         let pal = self.pal;
+        let cleaning = self.cleanup.open;
         ui.horizontal(|ui| {
             ui.set_height(22.0);
             ui.spacing_mut().item_spacing.x = 14.0;
             let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
             let a = self.active;
-            if let Some(s) = &self.search {
+            if cleaning {
+                ui.label(small(tr!("Clean up").to_owned(), pal.text));
+            } else if let Some(s) = &self.search {
                 ui.label(small(trf!("{} items", s.count()), pal.text));
                 let n = s.marked_count();
                 if n > 0 {
@@ -7723,7 +7756,7 @@ impl App {
                 }
             }
             let filter = self.columns[a].filter.clone();
-            if !filter.is_empty() {
+            if !filter.is_empty() && !cleaning {
                 ui.label(small(trf!("Filter: {filter}  (Esc clears)"), pal.text));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -7759,6 +7792,7 @@ impl App {
                 self.sorted_badge(ui);
                 ui.label(small(
                     match self.view {
+                        _ if cleaning => "",
                         _ if self.at_overview() => tr!("Drives"),
                         ViewMode::Columns => tr!("Columns"),
                         ViewMode::Details => tr!("Details"),
@@ -7889,7 +7923,9 @@ impl App {
             return;
         }
         if step != 0 {
-            if let Some(s) = self.search.as_mut() {
+            if self.cleanup.open {
+                self.cleanup_step(step);
+            } else if let Some(s) = self.search.as_mut() {
                 s.step(step);
             } else {
                 self.move_selection(|cur, len| step_pos(step, cur, len));
@@ -8243,6 +8279,9 @@ impl App {
 
     /// The item the cursor is on: the search result or the active column's selection.
     fn focused_entry(&mut self) -> Option<Entry> {
+        if self.cleanup.open {
+            return self.cleanup_entry();
+        }
         if let Some(s) = &self.search {
             return s.selected().cloned();
         }
@@ -8254,6 +8293,12 @@ impl App {
     fn preview_pane(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let a = self.active;
+        if self.cleanup.open {
+            if let Some(e) = self.cleanup_entry() {
+                self.preview_entry(ui, e, false);
+            }
+            return;
+        }
         if let Some(s) = self.search.as_ref().filter(|s| s.marked_count() > 0) {
             let (files, bytes) = s.marked_files();
             ui.add_space(theme::SP_M);
@@ -9574,6 +9619,10 @@ impl App {
         }
         if is_dir && ui.button(tr!("Open in new tab")).clicked() {
             self.actions.push(Action::NewTab(path.to_path_buf()));
+            ui.close();
+        }
+        if at_root && ui.button(tr!("Clean up this drive\u{2026}")).clicked() {
+            self.actions.push(Action::Cleanup(Some(path.to_path_buf())));
             ui.close();
         }
         if is_dir && self.split && ui.button(tr!("Open in other pane")).clicked() {
@@ -11943,6 +11992,7 @@ impl eframe::App for App {
                 self.pending_select = Some(p);
             }
             self.refresh_results(r.undo.as_ref());
+            self.cleanup_ops_done();
             if let Some(u) = r.undo {
                 self.undo_stack.push(u);
                 if self.undo_stack.len() > 100 {
@@ -11963,6 +12013,7 @@ impl eframe::App for App {
         self.git.poll();
         self.updater.poll(&ctx);
         self.nearby_poll();
+        self.cleanup_poll();
         if let Some(t) = self.search_restart {
             if t.elapsed() > std::time::Duration::from_millis(180) {
                 self.apply(Action::StartSearch);
@@ -12102,13 +12153,15 @@ impl eframe::App for App {
                 .show_separator_line(seps)
                 .show(ui, |ui| self.nearby_panel(ui));
         }
-        if self.split {
+        // The Clean up page takes the place of everything about the files.
+        let cleaning = self.cleanup.open;
+        if self.split && !cleaning {
             egui::Panel::bottom("fkeys")
                 .frame(bar(on_glass(if tiled { pal.chrome } else { pal.tabbar }), 6, 3))
                 .show_separator_line(false)
                 .show(ui, |ui| self.fkey_bar(ui));
         }
-        if self.show_preview {
+        if self.show_preview && (!cleaning || self.cleanup.reviewing()) {
             let under = ui.painter().add(egui::Shape::Noop);
             let pane = if glass { egui::Frame::new().outer_margin(egui::Margin::same(half)) } else { bar(pal.chrome, 0, 0) };
             let lo = if self.info_mode { 380.0 } else { 200.0 };
@@ -12134,8 +12187,9 @@ impl eframe::App for App {
             }
         }
         // The folder title, the action bar and the files make one tile.
-        let title = pal.title_header && self.search.is_none();
-        let stack = [title, self.action_bar];
+        let title = pal.title_header && self.search.is_none() && !cleaning;
+        let action_bar = self.action_bar && !cleaning;
+        let stack = [title, action_bar];
         let first = stack.iter().position(|x| *x);
         let part = |k: usize, fill: Color32, x: i8, y: i8| {
             let f = egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(x, y));
@@ -12173,7 +12227,7 @@ impl eframe::App for App {
                 .show_separator_line(seps)
                 .show(ui, |ui| self.title_header(ui));
         }
-        if self.action_bar {
+        if action_bar {
             egui::Panel::top("actionbar")
                 .frame(part(1, pal.sheet, 8, 4))
                 .show_separator_line(seps)
@@ -12207,7 +12261,9 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(center)
             .show(ui, |ui| {
-                if self.split {
+                if cleaning {
+                    self.cleanup_view(ui);
+                } else if self.split {
                     self.split_view(ui);
                 } else {
                     self.drawing_focused = true;

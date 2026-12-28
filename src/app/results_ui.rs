@@ -33,7 +33,7 @@ impl Default for ResultCols {
 impl ResultCols {
     /// Where the folder, date and size columns start in a row from `left` to
     /// `right`. In a narrow list the date and size give way first.
-    fn edges(&self, left: f32, right: f32) -> [f32; 3] {
+    pub(super) fn edges(&self, left: f32, right: f32) -> [f32; 3] {
         let w = (right - left).max(0.0);
         let fit = ((w - MIN_NAME - MIN_FOLDER).max(0.0) / (self.date + self.size).max(1.0)).min(1.0);
         let size = right - self.size * fit;
@@ -146,7 +146,7 @@ pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, s
 
 /// One line of text in a column; what doesn't fit ends with "…". Returns
 /// where it is, if there was room.
-fn cell_text(ui: &Ui, cell: Rect, text: &str, size: f32, color: Color32, at_right: bool) -> Option<Rect> {
+pub(super) fn cell_text(ui: &Ui, cell: Rect, text: &str, size: f32, color: Color32, at_right: bool) -> Option<Rect> {
     let room = cell.width() - 2.0 * PAD;
     if room <= 0.0 {
         return None;

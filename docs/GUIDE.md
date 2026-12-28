@@ -232,6 +232,41 @@ cards, and typing filters them. Drop files on a card to put them on that drive. 
 layout buttons (Ctrl+1, 2, 3) show the drives as a plain list instead; **Ctrl+4**
 brings the cards back.
 
+### Clean up
+
+**Clean up** in the sidebar (or **Ctrl+5**) finds what takes up space for nothing. Tick
+the drives to look through and press **Scan**. To look at one drive only, right-click it
+and choose **Clean up this drive…**
+
+![The Clean up page](img/33-cleanup.png)
+
+**Safe to clean now** is what can go at once: the Recycle Bin, temporary files that
+programs left behind (Windows, untouched for a day or more) and saved thumbnails
+(Linux). Untick what should stay. The button asks for a second click, because this can't
+be undone.
+
+**Worth a look** is for you to decide. Open a card, tick what goes, and press **Move to
+Recycle Bin**; **Ctrl+Z** brings it back.
+
+| Card | What is in it |
+|---|---|
+| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. One copy always stays, and each row says which; right-click and choose **Keep this one instead** to swap. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
+| Large files | 100 MB or more. Files of programs, games and projects are marked as such |
+| Old downloads | In Downloads for more than 90 days |
+| Installers | Setup files and packages |
+| Unfinished downloads | Parts of downloads and temporary files older than a week (ticked for you) |
+| JPGs next to raw photos | The JPG of a photo whose raw file is in the same folder |
+| Old screenshots | Older than 30 days |
+| Empty folders | With nothing in them, at any depth |
+
+In a list, **Up / Down** move, **Space** ticks, **Shift+arrows** tick several, **Ctrl+A**
+ticks all, **Enter** shows the file full screen, **Delete** moves the ticked ones, and
+**Esc** goes back.
+
+System folders, programs, app data, hidden folders and files that are only in the cloud
+are left out. Network and removable drives are not ticked at first: finding duplicates
+means reading files in full, which takes long there.
+
 ## 4. Sorting
 
 ![The sort menu (Ctrl+Shift+S)](img/23-sort-menu.png)
@@ -852,6 +887,7 @@ and maximize buttons on the left or the right.
 | Copy / Move to other pane | F5 / F6 (split view) |
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Drives: all drives and their free space | Ctrl+4 |
+| Clean up: duplicates, large files and more | Ctrl+5 |
 | Wider / narrower column | Ctrl+Shift+Right / Ctrl+Shift+Left |
 | Fit column / all columns to content | Ctrl+Shift+W / Ctrl+Shift+A |
 | Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |

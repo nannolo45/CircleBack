@@ -4749,3 +4749,243 @@ Nothing
 	de={first} und {} weitere
 	ru={first} и ещё {}
 	it={first} e altri {}
+Recycle Bin
+	de=Papierkorb
+	ru=Корзина
+	it=Cestino
+Trash
+	de=Papierkorb
+	ru=Корзина
+	it=Cestino
+Temporary files of programs
+	de=Temporäre Dateien von Programmen
+	ru=Временные файлы программ
+	it=File temporanei dei programmi
+Saved thumbnails
+	de=Gespeicherte Vorschaubilder
+	ru=Сохранённые миниатюры
+	it=Miniature salvate
+Duplicates
+	de=Duplikate
+	ru=Дубликаты
+	it=Duplicati
+Large files
+	de=Große Dateien
+	ru=Большие файлы
+	it=File grandi
+Old downloads
+	de=Alte Downloads
+	ru=Старые загрузки
+	it=Vecchi download
+Installers
+	de=Installationsdateien
+	ru=Установщики
+	it=Programmi di installazione
+Unfinished downloads
+	de=Unfertige Downloads
+	ru=Незавершённые загрузки
+	it=Download incompleti
+JPGs next to raw photos
+	de=JPGs neben Raw-Fotos
+	ru=JPG рядом с RAW-снимками
+	it=JPG accanto a foto raw
+Old screenshots
+	de=Alte Screenshots
+	ru=Старые снимки экрана
+	it=Vecchi screenshot
+Empty folders
+	de=Leere Ordner
+	ru=Пустые папки
+	it=Cartelle vuote
+Everything you deleted earlier. It can't be brought back after this.
+	de=Alles, was Sie früher gelöscht haben. Danach lässt es sich nicht mehr wiederherstellen.
+	ru=Всё, что вы удалили раньше. После этого восстановить его нельзя.
+	it=Tutto ciò che hai eliminato in passato. Dopo non si può più recuperare.
+Left behind by programs and not touched for a day or more
+	de=Von Programmen zurückgelassen und seit mindestens einem Tag unberührt
+	ru=Оставлены программами и не менялись сутки или дольше
+	it=Lasciati dai programmi e non toccati da almeno un giorno
+They are made again when needed
+	de=Sie werden bei Bedarf neu erstellt
+	ru=При необходимости они создаются заново
+	it=Vengono ricreate quando servono
+Extra copies of a file that stays. The contents were compared, not only the names.
+	de=Zusätzliche Kopien einer Datei, die bleibt. Verglichen wurde der Inhalt, nicht nur der Name.
+	ru=Лишние копии файла, который останется. Сравнивалось содержимое, а не только имена.
+	it=Copie in più di un file che resta. È stato confrontato il contenuto, non solo il nome.
+Files of 100 MB or more
+	de=Dateien ab 100 MB
+	ru=Файлы от 100 МБ
+	it=File da 100 MB in su
+In Downloads for more than 90 days
+	de=Seit mehr als 90 Tagen in Downloads
+	ru=В «Загрузках» дольше 90 дней
+	it=In Download da più di 90 giorni
+Setup files and packages, usually not needed after installing
+	de=Setup-Dateien und Pakete, nach der Installation meist unnötig
+	ru=Установочные файлы и пакеты, после установки обычно не нужны
+	it=File di installazione e pacchetti, di solito inutili dopo l'installazione
+Parts of downloads and temporary files, older than a week
+	de=Teile von Downloads und temporäre Dateien, älter als eine Woche
+	ru=Части загрузок и временные файлы старше недели
+	it=Parti di download e file temporanei, più vecchi di una settimana
+A raw photo with the same name is in the same folder
+	de=Ein Raw-Foto mit demselben Namen liegt im selben Ordner
+	ru=В той же папке есть RAW-снимок с тем же именем
+	it=Nella stessa cartella c'è una foto raw con lo stesso nome
+Screenshots and screen recordings older than 30 days
+	de=Screenshots und Bildschirmaufnahmen, älter als 30 Tage
+	ru=Снимки и записи экрана старше 30 дней
+	it=Screenshot e registrazioni dello schermo più vecchi di 30 giorni
+Folders with nothing in them, at any depth
+	de=Ordner, in denen auch in Unterordnern nichts liegt
+	ru=Папки, в которых ничего нет, даже во вложенных
+	it=Cartelle senza nulla dentro, nemmeno nelle sottocartelle
+The scan failed
+	de=Die Suche ist fehlgeschlagen
+	ru=Не удалось выполнить поиск
+	it=La scansione non è riuscita
+Changed since the scan, so left alone: {}
+	de=Seit der Suche geändert, daher nicht angetastet: {}
+	ru=Изменились после поиска и не тронуты: {}
+	it=Modificati dopo la scansione, quindi lasciati stare: {}
+Clean up
+	de=Aufräumen
+	ru=Очистка
+	it=Pulizia
+Finds duplicates, large files and other things that take up space. Programs, system folders and hidden folders are left out.
+	de=Findet Duplikate, große Dateien und anderes, was Platz belegt. Programme, Systemordner und versteckte Ordner werden ausgelassen.
+	ru=Находит дубликаты, большие файлы и другое, что занимает место. Программы, системные и скрытые папки не затрагиваются.
+	it=Trova duplicati, file grandi e altro che occupa spazio. Programmi, cartelle di sistema e cartelle nascoste sono esclusi.
+To find duplicates, files are read in full. On network and cloud drives they are downloaded for that.
+	de=Um Duplikate zu finden, werden Dateien ganz gelesen. Von Netz- und Cloud-Laufwerken werden sie dafür heruntergeladen.
+	ru=Чтобы найти дубликаты, файлы читаются целиком. С сетевых и облачных дисков они для этого скачиваются.
+	it=Per trovare i duplicati i file vengono letti per intero. Dalle unità di rete e cloud vengono scaricati per farlo.
+Stop
+	de=Stopp
+	ru=Остановить
+	it=Ferma
+Scan again
+	de=Erneut suchen
+	ru=Искать снова
+	it=Nuova scansione
+Scan
+	de=Suchen
+	ru=Найти
+	it=Scansiona
+Looking around: {n} so far · {folder}
+	de=Wird durchsucht: bisher {n} · {folder}
+	ru=Просмотр папок: пока {n} · {folder}
+	it=Ricerca in corso: finora {n} · {folder}
+Comparing possible duplicates: {} of {}
+	de=Mögliche Duplikate werden verglichen: {} von {}
+	ru=Сравнение возможных дубликатов: {} из {}
+	it=Confronto dei possibili duplicati: {} di {}
+Stopped after {n}: there may be more to find
+	de=Gestoppt nach {n}: Es gibt vielleicht noch mehr
+	ru=Остановлено, просмотрено: {n}. Возможно, есть ещё
+	it=Fermata dopo {n}: potrebbe esserci altro
+{n} checked
+	de={n} geprüft
+	ru=Проверено: {n}
+	it=Controllati: {n}
+folders that could not be read: {}
+	de=nicht lesbare Ordner: {}
+	ru=не удалось прочитать папок: {}
+	it=cartelle non leggibili: {}
+Pick at least one drive
+	de=Wählen Sie mindestens ein Laufwerk
+	ru=Выберите хотя бы один диск
+	it=Scegli almeno un'unità
+Safe to clean now
+	de=Kann sofort weg
+	ru=Можно удалить сразу
+	it=Si può eliminare subito
+Freed {}
+	de={} freigegeben
+	ru=Освобождено: {}
+	it=Liberati {}
+In use, so left alone: {}
+	de=In Benutzung, daher nicht angetastet: {}
+	ru=Используются и не тронуты: {}
+	it=In uso, quindi lasciati stare: {}
+Nothing here, all clean.
+	de=Hier ist nichts, alles sauber.
+	ru=Здесь ничего нет, всё чисто.
+	it=Qui non c'è nulla, tutto pulito.
+Delete {size} for good? Click again
+	de={size} endgültig löschen? Noch einmal klicken
+	ru=Удалить {size} навсегда? Нажмите ещё раз
+	it=Eliminare {size} per sempre? Clicca di nuovo
+Clean {size}
+	de={size} aufräumen
+	ru=Очистить {size}
+	it=Libera {size}
+This can't be undone
+	de=Das lässt sich nicht rückgängig machen
+	ru=Это нельзя отменить
+	it=Non si può annullare
+Worth a look
+	de=Einen Blick wert
+	ru=Стоит посмотреть
+	it=Da controllare
+Nothing found that is worth removing.
+	de=Nichts gefunden, was sich zu entfernen lohnt.
+	ru=Не нашлось ничего, что стоило бы удалить.
+	it=Non c'è nulla che valga la pena eliminare.
+You choose what goes. It moves to the Recycle Bin.
+	de=Sie entscheiden, was weg soll. Es kommt in den Papierkorb.
+	ru=Вы решаете, что удалить. Оно переместится в корзину.
+	it=Scegli tu cosa togliere. Finisce nel Cestino.
+You choose what goes. It moves to the Trash.
+	de=Sie entscheiden, was weg soll. Es kommt in den Papierkorb.
+	ru=Вы решаете, что удалить. Оно переместится в корзину.
+	it=Scegli tu cosa togliere. Finisce nel Cestino.
+Find in this list
+	de=In dieser Liste suchen
+	ru=Поиск в этом списке
+	it=Cerca in questo elenco
+Select none
+	de=Nichts auswählen
+	ru=Снять выделение
+	it=Deseleziona tutto
+Move to Recycle Bin
+	de=In den Papierkorb verschieben
+	ru=Переместить в корзину
+	it=Sposta nel Cestino
+Move to Trash
+	de=In den Papierkorb verschieben
+	ru=Переместить в корзину
+	it=Sposta nel Cestino
+Show in its folder
+	de=Im Ordner zeigen
+	ru=Показать в папке
+	it=Mostra nella cartella
+Show the copy that stays
+	de=Bleibende Kopie zeigen
+	ru=Показать копию, которая останется
+	it=Mostra la copia che resta
+Keep this one instead
+	de=Stattdessen diese behalten
+	ru=Оставить вместо неё эту
+	it=Tieni questa invece
+Part of a program or project · {folder}
+	de=Teil eines Programms oder Projekts · {folder}
+	ru=Часть программы или проекта · {folder}
+	it=Parte di un programma o progetto · {folder}
+Stays: {}
+	de=Bleibt: {}
+	ru=Останется: {}
+	it=Resta: {}
+Find duplicates, large files and more ({})
+	de=Duplikate, große Dateien und mehr finden ({})
+	ru=Поиск дубликатов, больших файлов и другого ({})
+	it=Trova duplicati, file grandi e altro ({})
+Clean up: duplicates, large files and more
+	de=Aufräumen: Duplikate, große Dateien und mehr
+	ru=Очистка: дубликаты, большие файлы и другое
+	it=Pulizia: duplicati, file grandi e altro
+Clean up this drive…
+	de=Dieses Laufwerk aufräumen…
+	ru=Очистить этот диск…
+	it=Fai pulizia su questa unità…

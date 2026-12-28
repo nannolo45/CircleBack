@@ -456,12 +456,12 @@ fn skip_dir(p: &Path) -> bool {
 /// Where network file systems are mounted. They are slow and can change
 /// without telling, so they are read live instead of being listed.
 #[cfg(target_os = "linux")]
-fn network_mounts() -> HashSet<PathBuf> {
+pub fn network_mounts() -> HashSet<PathBuf> {
     parse_mounts(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn network_mounts() -> HashSet<PathBuf> {
+pub fn network_mounts() -> HashSet<PathBuf> {
     HashSet::new()
 }
 
