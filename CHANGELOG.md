@@ -4,6 +4,9 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.46
+- You can now move the window by dragging its tabs, the top bar, the path box, the row of file actions or the line at the bottom. Before, only the empty bit after the tabs worked, and with several tabs open that was tiny
+
 ## 0.17.45
 - Search results have column titles: drag the line between two to make columns wider or narrower, double-click it for the automatic width, click a title to sort
 - Select several search results with Ctrl+click, Shift+click, Shift+arrows or Ctrl+A, then copy, cut, rename, delete, star, zip or send them together
