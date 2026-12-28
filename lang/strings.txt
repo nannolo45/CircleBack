@@ -4873,14 +4873,26 @@ Scan
 	de=Suchen
 	ru=Найти
 	it=Scansiona
-Looking around: {n} so far · {folder}
-	de=Wird durchsucht: bisher {n} · {folder}
-	ru=Просмотр папок: пока {n} · {folder}
-	it=Ricerca in corso: finora {n} · {folder}
-Comparing possible duplicates: {} of {}
-	de=Mögliche Duplikate werden verglichen: {} von {}
-	ru=Сравнение возможных дубликатов: {} из {}
-	it=Confronto dei possibili duplicati: {} di {}
+Step 1 of 3: looking through the folders
+	de=Schritt 1 von 3: Ordner werden durchsucht
+	ru=Шаг 1 из 3: просмотр папок
+	it=Passaggio 1 di 3: esame delle cartelle
+Step 2 of 3: comparing files of the same size
+	de=Schritt 2 von 3: Gleich große Dateien werden verglichen
+	ru=Шаг 2 из 3: сравнение файлов одного размера
+	it=Passaggio 2 di 3: confronto dei file della stessa dimensione
+Step 3 of 3: making sure the duplicates are the same
+	de=Schritt 3 von 3: Duplikate werden genau geprüft
+	ru=Шаг 3 из 3: точная проверка дубликатов
+	it=Passaggio 3 di 3: verifica completa dei duplicati
+{left} in this step
+	de={left} in diesem Schritt
+	ru={left} на этом шаге
+	it={left} per questo passaggio
+Working out how long it takes…
+	de=Dauer wird berechnet…
+	ru=Оценка оставшегося времени…
+	it=Calcolo del tempo necessario…
 Stopped after {n}: there may be more to find
 	de=Gestoppt nach {n}: Es gibt vielleicht noch mehr
 	ru=Остановлено, просмотрено: {n}. Возможно, есть ещё

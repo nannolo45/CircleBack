@@ -3,7 +3,7 @@
 
 use super::results_ui::cell_text;
 use super::*;
-use crate::cleanup::{self, Item, Kind, Phase, Places, Progress, Report, Swept};
+use crate::cleanup::{self, Clock, Item, Kind, Places, Progress, Report, Step, Swept};
 use crate::info::DriveKind;
 use crate::search::ResultSort;
 use crossbeam_channel::{Receiver, bounded};
@@ -48,6 +48,7 @@ impl Review {
 
 struct Scan {
     progress: Arc<Progress>,
+    clock: Clock,
     places: Places,
     rx: Receiver<Report>,
 }
@@ -264,12 +265,13 @@ impl App {
         if self.cleanup.busy() || roots.is_empty() {
             return;
         }
-        let places = Places::system(roots, drives);
+        let mut places = Places::system(roots, drives);
+        places.network = places.roots.iter().filter(|d| self.drives.get(d).is_some_and(|i| i.kind == DriveKind::Network)).cloned().collect();
         let progress = Arc::new(Progress::default());
         let (p, pr) = (places.clone(), progress.clone());
         let c = &mut self.cleanup;
         if let Some(rx) = background(&self.ctx, move || cleanup::scan(&p, &pr, SystemTime::now())) {
-            c.scan = Some(Scan { progress, places, rx });
+            c.scan = Some(Scan { progress, clock: Clock::default(), places, rx });
             (c.report, c.review, c.swept, c.armed) = (None, None, None, None);
             c.pending.clear();
             c.removed.clear();
@@ -736,7 +738,11 @@ impl App {
     fn cleanup_scan_row(&mut self, ui: &mut Ui, drives: &[PathBuf], pressed: &mut Option<Stop>) {
         let pal = self.pal;
         let any = drives.iter().any(|d| self.drive_ticked(d));
-        let running = self.cleanup.scan.as_ref().map(|s| s.progress.clone());
+        let running = self.cleanup.scan.as_mut().map(|s| {
+            let st = s.progress.status();
+            let left = s.clock.update(&st, Instant::now());
+            (st, left, s.clock.fraction, s.progress.files.load(Ordering::Relaxed))
+        });
         ui.horizontal(|ui| {
             let text = match (&running, &self.cleanup.report) {
                 (Some(_), _) => tr!("Stop"),
@@ -751,19 +757,23 @@ impl App {
             }
             self.cleanup_stop_at(ui, r.rect, Stop::Scan);
             let note = |t: String| egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).truncate();
-            if let Some(p) = &running {
+            if let Some((st, left, fraction, _)) = &running {
                 ui.spinner();
-                let n = crate::i18n::files(p.files.load(Ordering::Relaxed) as u64);
-                match p.phase() {
-                    Phase::Listing => {
-                        let folder = p.folder.lock().map(|f| f.display().to_string()).unwrap_or_default();
-                        ui.add(note(trf!("Looking around: {n} so far · {folder}")));
-                    }
-                    Phase::Comparing => {
-                        let (done, all) = (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
-                        ui.add(note(trf!("Comparing possible duplicates: {} of {}", fs::format_size(done.min(all)), fs::format_size(all))));
-                    }
+                let mut t = match st.step {
+                    Step::Listing => tr!("Step 1 of 3: looking through the folders"),
+                    Step::Sampling => tr!("Step 2 of 3: comparing files of the same size"),
+                    Step::Comparing => tr!("Step 3 of 3: making sure the duplicates are the same"),
                 }
+                .to_owned();
+                if let Some(left) = left {
+                    let left = super::nearby_ui::time_left(left.as_secs_f64());
+                    t.push_str(&format!(" · {:.0}% · ", fraction * 100.0));
+                    t.push_str(&if st.step == Step::Comparing { left } else { trf!("{left} in this step") });
+                } else {
+                    t.push_str(" · ");
+                    t.push_str(tr!("Working out how long it takes…"));
+                }
+                ui.add(egui::Label::new(RichText::new(t).size(theme::TEXT_M).color(pal.text)).truncate());
             } else if let Some(r) = &self.cleanup.report {
                 let n = crate::i18n::files(r.files as u64);
                 let mut t = if r.stopped { trf!("Stopped after {n}: there may be more to find") } else { trf!("{n} checked") };
@@ -776,12 +786,13 @@ impl App {
                 ui.add(note(tr!("Pick at least one drive").to_owned()));
             }
         });
-        if let Some(p) = &running
-            && p.phase() == Phase::Comparing
-        {
-            let (done, all) = (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
+        if let Some((st, left, fraction, files)) = &running {
+            ui.add_space(theme::SP_S);
+            thin_bar(ui, &pal, if left.is_some() { *fraction } else { 0.0 }, ui.available_width(), pal.accent);
             ui.add_space(theme::SP_XS);
-            thin_bar(ui, &pal, if all > 0 { done as f32 / all as f32 } else { 0.0 }, ui.available_width(), pal.accent);
+            let n = crate::i18n::files(*files as u64);
+            let t = format!("{n} · {}", st.folder.display());
+            ui.add(egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).truncate());
         }
     }
 

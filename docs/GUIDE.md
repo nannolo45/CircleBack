@@ -240,6 +240,10 @@ and choose **Clean up this drive…**
 
 ![The Clean up page](img/33-cleanup.png)
 
+A scan has three steps: looking through the folders, comparing files of the same size,
+and reading possible duplicates in full. Each shows how far it is and about how much time
+it still needs. **Stop** ends the scan and shows what was found so far.
+
 **Safe to clean now** is what can go at once: the Recycle Bin, temporary files that
 programs left behind (Windows, untouched for a day or more) and saved thumbnails
 (Linux). Untick what should stay. The button asks for a second click, because this can't
@@ -264,7 +268,8 @@ ticks all, **Enter** shows the file full screen, **Delete** moves the ticked one
 **Esc** goes back.
 
 System folders, programs, app data, hidden folders and files that are only in the cloud
-are left out. Network and removable drives are not ticked at first: finding duplicates
+are left out, and so are the recycle bins and snapshots that network storage keeps on its
+drives (such as `#recycle`). Network and removable drives are not ticked at first: finding duplicates
 means reading files in full, which takes long there.
 
 ## 4. Sorting
