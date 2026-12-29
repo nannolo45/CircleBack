@@ -210,6 +210,7 @@ impl App {
             p.circle_filled(egui::pos2(x + 4.0, rect.center().y), 4.0, color(v, &pal));
         }
         p.galley(egui::pos2(x + dot, rect.top() + 3.0), g, pal.text);
+        self.news.place(ui, &pal, Spot::DriveHealth, &resp, false);
         if resp.on_hover_text(tr!("Ask the disk how it is doing")).clicked() {
             self.actions.push(Action::DiskHealth(Some(root.to_path_buf())));
         }

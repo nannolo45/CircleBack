@@ -5293,3 +5293,127 @@ Check disk health…
 	de=Festplattenzustand prüfen…
 	ru=Проверить состояние диска…
 	it=Controlla lo stato del disco…
+In the sidebar
+	de=In der Seitenleiste
+	ru=На боковой панели
+	it=Nella barra laterale
+On a drive's card
+	de=Auf der Karte eines Laufwerks
+	ru=На карточке диска
+	it=Nel riquadro di un'unità
+At the bottom of the sidebar
+	de=Unten in der Seitenleiste
+	ru=Внизу боковой панели
+	it=In fondo alla barra laterale
+At the top of Settings
+	de=Oben in den Einstellungen
+	ru=Вверху настроек
+	it=In alto nelle Impostazioni
+Disk health
+	de=Festplattenzustand
+	ru=Состояние диска
+	it=Stato del disco
+Tells you whether a disk is good or about to fail, so you can save your files in time.
+	de=Sagt Ihnen, ob eine Festplatte in Ordnung ist oder bald ausfällt, damit Sie Ihre Dateien rechtzeitig sichern können.
+	ru=Показывает, исправен ли диск или скоро выйдет из строя, чтобы вы успели сохранить файлы.
+	it=Ti dice se un disco è a posto o sta per guastarsi, così puoi salvare i file in tempo.
+Click Drives. It lists every drive with its free space.
+	de=Klicken Sie auf Laufwerke. Dort steht jedes Laufwerk mit seinem freien Speicher.
+	ru=Нажмите «Диски». Там показаны все диски и свободное место на них.
+	it=Fai clic su Unità. Trovi tutte le unità con il loro spazio libero.
+Click Health on a drive's card. CircleBack asks the disk and tells you how it is doing.
+	de=Klicken Sie auf der Karte eines Laufwerks auf Zustand. CircleBack fragt die Festplatte ab und sagt Ihnen, wie es ihr geht.
+	ru=Нажмите «Состояние» на карточке диска. CircleBack опросит диск и скажет, всё ли с ним в порядке.
+	it=Fai clic su Stato nel riquadro di un'unità. CircleBack interroga il disco e ti dice come sta.
+Right-click a drive
+	de=Rechtsklick auf ein Laufwerk
+	ru=Правый щелчок по диску
+	it=Clic destro su un'unità
+Frees space: finds duplicates, large files, old downloads and more. You choose what goes to the Recycle Bin.
+	de=Schafft Platz: findet Duplikate, große Dateien, alte Downloads und mehr. Sie entscheiden, was in den Papierkorb kommt.
+	ru=Освобождает место: находит дубликаты, большие файлы, старые загрузки и другое. Что отправить в корзину, решаете вы.
+	it=Libera spazio: trova duplicati, file grandi, vecchi download e altro. Scegli tu cosa va nel Cestino.
+Click Clean up, choose the drives to look through and start the scan. Nothing is removed until you say so.
+	de=Klicken Sie auf Aufräumen, wählen Sie die Laufwerke und starten Sie die Suche. Nichts wird entfernt, bevor Sie es sagen.
+	ru=Нажмите «Очистка», выберите диски и запустите поиск. Без вашего согласия ничего не удаляется.
+	it=Fai clic su Pulizia, scegli le unità da controllare e avvia la scansione. Non viene rimosso nulla finché non lo dici tu.
+Drives page
+	de=Laufwerksübersicht
+	ru=Страница «Диски»
+	it=Pagina Unità
+Shows all drives at once, with how full each one is.
+	de=Zeigt alle Laufwerke auf einen Blick und wie voll jedes ist.
+	ru=Показывает сразу все диски и насколько каждый заполнен.
+	it=Mostra tutte le unità insieme e quanto è piena ciascuna.
+Sends files to another computer or a phone in the same network, without a cable or a cloud.
+	de=Schickt Dateien an einen anderen Computer oder ein Handy im selben Netzwerk, ohne Kabel und ohne Cloud.
+	ru=Отправляет файлы на другой компьютер или телефон в той же сети, без кабеля и облака.
+	it=Invia file a un altro computer o a un telefono nella stessa rete, senza cavi né cloud.
+Click Nearby to see the devices around you and to receive files.
+	de=Klicken Sie auf In der Nähe, um die Geräte um Sie herum zu sehen und Dateien zu empfangen.
+	ru=Нажмите «Рядом», чтобы увидеть устройства поблизости и получать файлы.
+	it=Fai clic su Nelle vicinanze per vedere i dispositivi intorno a te e ricevere file.
+Select files, then in the bar above them
+	de=Dateien auswählen, dann in der Leiste darüber
+	ru=Выберите файлы, затем на панели над ними
+	it=Seleziona i file, poi nella barra sopra
+Sorts your Downloads folder into subfolders by rules you set.
+	de=Sortiert Ihren Download-Ordner nach Ihren Regeln in Unterordner.
+	ru=Раскладывает папку «Загрузки» по подпапкам по вашим правилам.
+	it=Ordina la cartella Download in sottocartelle secondo le tue regole.
+Click Settings.
+	de=Klicken Sie auf Einstellungen.
+	ru=Нажмите «Настройки».
+	it=Fai clic su Impostazioni.
+Click Folder rules, then turn on the rules you want.
+	de=Klicken Sie auf Ordnerregeln und schalten Sie die gewünschten Regeln ein.
+	ru=Нажмите «Правила папок» и включите нужные правила.
+	it=Fai clic su Regole, poi attiva le regole che vuoi.
+New##mark
+	de=Neu
+	ru=Новое
+	it=Nuovo
+Show me
+	de=Zeigen
+	ru=Показать
+	it=Mostrami
+Or: {area}
+	de=Oder: {area}
+	ru=Или: {area}
+	it=Oppure: {area}
+Key##shortcut
+	de=Taste
+	ru=Клавиши
+	it=Tasti
+Everything that changed
+	de=Alle Änderungen
+	ru=Все изменения
+	it=Tutte le modifiche
+Find this again later:
+	de=Später wiederfinden:
+	ru=Найти это потом:
+	it=Per ritrovarlo:
+{} of {}##steps
+	de={} von {}
+	ru={} из {}
+	it={} di {}
+It isn't on screen right now.
+	de=Es ist gerade nicht auf dem Bildschirm.
+	ru=Сейчас этого нет на экране.
+	it=Ora non è sullo schermo.
+Got it
+	de=Verstanden
+	ru=Понятно
+	it=Ho capito
+Next##step
+	de=Weiter
+	ru=Далее
+	it=Avanti
+What's new: the latest features and where to find them
+	de=Neuerungen: die neuesten Funktionen und wo sie sind
+	ru=Что нового: последние функции и где их найти
+	it=Novità: le ultime funzioni e dove trovarle
+See what's new and where it is
+	de=Neuerungen ansehen und wo sie sind
+	ru=Посмотреть новое и где оно находится
+	it=Guarda le novità e dove si trovano

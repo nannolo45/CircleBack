@@ -39,6 +39,8 @@ mod search_list_ui;
 mod drives_ui;
 mod cleanup_ui;
 mod results_ui;
+mod news_ui;
+use news_ui::Spot;
 use results_ui::{Picked, ResultCols, outermost, result_row, result_titles};
 
 /// A drive's sidebar name: "Fedora Linux" for / on Linux.
@@ -400,6 +402,11 @@ struct Persisted {
     update_last: i64,
     /// The version that last ran, for "What's new" after an update.
     last_version: String,
+    /// That version had the cards for new features (see `news_ui`).
+    news_cards: bool,
+    /// Places with a "New" mark, and since when (Unix time).
+    news_marks: Vec<String>,
+    news_marked: i64,
     /// Rules that sort the Downloads folder.
     rules: crate::rules::RuleSet,
 }
@@ -454,6 +461,9 @@ impl Default for Persisted {
             update_background: true,
             update_last: 0,
             last_version: String::new(),
+            news_cards: false,
+            news_marks: Vec::new(),
+            news_marked: 0,
             rules: Default::default(),
         }
     }
@@ -853,6 +863,8 @@ enum Action {
     OpenMore,
     OpenPalette(String),
     OpenGuide,
+    /// The new features, and where they are.
+    WhatsNew,
     CheckUpdates,
     UpdateNow,
     /// Replace the active column's filter.
@@ -1187,8 +1199,8 @@ pub struct App {
     /// What the taskbar / dock icon shows now, to only tell the OS on change.
     task_state: crate::taskbar::State,
     updater: crate::update::Updater,
-    /// "What's new" after an update: shown once.
-    whats_new: Option<Vec<crate::update::Notes>>,
+    /// "What's new", "Show me" and the "New" marks.
+    news: news_ui::News,
     rules: crate::rules::RuleSet,
     organizer: crate::rules::Organizer,
     /// What the rules did by themselves: undone on its own, not by Ctrl+Z.
@@ -1717,10 +1729,7 @@ impl App {
             ask_delete: Vec::new(),
             task_state: crate::taskbar::State::default(),
             updater: crate::update::Updater::new(persisted.update_check, persisted.update_background, persisted.update_last),
-            whats_new: Some(&persisted.last_version)
-                .filter(|v| !v.is_empty() && crate::update::is_newer(env!("CARGO_PKG_VERSION"), v))
-                .map(|v| crate::update::changelog_between(crate::update::CHANGELOG, v, env!("CARGO_PKG_VERSION")))
-                .filter(|n| !n.is_empty()),
+            news: news_ui::News::new(&persisted.last_version, persisted.news_cards, persisted.news_marks.clone(), persisted.news_marked),
             nearby: nearby_ui::Nearby::default(),
             cleanup: cleanup_ui::Page::default(),
         };
@@ -2364,6 +2373,7 @@ impl App {
     // Actions
 
     fn apply(&mut self, action: Action) {
+        self.news.did(&action);
         if self.cleanup_gate(&action) {
             return;
         }
@@ -3225,6 +3235,10 @@ impl App {
             }
             Action::OpenSettings => {
                 self.settings = Some(Settings::default());
+            }
+            Action::WhatsNew => {
+                self.settings = None;
+                self.news.open();
             }
             Action::CloseSettings => self.settings = None,
             Action::OpenSettingsAt(page) => {
@@ -4436,7 +4450,7 @@ impl App {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut text_focused = text_has_focus(ctx);
-        if self.dialog.is_some() || self.nearby_keys(ctx) {
+        if self.dialog.is_some() || self.nearby_keys(ctx) || self.news_keys(ctx, text_focused) {
             return;
         }
         // A button or other non-text widget can end up with keyboard focus
@@ -5221,6 +5235,10 @@ impl App {
             self.actions.push(Action::OpenSettings);
             ui.close();
         }
+        if ui.button(tr!("What's new")).clicked() {
+            self.actions.push(Action::WhatsNew);
+            ui.close();
+        }
         if ui.button(tr!("User guide")).clicked() {
             self.actions.push(Action::OpenGuide);
             ui.close();
@@ -5830,6 +5848,7 @@ impl App {
                 let meta = if self.nearby_always() { "receiving" } else { "" };
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Send), tr!("Nearby"), meta, self.nearby_is_open())
                     .on_hover_text(tr!("Send files to and from other computers and phones"));
+                self.news.place(ui, &pal, Spot::Nearby, &r, meta.is_empty());
                 self.ring_reg(Zone::Bottom, r.rect, Action::Nearby);
                 if r.clicked() {
                     self.actions.push(if self.nearby_is_open() { Action::CloseNearby } else { Action::Nearby });
@@ -5837,6 +5856,7 @@ impl App {
                 let label = trf!("Settings   {}", self.keymap.label(keymap::Command::Settings));
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Gear), tr!("Settings"), &self.keymap.label(keymap::Command::Settings), self.settings.is_some());
                 let r = r.on_hover_text(label);
+                self.news.place(ui, &pal, Spot::Settings, &r, false);
                 self.ring_reg(Zone::Bottom, r.rect, Action::OpenSettings);
                 if r.clicked() {
                     self.actions.push(if self.settings.is_some() { Action::CloseSettings } else { Action::OpenSettings });
@@ -5873,6 +5893,7 @@ impl App {
                 let all = fs::drives_dir();
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Drive), tr!("Drives"), "", cur == all && showing.is_none())
                     .on_hover_text(trf!("All drives and their free space ({})", self.keymap.label(keymap::Command::Drives)));
+                self.news.place(ui, &pal, Spot::Drives, &r, true);
                 self.side_register(&r, SideTarget::Dir(all.clone(), false), tr!("Drives"));
                 if r.clicked() {
                     self.actions.push(Action::Navigate(all.clone()));
@@ -5882,6 +5903,7 @@ impl App {
                 }
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Broom), tr!("Clean up"), "", cleaning)
                     .on_hover_text(trf!("Find duplicates, large files and more ({})", self.keymap.label(keymap::Command::Cleanup)));
+                self.news.place(ui, &pal, Spot::Cleanup, &r, true);
                 self.side_register(&r, SideTarget::Cleanup, tr!("Clean up"));
                 if r.clicked() {
                     self.actions.push(Action::Cleanup(None));
@@ -6266,6 +6288,7 @@ impl App {
         add(tr!("App"), tr!("Settings and keyboard shortcuts").into(), k(C::Settings), vec![Action::OpenSettings]);
         add(tr!("App"), tr!("Nearby devices (send and receive files)").into(), String::new(), vec![Action::Nearby]);
         add(tr!("App"), tr!("User guide").into(), String::new(), vec![Action::OpenGuide]);
+        add(tr!("App"), tr!("What's new: the latest features and where to find them").into(), String::new(), vec![Action::WhatsNew]);
         add(tr!("App"), tr!("Check for updates").into(), String::new(), vec![Action::CheckUpdates]);
         v
     }
@@ -7233,7 +7256,7 @@ impl App {
                 self.actions.push(Action::Navigate(p.to_path_buf()));
                 ui.close();
             }
-            if drive && self.has_health(p) && ui.button(tr!("Check disk health\u{2026}")).clicked() {
+            if drive && self.has_health(p) && news_ui::menu_new(ui, &self.pal, tr!("Check disk health\u{2026}"), self.news.is_new(Spot::DriveHealth)).clicked() {
                 self.actions.push(Action::DiskHealth(Some(p.to_path_buf())));
                 ui.close();
             }
@@ -7370,30 +7393,8 @@ impl App {
         let frame = egui::Frame::window(&ctx.global_style())
             .fill(pal.chrome)
             .inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8));
-        if let Some(notes) = self.whats_new.clone() {
-            let mut close = false;
-            egui::Modal::new(Id::unique("whats_new")).frame(frame).show(ctx, |ui| {
-                ui.set_width(440.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(RichText::new(tr!("Updated")).size(theme::TEXT_S).color(pal.muted));
-                ui.label(RichText::new(trf!("What's new in CircleBack {}", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_XL).strong().color(pal.text));
-                ui.add_space(theme::SP_S);
-                notes_list(ui, &pal, &notes);
-                ui.add_space(theme::SP_M);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().button_padding = vec2(theme::SP_M, 5.0);
-                    ui.spacing_mut().interact_size.y = 28.0;
-                    if ui.add(primary_button(ui, "OK")).clicked() {
-                        close = true;
-                    }
-                });
-                if ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Escape)) {
-                    close = true;
-                }
-            });
-            if close {
-                self.whats_new = None;
-            }
+        if self.news.is_open() {
+            self.news_window(ctx);
             return;
         }
         if !self.updater.prompt || self.settings.is_some() {
@@ -8164,7 +8165,11 @@ impl App {
                         (SettingsPage::Keys, tr!("Shortcuts")),
                         (SettingsPage::Help, tr!("Help and guide")),
                     ] {
-                        if ui.selectable_label(st.page == p, label).on_hover_text(tr!("Ctrl+Tab switches pages")).clicked() {
+                        let r = ui.selectable_label(st.page == p, label).on_hover_text(tr!("Ctrl+Tab switches pages"));
+                        if p == SettingsPage::Rules {
+                            self.news.place(ui, &pal, Spot::RulesTab, &r, false);
+                        }
+                        if r.clicked() {
                             st.page = p;
                             st.capture = None;
                         }
@@ -8248,6 +8253,10 @@ impl App {
                             }
                         });
                         set_hint(ui, &pal, tr!("The guide is built into CircleBack and opens in your browser, no internet needed."));
+                        ui.add_space(theme::SP_S);
+                        if ui.button(tr!("See what's new and where it is")).clicked() {
+                            self.actions.push(Action::WhatsNew);
+                        }
                         set_heading(ui, tr!("Quick tips"));
                         ui.spacing_mut().item_spacing.y = theme::SP_XS + 2.0;
                         for t in [
@@ -9739,11 +9748,11 @@ impl App {
             self.actions.push(Action::NewTab(path.to_path_buf()));
             ui.close();
         }
-        if at_root && ui.button(tr!("Clean up this drive\u{2026}")).clicked() {
+        if at_root && news_ui::menu_new(ui, &self.pal, tr!("Clean up this drive\u{2026}"), self.news.is_new(Spot::Cleanup)).clicked() {
             self.actions.push(Action::Cleanup(Some(path.to_path_buf())));
             ui.close();
         }
-        if at_root && self.has_health(path) && ui.button(tr!("Check disk health\u{2026}")).clicked() {
+        if at_root && self.has_health(path) && news_ui::menu_new(ui, &self.pal, tr!("Check disk health\u{2026}"), self.news.is_new(Spot::DriveHealth)).clicked() {
             self.actions.push(Action::DiskHealth(Some(path.to_path_buf())));
             ui.close();
         }
@@ -11168,20 +11177,22 @@ fn default_fm_section(ui: &mut Ui, pal: &Palette, cached: &mut Option<bool>, msg
 /// shortcut), which is what taskbar pinning needs.
 /// What's new, as bullets; a heading per version when there are several.
 fn notes_list(ui: &mut Ui, pal: &Palette, notes: &[crate::update::Notes]) {
-    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-        for n in notes {
-            if notes.len() > 1 {
-                ui.add_space(theme::SP_XS);
-                ui.label(RichText::new(n.version.clone()).size(theme::TEXT_S).strong().color(pal.muted));
-            }
-            for item in &n.items {
-                ui.horizontal_top(|ui| {
-                    ui.label(RichText::new("•").color(pal.accent));
-                    ui.add(egui::Label::new(RichText::new(item.clone()).size(theme::TEXT_M).color(pal.text)).wrap());
-                });
-            }
+    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| notes_items(ui, pal, notes));
+}
+
+fn notes_items(ui: &mut Ui, pal: &Palette, notes: &[crate::update::Notes]) {
+    for n in notes {
+        if notes.len() > 1 {
+            ui.add_space(theme::SP_XS);
+            ui.label(RichText::new(n.version.clone()).size(theme::TEXT_S).strong().color(pal.muted));
         }
-    });
+        for item in &n.items {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new("•").color(pal.accent));
+                ui.add(egui::Label::new(RichText::new(item.clone()).size(theme::TEXT_M).color(pal.text)).wrap());
+            });
+        }
+    }
 }
 
 /// Settings > General > Updates: the version, Check now and the options.
@@ -12433,6 +12444,7 @@ impl eframe::App for App {
         self.global_bar_window(&ctx);
         self.sort_picker_window(&ctx);
         self.nearby_windows(&ctx);
+        self.news_coach(&ctx);
         self.ring_items = std::mem::take(&mut self.ring_items_next);
         if let Some((z, k)) = self.ring {
             if self.ring_items.get(k).is_none_or(|i| i.0 != z) {
@@ -12689,6 +12701,9 @@ impl eframe::App for App {
             update_background: self.updater.background,
             update_last: self.updater.last_check,
             last_version: env!("CARGO_PKG_VERSION").to_owned(),
+            news_cards: true,
+            news_marks: self.news.marks.clone(),
+            news_marked: self.news.marked,
             rules: self.rules.clone(),
         };
         eframe::set_value(storage, eframe::APP_KEY, &p);
