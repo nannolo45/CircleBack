@@ -5041,6 +5041,10 @@ The existing item goes to the Recycle Bin. Where there is none, as on network dr
 	de=Das vorhandene Element kommt in den Papierkorb. Wo es keinen gibt, etwa auf Netzlaufwerken, wird es gelöscht.
 	ru=Имеющийся элемент отправится в корзину. Там, где её нет, например на сетевых дисках, он будет удалён.
 	it=L'elemento esistente va nel Cestino. Dove non c'è, come nelle unità di rete, viene eliminato.
+Left alone for now, because another copy is being removed: {}
+	de=Vorerst behalten, weil gerade eine andere Kopie entfernt wird: {}
+	ru=Пока не тронуто, так как удаляется другая копия: {}
+	it=Lasciati stare per ora, perché un'altra copia viene rimossa: {}
 Not known##health
 	de=Nicht bekannt
 	ru=Неизвестно

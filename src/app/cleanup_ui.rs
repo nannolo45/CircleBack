@@ -53,6 +53,12 @@ struct Scan {
     rx: Receiver<Report>,
 }
 
+struct Check {
+    kind: Kind,
+    items: Vec<Item>,
+    rx: Receiver<(Vec<Item>, usize)>,
+}
+
 #[derive(Default)]
 pub(super) struct Page {
     pub open: bool,
@@ -78,11 +84,13 @@ pub(super) struct Page {
     armed: Option<Instant>,
     sweep: Option<(Arc<AtomicUsize>, usize, Receiver<Swept>)>,
     swept: Option<Swept>,
-    /// Items of a group, looked at again before they go: (still fine, how many
-    /// changed).
-    checking: Option<(Kind, Receiver<(Vec<Item>, usize)>)>,
-    /// Sent to the Recycle Bin, and gone from their place.
-    pending: Vec<(Kind, Item)>,
+    /// Items of a group, looked at again before they go, and the answers:
+    /// (still fine, how many changed).
+    checking: Vec<Check>,
+    /// Sent to the Recycle Bin by this job, and gone from their place.
+    pending: Vec<(u64, Kind, Item)>,
+    /// What is on its way, of both: it can't be ticked.
+    going: HashSet<PathBuf>,
     removed: Vec<(Kind, Item)>,
     trash: Option<Receiver<Vec<Item>>>,
 }
@@ -275,10 +283,11 @@ impl App {
         if let Some(rx) = background(&self.ctx, move || cleanup::scan(&p, &pr, SystemTime::now())) {
             c.scan = Some(Scan { progress, clock: Clock::default(), places, rx });
             (c.report, c.review, c.swept, c.armed) = (None, None, None, None);
-            c.pending.clear();
             c.removed.clear();
             // An answer about the lists before is of no use to the new ones.
-            (c.trash, c.checking) = (None, None);
+            c.trash = None;
+            c.checking.clear();
+            self.cleanup_note_going();
         }
     }
 
@@ -316,37 +325,77 @@ impl App {
 
     /// Send the ticked items of the open group to the Recycle Bin.
     fn cleanup_remove(&mut self) {
+        // Nothing is under way or asked any more: what is left of it stays.
+        if self.ops.jobs.is_empty() && self.dialog.is_none() && self.ask_delete.is_empty() {
+            self.cleanup.pending.clear();
+        }
         let (Some(r), Some(v)) = (&self.cleanup.report, &self.cleanup.review) else { return };
         let kind = v.kind;
-        let items: Vec<Item> = r.group(kind).iter().flat_map(|g| &g.items).filter(|i| i.ticked).cloned().collect();
-        if items.is_empty() || self.cleanup_moving() {
+        let c = &self.cleanup;
+        let mut items: Vec<Item> = r.group(kind).iter().flat_map(|g| &g.items).filter(|i| i.ticked && !c.going.contains(&i.path)).cloned().collect();
+        if items.is_empty() {
             return;
         }
+        // Of a set of copies one must stay, also when they go in several
+        // rounds: neither the one that another round relies on, nor one that
+        // relies on a file that is leaving.
+        let before = items.len();
+        let leaving = c.checking.iter().flat_map(|k| &k.items).chain(c.pending.iter().map(|p| &p.2));
+        let (gone, needed): (HashSet<&PathBuf>, HashSet<Option<&PathBuf>>) = leaving.map(|i| (&i.path, i.keep.as_ref().map(|k| &k.path))).unzip();
+        items.retain(|i| !needed.contains(&Some(&i.path)) && !i.keep.as_ref().is_some_and(|k| gone.contains(&k.path)));
+        if items.len() < before {
+            self.status = Some((trf!("Left alone for now, because another copy is being removed: {}", crate::i18n::items(before - items.len())), true));
+        }
+        if items.is_empty() {
+            return;
+        }
+        let sent = items.clone();
         let rx = background(&self.ctx, move || {
             let n = items.len();
             let ok = cleanup::still_true(items);
             let changed = n - ok.len();
             (ok, changed)
         });
-        self.cleanup.checking = rx.map(|rx| (kind, rx));
+        self.cleanup.checking.extend(rx.map(|rx| Check { kind, items: sent, rx }));
+        self.cleanup_note_going();
     }
 
-    /// Ticked items are on their way to the Recycle Bin.
-    fn cleanup_moving(&self) -> bool {
-        self.cleanup.checking.is_some() || !self.cleanup.pending.is_empty() && !self.ops.jobs.is_empty()
+    /// Bring up to date what is on its way to the Recycle Bin.
+    fn cleanup_note_going(&mut self) {
+        let c = &mut self.cleanup;
+        let checked = c.checking.iter().flat_map(|k| &k.items);
+        let sent = c.pending.iter().filter(|p| self.ops.active(p.0)).map(|p| &p.2);
+        c.going = checked.chain(sent).map(|i| i.path.clone()).collect();
     }
 
     /// File operations ended: take out what is gone, put back what Undo
     /// returned, and see what is in the Recycle Bin now.
-    pub(super) fn cleanup_ops_done(&mut self) {
+    /// `job` is the one that ended, `asked` what it can only delete for good.
+    pub(super) fn cleanup_ops_done(&mut self, job: u64, asked: &[PathBuf]) {
         let gone = |p: &Path| p.symlink_metadata().is_err();
+        let asked: HashSet<&PathBuf> = asked.iter().collect();
         let c = &mut self.cleanup;
-        if c.report.is_none() || c.pending.is_empty() && c.removed.is_empty() {
+        if c.pending.is_empty() && c.removed.is_empty() {
             return;
         }
-        let (out, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut c.pending).into_iter().partition(|(_, i)| gone(&i.path));
-        // Some may still go: where there is no Trash, the user is asked first.
+        // What other jobs still work on is for later.
+        let ops = &self.ops;
+        let (ended, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut c.pending).into_iter().partition(|p| !ops.active(p.0));
+        let mut out = Vec::new();
+        for p in ended {
+            if gone(&p.2.path) {
+                out.push((p.1, p.2));
+            } else if p.0 != job || asked.contains(&p.2.path) {
+                // May still go: where there is no Trash, the user is asked first.
+                rest.push(p);
+            }
+        }
         c.pending = rest;
+        self.cleanup_note_going();
+        let c = &mut self.cleanup;
+        if c.report.is_none() {
+            return;
+        }
         let (still_gone, back): (Vec<_>, Vec<_>) = std::mem::take(&mut c.removed).into_iter().partition(|(_, i)| gone(&i.path));
         c.removed = still_gone;
         if out.is_empty() && back.is_empty() {
@@ -403,17 +452,23 @@ impl App {
                 c.rev += 1;
             }
         }
-        if let Some((kind, (items, changed))) = c.checking.as_ref().and_then(|(k, rx)| Some((*k, rx.try_recv().ok()?))) {
-            c.checking = None;
+        let mut checked = false;
+        while let Some((k, (items, changed))) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
+            let kind = c.checking.remove(k).kind;
             if changed > 0 {
                 self.status = Some((trf!("Changed since the scan, so left alone: {}", crate::i18n::items(changed)), true));
             }
             if !items.is_empty() {
                 let paths: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
-                c.pending.retain(|(_, i)| !paths.contains(&i.path));
-                c.pending.extend(items.into_iter().map(|i| (kind, i)));
-                self.ops.submit(Op::Trash { paths });
+                let again: HashSet<&PathBuf> = paths.iter().collect();
+                c.pending.retain(|p| !again.contains(&p.2.path));
+                let id = self.ops.submit(Op::Trash { paths });
+                c.pending.extend(items.into_iter().map(|i| (id, kind, i)));
             }
+            checked = true;
+        }
+        if checked {
+            self.cleanup_note_going();
         }
         if self.cleanup.open {
             let place = self.cleanup_place();
@@ -455,7 +510,7 @@ impl App {
         let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
         let Some(g) = r.group_mut(v.kind) else { return };
         for k in from.min(to)..=from.max(to) {
-            if let Some(i) = v.rows.get(k).and_then(|&k| g.items.get_mut(k)) {
+            if let Some(i) = v.rows.get(k).and_then(|&k| g.items.get_mut(k)).filter(|i| !c.going.contains(&i.path)) {
                 i.ticked = on.unwrap_or(!i.ticked);
             }
         }
@@ -616,7 +671,7 @@ impl App {
     fn cleanup_all_ticked(&self) -> bool {
         let c = &self.cleanup;
         let (Some(r), Some(v)) = (&c.report, &c.review) else { return false };
-        r.group(v.kind).is_some_and(|g| v.rows.iter().all(|&k| g.items.get(k).is_some_and(|i| i.ticked)))
+        r.group(v.kind).is_some_and(|g| v.rows.iter().all(|&k| g.items.get(k).is_some_and(|i| i.ticked || c.going.contains(&i.path))))
     }
 
     // ------------------------------------------------------------------
@@ -975,8 +1030,9 @@ impl App {
             v.anchor = v.anchor.min(v.cursor);
             v.rows_for = Some(key);
         }
-        let (n, bytes) = g.items.iter().filter(|i| i.ticked).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
-        let all = !v.rows.is_empty() && v.rows.iter().all(|&k| g.items[k].ticked);
+        let going = &self.cleanup.going;
+        let (n, bytes) = g.items.iter().filter(|i| i.ticked && !going.contains(&i.path)).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
+        let all = !v.rows.is_empty() && v.rows.iter().all(|&k| g.items[k].ticked || going.contains(&g.items[k].path));
 
         let (mut back, mut tick_all, mut remove) = (false, false, false);
         // Head: what this is, a search box and "Select all".
@@ -1000,12 +1056,11 @@ impl App {
         let foot = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - 46.0), full.max);
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal.divider));
         let mut f = ui.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(theme::SP_L, theme::SP_XS))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let going = self.cleanup_moving();
         let label = if cfg!(windows) { tr!("Move to Recycle Bin") } else { tr!("Move to Trash") };
         let b = primary_button(&f, label).min_size(vec2(96.0, 30.0));
-        let r = f.add_enabled(n > 0 && !going, b).on_hover_text(self.keymap.label(keymap::Command::Delete));
+        let r = f.add_enabled(n > 0, b).on_hover_text(self.keymap.label(keymap::Command::Delete));
         remove |= r.clicked();
-        if going {
+        if g.items.iter().any(|i| going.contains(&i.path)) {
             f.spinner();
         }
         f.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1050,7 +1105,13 @@ impl App {
         let out = area.show_rows(&mut list, row_h, v.rows.len(), |ui, range| {
             for row in range {
                 let i = &items[v.rows[row]];
-                let resp = item_row(ui, &pal, &cols, i, row_h, row == v.cursor);
+                let leaving = going.contains(&i.path);
+                let opacity = ui.opacity();
+                if leaving {
+                    ui.multiply_opacity(0.45);
+                }
+                let resp = item_row(ui, &pal, &cols, i, row_h, row == v.cursor, !leaving);
+                ui.set_opacity(opacity);
                 if resp.clicked() {
                     ticks = Some(if ui.input(|x| x.modifiers.shift) { (v.anchor, row, Some(true)) } else { (row, row, None) });
                     (v.cursor, v.anchor) = (row, row);
@@ -1073,7 +1134,7 @@ impl App {
                             acts.push(Action::ShowFile(k.path.clone()));
                             ui.close();
                         }
-                        if ui.button(tr!("Keep this one instead")).clicked() {
+                        if ui.add_enabled(!leaving, egui::Button::new(tr!("Keep this one instead"))).clicked() {
                             keep = Some(i.path.clone());
                             ui.close();
                         }
@@ -1089,20 +1150,17 @@ impl App {
         let last = v.rows.len().saturating_sub(1);
         self.cleanup.review = Some(v);
         self.actions.extend(acts);
-        // While a move runs, the ticks say what is moving.
-        if !going {
-            if let Some((a, b, on)) = ticks {
-                self.cleanup_tick(a, b, on);
-            }
-            if tick_all {
-                self.cleanup_tick(0, last, Some(!all));
-            }
-            if let Some(p) = keep
-                && let Some(r) = &mut self.cleanup.report
-            {
-                r.keep_instead(&p);
-                self.cleanup.rev += 1;
-            }
+        if let Some((a, b, on)) = ticks {
+            self.cleanup_tick(a, b, on);
+        }
+        if tick_all {
+            self.cleanup_tick(0, last, Some(!all));
+        }
+        if let Some(p) = keep
+            && let Some(r) = &mut self.cleanup.report
+        {
+            r.keep_instead(&p);
+            self.cleanup.rev += 1;
         }
         if remove {
             self.cleanup_remove();
@@ -1113,7 +1171,7 @@ impl App {
     }
 }
 
-fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cursor: bool) -> egui::Response {
+fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cursor: bool, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let row = rect.shrink2(vec2(6.0, 1.0));
     if i.ticked {
@@ -1145,6 +1203,6 @@ fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cur
         let under = Rect::from_min_max(egui::pos2(left + 32.0, rect.top() + 20.0), rect.max - vec2(8.0, 3.0));
         cell_text(ui, under, &trf!("Stays: {}", k.path.display()), theme::TEXT_S, pal.muted, false);
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, i.ticked, &i.name));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, i.ticked, &i.name));
     resp
 }
