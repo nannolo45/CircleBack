@@ -244,6 +244,17 @@ changed.
 - "Good" means the disk reports no problems. A disk can still fail without warning, so
   a backup is always a good idea.
 
+**Eject** makes a USB drive, memory card or disc safe to unplug: the button with the
+triangle on its card, right-click the drive > **Eject** (here or in the sidebar), or type
+"eject" after Ctrl+K. Wait until the bar at the bottom says that it is safe to unplug.
+
+- Copies and other jobs on that drive finish first. Tabs that show it go back to Drives.
+- If a program still has something open there, CircleBack says so and nothing happens to
+  the drive. Close the program and eject again.
+- Drives on the same stick or in the same case leave together; the message names them all.
+- Built-in disks and network drives have no Eject.
+- On Linux this needs the udisks2 service, which GNOME brings along.
+
 Double-click a card or press **Enter** to open the drive; the arrows move between
 cards, and typing filters them. Drop files on a card to put them on that drive. The
 layout buttons (Ctrl+1, 2, 3) show the drives as a plain list instead; **Ctrl+4**

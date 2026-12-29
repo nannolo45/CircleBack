@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.66
+- New Eject for USB drives, memory cards and discs: right-click the drive, or use the button on its card on the Drives page. CircleBack waits for running copies, closes what it has open there itself and tells you when it is safe to unplug
+- If another program still uses the drive, CircleBack says so and leaves the drive connected
+
 ## 0.17.65
 - A removal started in Clean up now shows at the bottom of the window wherever you are, from the comparison of the files to the end, with how far it is, the time left and Stop. A Clean up scan shows there too while you do something else
 

@@ -852,6 +852,7 @@ pub enum Glyph {
     Phone,
     Send,
     Broom,
+    Eject,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -1045,6 +1046,10 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
         }
         Glyph::Minimize => line(&[(3.0, 8.0), (13.0, 8.0)]),
         Glyph::Maximize => rect_at(3.5, 3.5, 12.5, 12.5, 0.5),
+        Glyph::Eject => {
+            line(&[(8.0, 3.0), (13.0, 9.0), (3.0, 9.0), (8.0, 3.0), (13.0, 9.0)]);
+            line(&[(3.0, 12.5), (13.0, 12.5)]);
+        }
         Glyph::Desktop => {
             rect_at(2.0, 3.0, 14.0, 11.0, 1.0);
             line(&[(8.0, 11.0), (8.0, 13.5)]);

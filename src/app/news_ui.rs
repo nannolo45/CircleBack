@@ -23,6 +23,7 @@ const PICTURE: Vec2 = vec2(172.0, 108.0);
 pub(super) enum Spot {
     Drives,
     DriveHealth,
+    Eject,
     Cleanup,
     Bin,
     CleanupFolders,
@@ -45,6 +46,7 @@ impl Spot {
         match self {
             Spot::Drives => "drives",
             Spot::DriveHealth => "drive-health",
+            Spot::Eject => "eject",
             Spot::Cleanup => "cleanup",
             Spot::Bin => "bin",
             Spot::CleanupFolders => "cleanup-folders",
@@ -59,6 +61,7 @@ impl Spot {
         match self {
             Spot::Drives => (tr!("In the sidebar"), tr!("Drives")),
             Spot::DriveHealth => (tr!("On a drive's card"), tr!("Health")),
+            Spot::Eject => (tr!("On a drive's card"), tr!("Eject")),
             Spot::Cleanup => (tr!("In the sidebar"), tr!("Clean up")),
             Spot::Bin => (tr!("In the sidebar"), tr!("CircleBack bin")),
             Spot::CleanupFolders => (tr!("Above the lists in Clean up"), tr!("Group by folder")),
@@ -73,6 +76,7 @@ impl Spot {
             Spot::Drives => Some(Glyph::Drive),
             Spot::Cleanup => Some(Glyph::Broom),
             Spot::Bin => Some(Glyph::Delete),
+            Spot::Eject => Some(Glyph::Eject),
             Spot::Nearby => Some(Glyph::Send),
             Spot::Settings => Some(Glyph::Gear),
             Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab => None,
@@ -81,7 +85,7 @@ impl Spot {
 
     fn scene(self) -> Scene {
         match self {
-            Spot::DriveHealth => Scene::Drives,
+            Spot::DriveHealth | Spot::Eject => Scene::Drives,
             Spot::RulesTab => Scene::Settings,
             _ => Scene::Files,
         }
@@ -93,6 +97,7 @@ impl Spot {
         match a {
             Action::Navigate(p) if fs::is_drives(p) => Some(Spot::Drives),
             Action::DiskHealth(_) => Some(Spot::DriveHealth),
+            Action::Eject(_) => Some(Spot::Eject),
             Action::Cleanup(_) => Some(Spot::Cleanup),
             Action::OpenBin => Some(Spot::Bin),
             Action::Nearby | Action::SendNearby => Some(Spot::Nearby),
@@ -126,6 +131,18 @@ struct Tip {
 /// The features worth showing, newest first.
 fn tips() -> Vec<Tip> {
     vec![
+        Tip {
+            since: "0.17.66",
+            icon: Glyph::Eject,
+            title: tr!("Eject drives"),
+            why: tr!("Makes a USB drive, memory card or disc safe to unplug: everything is written to it and nothing on it is open any more."),
+            steps: vec![
+                Step { spot: Spot::Drives, say: tr!("Click Drives. It lists every drive with its free space."), go: Some(Action::Navigate(fs::drives_dir())) },
+                Step { spot: Spot::Eject, say: tr!("Click the eject button on the drive's card and wait until CircleBack says it is safe to unplug."), go: None },
+            ],
+            menu: Some((tr!("Right-click a drive"), tr!("Eject"))),
+            key: None,
+        },
         Tip {
             since: "0.17.64",
             icon: Glyph::Split,
@@ -476,7 +493,7 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
             Spot::CleanupFolders => Rect::from_min_size(main.right_top() + vec2(-40.0, 4.0), vec2(34.0, 11.0)),
             Spot::Nearby => low(0),
             Spot::Settings => low(1),
-            Spot::DriveHealth => {
+            Spot::DriveHealth | Spot::Eject => {
                 let c = cards(1);
                 Rect::from_min_size(c.right_top() + vec2(-25.0, 3.0), vec2(22.0, 11.0))
             }

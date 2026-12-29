@@ -75,6 +75,10 @@ pub enum Op {
     EmptyBin {
         paths: Vec<PathBuf>,
     },
+    /// Make drives ready to be unplugged: one, and what leaves with it.
+    Eject {
+        roots: Vec<PathBuf>,
+    },
     /// Reverse an earlier operation.
     Undo(UndoEntry),
 }
@@ -100,6 +104,7 @@ impl Op {
             Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
             Op::PutBack { items } => trf!("Putting back {}", n(items.len())),
             Op::EmptyBin { paths } => trf!("Deleting {} from the CircleBack bin", n(paths.len())),
+            Op::Eject { roots } => trf!("Ejecting {}", drive_names(roots)),
             Op::Undo(u) => trf!("Undoing: {}", u.label),
         }
     }
@@ -164,6 +169,9 @@ impl Op {
                     c.makes(&k.home());
                 }
             }
+            // Waits for the jobs that work on them, and gets our own watches
+            // of their folders out of the way.
+            Op::Eject { roots } => roots.iter().for_each(|r| c.takes(r)),
             Op::Undo(u) => {
                 for s in &u.steps {
                     match s {
@@ -536,6 +544,10 @@ impl Ops {
     }
 }
 
+fn drive_names(roots: &[PathBuf]) -> String {
+    roots.iter().map(|r| fs::display_name(r)).collect::<Vec<_>>().join(", ")
+}
+
 /// A number for the names of work files, as several jobs can be in one folder.
 fn serial() -> u64 {
     static N: AtomicU64 = AtomicU64::new(0);
@@ -875,7 +887,21 @@ impl<'a> Worker<'a> {
         Some(choice)
     }
 
+    /// The names are found out first: afterwards nobody knows them.
+    fn eject(&self, roots: &[PathBuf]) -> OpResult {
+        let names = drive_names(roots);
+        self.update(|p| p.current = names.clone());
+        match crate::eject::eject(roots, &|| self.checkpoint()) {
+            Ok(()) => OpResult::plain(trf!("Ejected {names}. It is safe to unplug now"), false),
+            Err(e) if e.to_string() == CANCELLED => OpResult::plain(trf!("{}: cancelled", trf!("Ejecting {names}")), false),
+            Err(e) => OpResult::plain(trf!("Could not eject {names}: {e}"), true),
+        }
+    }
+
     fn run(&mut self, op: Op) -> OpResult {
+        if let Op::Eject { roots } = &op {
+            return self.eject(roots);
+        }
         let summary = op.describe();
         let mut errors: Vec<String> = Vec::new();
         let mut select = None;
@@ -988,6 +1014,8 @@ impl<'a> Worker<'a> {
                     errors.push(by_reason(&stayed));
                 }
             }
+            // Done above.
+            Op::Eject { .. } => {}
             Op::PutBack { items } => {
                 undoable = false;
                 self.update(|p| p.total_items = items.len() as u64);
