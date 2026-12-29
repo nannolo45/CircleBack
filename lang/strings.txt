@@ -4873,14 +4873,26 @@ Scan
 	de=Suchen
 	ru=Найти
 	it=Scansiona
-Looking around: {n} so far · {folder}
-	de=Wird durchsucht: bisher {n} · {folder}
-	ru=Просмотр папок: пока {n} · {folder}
-	it=Ricerca in corso: finora {n} · {folder}
-Comparing possible duplicates: {} of {}
-	de=Mögliche Duplikate werden verglichen: {} von {}
-	ru=Сравнение возможных дубликатов: {} из {}
-	it=Confronto dei possibili duplicati: {} di {}
+Step 1 of 3: looking through the folders
+	de=Schritt 1 von 3: Ordner werden durchsucht
+	ru=Шаг 1 из 3: просмотр папок
+	it=Passaggio 1 di 3: esame delle cartelle
+Step 2 of 3: comparing files of the same size
+	de=Schritt 2 von 3: Gleich große Dateien werden verglichen
+	ru=Шаг 2 из 3: сравнение файлов одного размера
+	it=Passaggio 2 di 3: confronto dei file della stessa dimensione
+Step 3 of 3: making sure the duplicates are the same
+	de=Schritt 3 von 3: Duplikate werden genau geprüft
+	ru=Шаг 3 из 3: точная проверка дубликатов
+	it=Passaggio 3 di 3: verifica completa dei duplicati
+{left} in this step
+	de={left} in diesem Schritt
+	ru={left} на этом шаге
+	it={left} per questo passaggio
+Working out how long it takes…
+	de=Dauer wird berechnet…
+	ru=Оценка оставшегося времени…
+	it=Calcolo del tempo necessario…
 Stopped after {n}: there may be more to find
 	de=Gestoppt nach {n}: Es gibt vielleicht noch mehr
 	ru=Остановлено, просмотрено: {n}. Возможно, есть ещё
@@ -4989,7 +5001,43 @@ Clean up this drive…
 	de=Dieses Laufwerk aufräumen…
 	ru=Очистить этот диск…
 	it=Fai pulizia su questa unità…
+{} of {total} moved. Not moved: {}
+	de={} von {total} verschoben. Nicht verschoben: {}
+	ru=перемещено {} из {total}. Не перемещено: {}
+	it={} di {total} spostati. Non spostati: {}
+{} moved. {message}
+	de={} verschoben. {message}
+	ru=Перемещено: {}. {message}
+	it={} spostati. {message}
+no longer there
+	de=nicht mehr vorhanden
+	ru=больше нет на месте
+	it=non più presente
+the Recycle Bin can't take it
+	de=der Papierkorb kann es nicht aufnehmen
+	ru=корзина не может это принять
+	it=il Cestino non può accettarlo
+Windows Security protects this folder (Controlled folder access); allow CircleBack there
+	de=Windows-Sicherheit schützt diesen Ordner (Überwachter Ordnerzugriff); lassen Sie CircleBack dort zu
+	ru=папку защищает «Безопасность Windows» (контролируемый доступ к папкам); разрешите там CircleBack
+	it=Sicurezza di Windows protegge questa cartella (Accesso alle cartelle controllato); consenti lì CircleBack
+Windows refuses this even with administrator permission
+	de=Windows verweigert das auch mit Administratorrechten
+	ru=Windows запрещает это даже с правами администратора
+	it=Windows lo rifiuta anche con l'autorizzazione di amministratore
+Windows gave no reason
+	de=Windows nennt keinen Grund
+	ru=Windows не сообщает причину
+	it=Windows non indica il motivo
+The Recycle Bin can't take this: the drive has none, it is turned off, or it is too small.
+	de=Der Papierkorb kann das nicht aufnehmen: Das Laufwerk hat keinen, er ist ausgeschaltet oder zu klein.
+	ru=Корзина не может это принять: на диске её нет, она отключена или слишком мала.
+	it=Il Cestino non può accettarlo: l'unità non ne ha uno, è disattivato o è troppo piccolo.
 {summary}: the ZIP is incomplete, {n} could not be read: {}
 	de={summary}: Die ZIP-Datei ist unvollständig, {n} nicht lesbar: {}
 	ru={summary} — ZIP-файл неполный, не удалось прочитать ({n}): {}
 	it={summary}: lo ZIP è incompleto, {n} non leggibili: {}
+The existing item goes to the Recycle Bin. Where there is none, as on network drives, it is deleted.
+	de=Das vorhandene Element kommt in den Papierkorb. Wo es keinen gibt, etwa auf Netzlaufwerken, wird es gelöscht.
+	ru=Имеющийся элемент отправится в корзину. Там, где её нет, например на сетевых дисках, он будет удалён.
+	it=L'elemento esistente va nel Cestino. Dove non c'è, come nelle unità di rete, viene eliminato.

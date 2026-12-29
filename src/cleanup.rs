@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 const MB: u64 = 1024 * 1024;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -212,34 +212,130 @@ impl Report {
     }
 }
 
+/// The steps of a scan, in order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Phase {
+pub enum Step {
     /// Going through the folders.
     #[default]
     Listing,
-    /// Comparing files of the same size.
+    /// Reading both ends of files of the same size.
+    Sampling,
+    /// Reading what still looks like a copy from start to end.
     Comparing,
+}
+
+/// The work on one drive in the current step. The drives work side by side.
+#[derive(Default)]
+struct Lane {
+    /// In folders, files or bytes, as the step has it.
+    done: AtomicU64,
+    /// While listing this is an estimate that changes.
+    total: AtomicU64,
+    folder: Mutex<PathBuf>,
+}
+
+impl Lane {
+    fn at(&self, folder: &Path) {
+        if let Ok(mut f) = self.folder.try_lock() {
+            folder.clone_into(&mut f);
+        }
+    }
+}
+
+struct Stage {
+    step: Step,
+    since: Instant,
+    lanes: Vec<Lane>,
+}
+
+/// How far a scan is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    pub step: Step,
+    /// Time spent on this step.
+    pub spent: Duration,
+    /// What the step still needs, going by its speed so far. None while there is
+    /// too little to go by.
+    pub left: Option<Duration>,
+    /// Where it is, on the drive that takes longest.
+    pub folder: PathBuf,
 }
 
 /// What a running scan shows, and how to stop it.
 #[derive(Default)]
 pub struct Progress {
     pub files: AtomicUsize,
-    /// Bytes of possible copies: all, and compared so far.
-    pub total: AtomicU64,
-    pub done: AtomicU64,
-    comparing: AtomicBool,
     pub stop: AtomicBool,
-    pub folder: Mutex<PathBuf>,
+    stages: [OnceLock<Stage>; 3],
 }
 
 impl Progress {
-    pub fn phase(&self) -> Phase {
-        if self.comparing.load(Ordering::Relaxed) { Phase::Comparing } else { Phase::Listing }
-    }
-
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Begin a step, with the work each drive has in it.
+    fn begin(&self, step: Step, totals: impl IntoIterator<Item = u64>) -> &[Lane] {
+        let lanes = totals.into_iter().map(|t| Lane { total: AtomicU64::new(t), ..Lane::default() }).collect();
+        &self.stages[step as usize].get_or_init(|| Stage { step, since: Instant::now(), lanes }).lanes
+    }
+
+    pub fn status(&self) -> Status {
+        let Some(stage) = self.stages.iter().rev().find_map(OnceLock::get) else {
+            return Status { step: Step::Listing, spent: Duration::ZERO, left: None, folder: PathBuf::new() };
+        };
+        let spent = stage.since.elapsed();
+        // The drives work at the same time: the slowest one decides.
+        let mut slowest: Option<(f64, &Lane)> = None;
+        for l in &stage.lanes {
+            let (done, total) = (l.done.load(Ordering::Relaxed), l.total.load(Ordering::Relaxed));
+            let left = match total.saturating_sub(done) {
+                0 => 0.0,
+                _ if done == 0 => f64::INFINITY,
+                more => spent.as_secs_f64() * more as f64 / done as f64,
+            };
+            if slowest.is_none_or(|(s, _)| left > s) {
+                slowest = Some((left, l));
+            }
+        }
+        let folder = slowest.and_then(|(_, l)| l.folder.lock().ok().map(|f| f.clone())).unwrap_or_default();
+        let left = slowest.and_then(|(s, _)| Duration::try_from_secs_f64(s).ok()).filter(|_| spent >= WARM_UP);
+        Status { step: stage.step, spent, left, folder }
+    }
+}
+
+/// The first moments of a step say little about the rest of it.
+const WARM_UP: Duration = Duration::from_secs(4);
+
+/// Turns the estimates of a running scan into something calm enough to read:
+/// the time left moves slowly, and the bar never goes back within a step.
+#[derive(Default)]
+pub struct Clock {
+    step: Step,
+    /// The time left in seconds, and when that was.
+    left: Option<(f64, Instant)>,
+    pub fraction: f32,
+}
+
+impl Clock {
+    pub fn update(&mut self, s: &Status, now: Instant) -> Option<Duration> {
+        if s.step != self.step {
+            *self = Clock { step: s.step, ..Clock::default() };
+        }
+        let raw = s.left?.as_secs_f64();
+        let left = match self.left {
+            None => raw,
+            Some((old, at)) => {
+                let dt = now.saturating_duration_since(at).as_secs_f64();
+                // Half of a change shows after about five seconds.
+                let keep = 0.5f64.powf(dt / 5.0);
+                (old - dt).max(0.0) * keep + raw * (1.0 - keep)
+            }
+        };
+        self.left = Some((left, now));
+        let spent = s.spent.as_secs_f64();
+        self.fraction = self.fraction.max((spent / (spent + left)).min(0.99) as f32);
+        Duration::try_from_secs_f64(left).ok()
     }
 }
 
@@ -250,6 +346,9 @@ pub struct Places {
     pub roots: Vec<PathBuf>,
     /// Every drive: one mounted inside another is only entered when chosen.
     pub drives: Vec<PathBuf>,
+    /// Those on another computer: there each question takes long to answer, but
+    /// several can be asked at once.
+    pub network: Vec<PathBuf>,
     pub home: Option<PathBuf>,
     pub downloads: Option<PathBuf>,
     /// Desktop, Documents, Pictures...: never suggested for being empty.
@@ -277,6 +376,7 @@ impl Places {
         Self {
             roots,
             drives,
+            network: Vec::new(),
             downloads: known_folder(Special::Downloads),
             known: Special::ALL.into_iter().filter_map(known_folder).collect(),
             desktop: known_folder(Special::Desktop),
@@ -292,6 +392,11 @@ impl Places {
         self.drives.iter().chain(&self.roots).filter(|d| p.starts_with(d)).max_by_key(|d| d.components().count())
     }
 
+    /// The home folder, or one of Documents, Pictures...
+    fn is_known(&self, dir: &Path) -> bool {
+        Some(dir) == self.home.as_deref() || self.known.iter().any(|k| k == dir)
+    }
+
     /// Whether `p` is on one of the chosen drives.
     fn covers(&self, p: &Path) -> bool {
         self.drive_of(p).is_some_and(|d| self.roots.contains(d))
@@ -300,6 +405,8 @@ impl Places {
 
 struct File {
     path: PathBuf,
+    /// Which of the chosen drives it is on.
+    drive: usize,
     size: u64,
     modified: Option<SystemTime>,
     /// The later of changed and created: a file unpacked or copied today can
@@ -344,6 +451,22 @@ const WINDOWS_TOP: [&str; 17] = [
 const LINUX_TOP: [&str; 23] = [
     "bin", "boot", "dev", "efi", "etc", "lib", "lib32", "lib64", "libx32", "lost+found", "media", "mnt", "nix", "opt", "ostree", "proc", "root", "run",
     "sbin", "snap", "sys", "tmp", "usr",
+];
+/// What network storage (Synology, QNAP, Samba, macOS) keeps for itself on its
+/// drives: recycle bins, snapshots, thumbnails. What lies in the bin was deleted
+/// already, and must not count as the copy that stays.
+const STORAGE_DIRS: [&str; 11] = [
+    "#recycle",
+    "#snapshot",
+    "@recycle",
+    "@recently-snapshot",
+    "@eadir",
+    "@tmp",
+    "@sharebin",
+    "$recycle.bin",
+    "recycler",
+    "network trash folder",
+    "temporary items",
 ];
 /// Folders of games and programs, wherever they are.
 const PROGRAM_DIRS: [&str; 9] =
@@ -417,11 +540,117 @@ struct Walk<'a> {
     /// Mounted inside a drive, and not to be entered from it.
     apart: &'a HashSet<PathBuf>,
     progress: &'a Progress,
+    lane: &'a Lane,
+    drive: usize,
     root: PathBuf,
     /// The drive holds a Linux system.
     linux: bool,
+}
+
+/// A folder that was found. `parent` always comes before it in the list.
+struct Folder {
+    path: PathBuf,
+    parent: Option<usize>,
+    at: Inside,
+    /// Nothing in it but folders. Only known once it was looked at.
+    bare: bool,
+}
+
+/// The folders of a drive while they are gone through.
+#[derive(Default)]
+struct Queue {
+    folders: Vec<Folder>,
+    waiting: Vec<usize>,
+    /// Folders being read right now.
+    busy: usize,
+    taken: usize,
+    random: u64,
+    levels: Vec<Level>,
+    unread: usize,
+}
+
+/// The folders found at one depth.
+#[derive(Clone, Copy, Default)]
+struct Level {
+    read: usize,
+    waiting: usize,
+    /// Folders found in those that were read.
+    inside: usize,
+}
+
+impl Queue {
+    fn add(&mut self, f: Folder) {
+        let d = f.at.depth;
+        if self.levels.len() <= d {
+            self.levels.resize(d + 1, Level::default());
+        }
+        self.levels[d].waiting += 1;
+        self.waiting.push(self.folders.len());
+        self.folders.push(f);
+    }
+
+    /// The next folder to read. Mostly one near the last, which is quick on a
+    /// spinning disk; every fourth is any one of them, so that all parts of the
+    /// drive soon have a say in how much there is.
+    fn next(&mut self) -> Option<usize> {
+        let last = self.waiting.len().checked_sub(1)?;
+        self.taken += 1;
+        if self.taken.is_multiple_of(4) {
+            self.random = self.random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.waiting.swap((self.random >> 33) as usize % (last + 1), last);
+        }
+        self.waiting.pop()
+    }
+
+    fn read(&mut self, depth: usize, inside: usize) {
+        let l = &mut self.levels[depth];
+        l.waiting -= 1;
+        l.read += 1;
+        l.inside += inside;
+    }
+
+    /// Folders read, and how many there will be in the end, if those not looked
+    /// at yet hold as many others as those at the same depth did.
+    fn estimate(&self) -> (u64, u64) {
+        let (mut below, mut left, mut read) = (1.0, 0.0, 0);
+        for l in self.levels.iter().rev() {
+            below = 1.0 + (l.inside as f64 + 0.5) / (l.read as f64 + 1.0) * below;
+            left += l.waiting as f64 * below;
+            read += l.read as u64;
+        }
+        (read, read + left as u64)
+    }
+
+    /// The outermost folders with nothing in them but empty folders.
+    fn empty(&self, places: &Places, root: &Path) -> Vec<PathBuf> {
+        let mut empty: Vec<bool> = self.folders.iter().map(|f| f.bare).collect();
+        for k in (0..empty.len()).rev() {
+            if let Some(p) = self.folders[k].parent {
+                empty[p] &= empty[k];
+            }
+        }
+        let mut out = Vec::new();
+        let mut listed = vec![false; empty.len()];
+        for (k, f) in self.folders.iter().enumerate() {
+            listed[k] = f.parent.is_some_and(|p| listed[p]);
+            if listed[k] || !empty[k] || f.at.managed || f.at.depth == 0 || places.is_known(&f.path) {
+                continue;
+            }
+            // Folders right on a drive or in the home folder are there for a reason.
+            if f.path.parent().is_some_and(|p| p != root && Some(p) != places.home.as_deref()) {
+                listed[k] = true;
+                out.push(f.path.clone());
+            }
+        }
+        out
+    }
+}
+
+/// What was found on a drive.
+#[derive(Default)]
+struct Found {
     files: Vec<File>,
-    empty: Vec<(PathBuf, Option<SystemTime>)>,
+    empty: Vec<PathBuf>,
     unread: usize,
 }
 
@@ -431,22 +660,81 @@ impl Walk<'_> {
         let top = depth == 0 && (WINDOWS_TOP.contains(&n.as_str()) || self.linux && LINUX_TOP.contains(&n.as_str()));
         // "var" holds the home folders on some systems: see `scan`.
         let var = depth == 0 && self.linux && n == "var";
-        !top && !var && n != "appdata" && !self.apart.contains(path)
+        !top && !var && n != "appdata" && !STORAGE_DIRS.contains(&n.as_str()) && !self.apart.contains(path)
     }
 
-    /// Goes through `dir`. True when there is nothing in it but empty folders.
-    fn dir(&mut self, dir: &Path, mut at: Inside) -> bool {
-        if self.progress.stopped() {
-            return false;
+    /// Everything on the drive, read by `workers` threads.
+    fn drive(&self, workers: usize) -> Found {
+        let queue = Mutex::new(Queue::default());
+        let more = Condvar::new();
+        {
+            let mut q = queue.lock().unwrap();
+            q.add(Folder { path: self.root.clone(), parent: None, at: Inside::default(), bare: false });
+            // Fedora's image-based editions keep the home folders in /var/home.
+            let homes = self.root.join("var/home");
+            if self.linux && homes.is_dir() {
+                q.add(Folder { path: homes, parent: None, at: Inside { depth: 1, ..Inside::default() }, bare: false });
+            }
         }
-        let Ok(list) = std::fs::read_dir(dir) else {
-            self.unread += 1;
-            return false;
+        let work = || {
+            let mut files = Vec::new();
+            let mut q = queue.lock().unwrap();
+            loop {
+                if self.progress.stopped() {
+                    break;
+                }
+                let Some(k) = q.next() else {
+                    if q.busy == 0 {
+                        break;
+                    }
+                    q = more.wait(q).unwrap();
+                    continue;
+                };
+                q.busy += 1;
+                let (path, mut at) = (q.folders[k].path.clone(), q.folders[k].at);
+                drop(q);
+                self.lane.at(&path);
+                let depth = at.depth;
+                let found = self.dir(&path, &mut at, &mut files);
+                q = queue.lock().unwrap();
+                q.busy -= 1;
+                q.unread += usize::from(found.is_none());
+                let (bare, dirs) = found.unwrap_or_default();
+                q.read(depth, dirs.len());
+                (q.folders[k].at, q.folders[k].bare) = (at, bare);
+                for (path, at) in dirs {
+                    q.add(Folder { path, parent: Some(k), at, bare: false });
+                }
+                if q.taken.is_multiple_of(16) || q.waiting.is_empty() {
+                    let (done, total) = q.estimate();
+                    self.lane.total.store(total, Ordering::Relaxed);
+                    self.lane.done.store(done, Ordering::Relaxed);
+                }
+                more.notify_all();
+            }
+            // Whoever still waits is to see that this is the end.
+            more.notify_all();
+            files
         };
-        if let Ok(mut f) = self.progress.folder.try_lock() {
-            dir.clone_into(&mut f);
-        }
-        let place = Some(dir) == self.places.home.as_deref() || self.places.known.iter().any(|k| k == dir);
+        let files = std::thread::scope(|s| {
+            let others: Vec<_> =
+                (1..workers).filter_map(|_| std::thread::Builder::new().name("cleanup-walk".into()).spawn_scoped(s, work).ok()).collect();
+            let mut files = work();
+            others.into_iter().filter_map(|t| t.join().ok()).for_each(|f| files.extend(f));
+            files
+        });
+        let q = queue.into_inner().unwrap();
+        let read = q.estimate().0;
+        self.lane.done.store(read, Ordering::Relaxed);
+        self.lane.total.store(read, Ordering::Relaxed);
+        Found { files, empty: q.empty(self.places, &self.root), unread: q.unread }
+    }
+
+    /// What is in `dir`: whether that is nothing but folders, and the folders to
+    /// go on with. None when it can't be read.
+    fn dir(&self, dir: &Path, at: &mut Inside, out: &mut Vec<File>) -> Option<(bool, Vec<(PathBuf, Inside)>)> {
+        let list = std::fs::read_dir(dir).ok()?;
+        let place = self.places.is_known(dir);
         at.downloads |= self.places.downloads.as_deref() == Some(dir);
         let mut empty = true;
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
@@ -506,8 +794,9 @@ impl Walk<'_> {
                 || PACKAGES.contains(&ext.as_str())
                 || ext == "exe";
             if wanted {
-                self.files.push(File {
+                out.push(File {
                     path,
+                    drive: self.drive,
                     size: meta.len(),
                     modified,
                     touched: modified.max(meta.created().ok()),
@@ -518,24 +807,19 @@ impl Walk<'_> {
                 });
             }
         }
-        let before = self.empty.len();
-        for (path, lower) in dirs {
-            let inside = Inside {
-                depth: at.depth + 1,
-                managed: at.managed || PROGRAM_DIRS.contains(&lower.as_str()) || BUNDLES.contains(&ext_of(&lower).as_str()),
-                downloads: at.downloads,
-                shots: at.shots || SHOT_DIRS.contains(&lower.as_str()),
-            };
-            empty &= self.dir(&path, inside);
-        }
-        // Folders right on a drive or in the home folder are there for a reason.
-        let parent_is_place = dir.parent().is_some_and(|p| p == self.root || Some(p) == self.places.home.as_deref());
-        if empty && !at.managed && !place && !parent_is_place && at.depth > 0 {
-            // Only the outermost one is listed.
-            self.empty.truncate(before);
-            self.empty.push((dir.to_path_buf(), std::fs::metadata(dir).and_then(|m| m.modified()).ok()));
-        }
-        empty
+        let dirs = dirs
+            .into_iter()
+            .map(|(path, lower)| {
+                let inside = Inside {
+                    depth: at.depth + 1,
+                    managed: at.managed || PROGRAM_DIRS.contains(&lower.as_str()) || BUNDLES.contains(&ext_of(&lower).as_str()),
+                    downloads: at.downloads,
+                    shots: at.shots || SHOT_DIRS.contains(&lower.as_str()),
+                };
+                (path, inside)
+            })
+            .collect();
+        Some((empty, dirs))
     }
 }
 
@@ -546,53 +830,64 @@ fn mounted_apart(places: &Places) -> HashSet<PathBuf> {
     out
 }
 
-pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
-    let apart = mounted_apart(places);
-    let mut files: Vec<File> = Vec::new();
-    let mut empty = Vec::new();
-    let mut unread = 0;
-    // Each drive on its own thread, so a slow one doesn't hold up the others.
-    let walked: Vec<Walk> = std::thread::scope(|s| {
-        let running: Vec<_> = places
-            .roots
-            .iter()
-            .filter_map(|root| {
-                let apart = &apart;
-                let walk = move || {
-                    let linux = !cfg!(windows) && root.join("etc").is_dir() && root.join("usr").is_dir();
-                    let mut w = Walk { places, apart, progress, root: root.clone(), linux, files: Vec::new(), empty: Vec::new(), unread: 0 };
-                    w.dir(root, Inside::default());
-                    // Fedora's image-based editions keep the home folders in /var/home.
-                    let homes = root.join("var/home");
-                    if linux && homes.is_dir() {
-                        w.dir(&homes, Inside { depth: 1, ..Inside::default() });
-                    }
-                    w
-                };
-                // Folders can be nested very deep.
-                std::thread::Builder::new().name("cleanup-walk".into()).stack_size(64 << 20).spawn_scoped(s, walk).ok()
-            })
-            .collect();
-        running.into_iter().filter_map(|t| t.join().ok()).collect()
-    });
-    for w in walked {
-        files.extend(w.files);
-        empty.extend(w.empty);
-        unread += w.unread;
-    }
+/// How many folders or files of a network drive are asked for at once.
+const NETWORK_THREADS: usize = 8;
 
-    let mut report = Report { files: progress.files.load(Ordering::Relaxed), unread, ..Report::default() };
+/// The groups that can go for good.
+fn safe_groups(places: &Places, progress: &Progress, now: SystemTime) -> Vec<(Kind, Vec<Item>)> {
+    let mut out = Vec::new();
     if places.trash {
-        report.set(Kind::Trash, trash_items(places));
+        out.push((Kind::Trash, trash_items(places)));
     }
     if let Some(t) = places.temp.as_ref().filter(|t| places.covers(t)) {
-        report.set(Kind::Temp, temp_items(t, now, progress));
+        out.push((Kind::Temp, temp_items(t, now, progress)));
     }
     if let Some(t) = places.thumbs.as_ref().filter(|t| places.covers(t)) {
         let bytes = size_of(t);
         if bytes > 0 {
-            report.set(Kind::Thumbs, vec![folder_item(t, None, bytes, true)]);
+            out.push((Kind::Thumbs, vec![folder_item(t, None, bytes, true)]));
         }
+    }
+    out
+}
+
+pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
+    let apart = mounted_apart(places);
+    let lanes = progress.begin(Step::Listing, places.roots.iter().map(|_| 1));
+    // Each drive on its own thread, so a slow one doesn't hold up the others.
+    let (found, bins) = std::thread::scope(|s| {
+        let drives: Vec<_> = places
+            .roots
+            .iter()
+            .enumerate()
+            .filter_map(|(drive, root)| {
+                let apart = &apart;
+                let walk = move || {
+                    let linux = !cfg!(windows) && root.join("etc").is_dir() && root.join("usr").is_dir();
+                    let w = Walk { places, apart, progress, lane: &lanes[drive], drive, root: root.clone(), linux };
+                    w.drive(if places.network.contains(root) { NETWORK_THREADS } else { 1 })
+                };
+                std::thread::Builder::new().name("cleanup-walk".into()).spawn_scoped(s, walk).ok()
+            })
+            .collect();
+        let bins = safe_groups(places, progress, now);
+        (drives.into_iter().filter_map(|t| t.join().ok()).collect::<Vec<Found>>(), bins)
+    });
+    let mut files: Vec<File> = Vec::new();
+    let mut empty = Vec::new();
+    let mut unread = 0;
+    for f in found {
+        files.extend(f.files);
+        empty.extend(f.empty);
+        unread += f.unread;
+    }
+    // Neighbours are read one after the other, and lists come out the same each time.
+    files.sort_unstable_by(|a, b| a.path.as_os_str().cmp(b.path.as_os_str()));
+    empty.sort_unstable();
+
+    let mut report = Report { files: progress.files.load(Ordering::Relaxed), unread, ..Report::default() };
+    for (kind, items) in bins {
+        report.set(kind, items);
     }
 
     // First come, first served, as `taken` says.
@@ -630,7 +925,7 @@ pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
     report.set(Kind::Screenshots, shots);
     report.set(Kind::Large, large);
     report.set(Kind::OldDownloads, old);
-    report.set(Kind::Empty, empty.into_iter().map(|(p, m)| folder_item(&p, m, 0, false)).collect());
+    report.set(Kind::Empty, empty.iter().map(|p| folder_item(p, std::fs::metadata(p).and_then(|m| m.modified()).ok(), 0, false)).collect());
     report.stopped = progress.stopped();
     report
 }
@@ -684,7 +979,9 @@ fn identity(f: &std::fs::File) -> Option<(u64, u64)> {
     use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
     let mut i = BY_HANDLE_FILE_INFORMATION::default();
     unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut i) }.ok()?;
-    Some((i.dwVolumeSerialNumber.into(), (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64))
+    let index = (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64;
+    // Some network drives have no such numbers.
+    (index != 0).then_some((i.dwVolumeSerialNumber.into(), index))
 }
 
 type Hash = [u8; 32];
@@ -706,7 +1003,7 @@ fn sample_hash(p: &Path, size: u64) -> Option<(Option<(u64, u64)>, Hash)> {
 
 /// All of a file, hashed. None when it can't be read, isn't `size` long (it is
 /// being written) or the scan was stopped.
-fn full_hash(p: &Path, size: u64, progress: &Progress, buf: &mut [u8]) -> Option<Hash> {
+fn full_hash(p: &Path, size: u64, progress: &Progress, lane: &Lane, buf: &mut [u8]) -> Option<Hash> {
     use sha2::{Digest, Sha256};
     let mut f = std::fs::File::open(p).ok()?;
     let mut h = Sha256::new();
@@ -721,7 +1018,7 @@ fn full_hash(p: &Path, size: u64, progress: &Progress, buf: &mut [u8]) -> Option
         }
         h.update(&buf[..n]);
         read += n as u64;
-        progress.done.fetch_add(n as u64, Ordering::Relaxed);
+        lane.done.fetch_add(n as u64, Ordering::Relaxed);
     }
     (read == size).then(|| h.finalize().into())
 }
@@ -737,47 +1034,111 @@ fn copy_name(p: &Path) -> bool {
     numbered || [" copy", "- kopie", " (copy", " copia", "- копия", " (kopie", " (copia", " (копия"].iter().any(|w| words.ends_with(w))
 }
 
+/// What opening a file costs, as bytes read: many small files take longer than
+/// one large file.
+const OPENING: u64 = 512 * 1024;
+
+/// `work` on each of the files `list` (indexes into `files`), every drive on its
+/// own `workers(drive)` threads. Answers in the order of `list`; None where there
+/// is none, or the scan was stopped before.
+fn on_each<T: Send>(
+    files: &[File],
+    list: &[usize],
+    lanes: &[Lane],
+    progress: &Progress,
+    workers: impl Fn(usize) -> usize,
+    work: impl Fn(&File, &Lane, &mut Vec<u8>) -> Option<T> + Sync,
+) -> Vec<Option<T>> {
+    let mut by_drive: Vec<Vec<usize>> = vec![Vec::new(); lanes.len()];
+    for (at, &k) in list.iter().enumerate() {
+        by_drive[files[k].drive].push(at);
+    }
+    let mut out: Vec<Option<T>> = list.iter().map(|_| None).collect();
+    let nexts: Vec<AtomicUsize> = lanes.iter().map(|_| AtomicUsize::new(0)).collect();
+    std::thread::scope(|s| {
+        let mut threads = Vec::new();
+        for (drive, mine) in by_drive.iter().enumerate() {
+            let (lane, next, work) = (&lanes[drive], &nexts[drive], &work);
+            let run = move || {
+                let mut got = Vec::new();
+                let mut buf = Vec::new();
+                while !progress.stopped()
+                    && let Some(&at) = mine.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let f = &files[list[at]];
+                    lane.at(f.path.parent().unwrap_or(&f.path));
+                    if let Some(x) = work(f, lane, &mut buf) {
+                        got.push((at, x));
+                    }
+                }
+                got
+            };
+            for _ in 0..workers(drive).min(mine.len()) {
+                threads.extend(std::thread::Builder::new().name("cleanup-read".into()).spawn_scoped(s, run).ok());
+            }
+        }
+        for (at, x) in threads.into_iter().filter_map(|t| t.join().ok()).flatten() {
+            out[at] = Some(x);
+        }
+    });
+    out
+}
+
+/// Work per drive, for the files `list`.
+fn per_drive(files: &[File], list: &[usize], drives: usize, cost: impl Fn(&File) -> u64) -> Vec<u64> {
+    let mut out = vec![0; drives];
+    for &k in list {
+        out[files[k].drive] += cost(&files[k]);
+    }
+    out
+}
+
 /// Extra copies among `pool` (indexes into `files`): the same size, then the
 /// same ends, then the same contents.
 fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Progress) -> Vec<(usize, Item)> {
-    progress.comparing.store(true, Ordering::Relaxed);
-    let mut by_size: HashMap<u64, Vec<usize>> = HashMap::new();
-    for k in pool {
-        by_size.entry(files[k].size).or_default().push(k);
+    let drives = places.roots.len();
+    let mut sizes: HashMap<u64, usize> = HashMap::new();
+    for &k in &pool {
+        *sizes.entry(files[k].size).or_default() += 1;
     }
-    let mut same_ends: Vec<Vec<usize>> = Vec::new();
-    for (size, group) in by_size.into_iter().filter(|(_, g)| g.len() > 1) {
-        let mut seen = HashSet::new();
-        let mut by_hash: HashMap<Hash, Vec<usize>> = HashMap::new();
-        for k in group {
-            if progress.stopped() {
-                return Vec::new();
-            }
-            if let Some((id, h)) = sample_hash(&files[k].path, size)
-                && id.is_none_or(|id| seen.insert(id))
-            {
-                by_hash.entry(h).or_default().push(k);
-            }
+    let list: Vec<usize> = pool.into_iter().filter(|&k| sizes[&files[k].size] > 1).collect();
+    let lanes = progress.begin(Step::Sampling, per_drive(files, &list, drives, |_| 1));
+    let several = |d: usize| if places.network.contains(&places.roots[d]) { NETWORK_THREADS } else { 4 };
+    let ends = on_each(files, &list, lanes, progress, several, |f, lane, _| {
+        let h = sample_hash(&f.path, f.size);
+        lane.done.fetch_add(1, Ordering::Relaxed);
+        h
+    });
+    let mut seen = HashSet::new();
+    let mut by_ends: HashMap<(u64, Hash), Vec<usize>> = HashMap::new();
+    for (&k, e) in list.iter().zip(ends) {
+        if let Some((id, h)) = e
+            && id.is_none_or(|id| seen.insert((files[k].size, id)))
+        {
+            by_ends.entry((files[k].size, h)).or_default().push(k);
         }
-        same_ends.extend(by_hash.into_values().filter(|g| g.len() > 1));
     }
-    let total = same_ends.iter().flatten().map(|&k| files[k].size).sum();
-    progress.total.store(total, Ordering::Relaxed);
+    let mut same_ends: Vec<Vec<usize>> = by_ends.into_values().filter(|g| g.len() > 1).collect();
     // The big ones first: if it is stopped half way, those are the ones to have.
-    same_ends.sort_by_key(|g| std::cmp::Reverse(files[g[0]].size * (g.len() as u64 - 1)));
+    same_ends.sort_by_key(|g| (std::cmp::Reverse(files[g[0]].size * (g.len() as u64 - 1)), g[0]));
+
+    let list: Vec<usize> = same_ends.iter().flatten().copied().collect();
+    let lanes = progress.begin(Step::Comparing, per_drive(files, &list, drives, |f| f.size + OPENING));
+    let mut hashes = on_each(files, &list, lanes, progress, |_| 1, |f, lane, buf| {
+        buf.resize(1 << 20, 0);
+        lane.done.fetch_add(OPENING, Ordering::Relaxed);
+        full_hash(&f.path, f.size, progress, lane, buf)
+    })
+    .into_iter();
 
     let casual = |p: &Path| [&places.downloads, &places.desktop].into_iter().flatten().any(|d| p.starts_with(d));
-    let mut buf = vec![0u8; 1 << 20];
     let mut out = Vec::new();
     for group in same_ends {
         let mut by_hash: HashMap<Hash, Vec<usize>> = HashMap::new();
-        for k in group {
-            if let Some(h) = full_hash(&files[k].path, files[k].size, progress, &mut buf) {
+        for (k, h) in group.into_iter().zip(hashes.by_ref()) {
+            if let Some(h) = h {
                 by_hash.entry(h).or_default().push(k);
             }
-        }
-        if progress.stopped() {
-            break;
         }
         for mut same in by_hash.into_values().filter(|g| g.len() > 1) {
             // What stays: rather not the one lying in Downloads or on the
@@ -1220,6 +1581,97 @@ mod tests {
     }
 
     #[test]
+    fn the_bins_of_network_drives_are_skipped() {
+        let t = Tree::new("nas");
+        let a = t.file("photos/a.jpg", 1, BIG);
+        for d in ["#recycle/photos", "@eaDir/x", "photos/@Recycle", "share/#snapshot/monday", "Network Trash Folder"] {
+            t.file(&format!("{d}/a.jpg"), 1, BIG);
+        }
+        let mut p = t.places();
+        p.network = p.roots.clone();
+        let r = run(&p, 0);
+        assert_eq!((r.files, r.groups.len()), (1, 0), "{:?}", r.groups);
+        // Its own threads find the same as one thread does.
+        let b = t.file("photos/deep/er/b.jpg", 1, BIG);
+        fs::create_dir_all(t.at("photos/none/none")).unwrap();
+        let r = run(&p, 0);
+        assert_eq!(paths(&r, Kind::Empty), vec![t.at("photos/none")]);
+        let copies = &r.group(Kind::Duplicates).unwrap().items;
+        assert_eq!(copies.len(), 1);
+        assert!([&a, &b].contains(&&copies[0].path));
+    }
+
+    #[test]
+    fn progress_ends_at_the_end() {
+        let t = Tree::new("progress");
+        for k in 0..60 {
+            t.file(&format!("home/{}/{k}/a.bin", k % 7), (k % 5) as u8, BIG);
+        }
+        let pr = Progress::default();
+        assert_eq!(pr.status().left, None);
+        scan(&t.places(), &pr, SystemTime::now());
+        assert_eq!(pr.status().step, Step::Comparing);
+        for s in &pr.stages {
+            for l in &s.get().unwrap().lanes {
+                let done = l.done.load(Ordering::Relaxed);
+                assert!(done > 0);
+                assert_eq!(done, l.total.load(Ordering::Relaxed));
+            }
+        }
+    }
+
+    /// A drive with a few huge folders among many small ones.
+    #[test]
+    fn the_estimate_soon_comes_close() {
+        fn grow(q: &mut Queue, k: usize) {
+            let at = q.folders[k].at;
+            let n = match at.depth {
+                0 => 12,
+                1 if k % 3 == 0 => 400,
+                1 => 5,
+                2 => k % 9,
+                3 => k % 3,
+                _ => 0,
+            };
+            q.read(at.depth, n);
+            for _ in 0..n {
+                q.add(Folder { path: PathBuf::new(), parent: Some(k), at: Inside { depth: at.depth + 1, ..at }, bare: true });
+            }
+        }
+        let mut q = Queue::default();
+        q.add(Folder { path: PathBuf::new(), parent: None, at: Inside::default(), bare: true });
+        let mut seen = Vec::new();
+        while let Some(k) = q.next() {
+            grow(&mut q, k);
+            seen.push(q.estimate().1 as f64);
+        }
+        let all = q.folders.len();
+        assert_eq!(q.estimate(), (all as u64, all as u64));
+        for (k, guess) in seen.iter().enumerate().skip(all / 5) {
+            let off = guess / all as f64;
+            assert!((0.5..2.0).contains(&off), "after {k} of {all}: {off}");
+        }
+    }
+
+    #[test]
+    fn the_clock_is_calm() {
+        let t0 = Instant::now();
+        let secs = Duration::from_secs_f64;
+        let st = |step, spent: f64, left: Option<f64>| Status { step, spent: secs(spent), left: left.map(secs), folder: PathBuf::new() };
+        let mut c = Clock::default();
+        assert_eq!(c.update(&st(Step::Listing, 1.0, None), t0), None);
+        assert_eq!(c.update(&st(Step::Listing, 10.0, Some(30.0)), t0), Some(secs(30.0)));
+        assert_eq!(c.fraction, 0.25);
+        // A jump shows bit by bit, and the bar stays where it was.
+        let left = c.update(&st(Step::Listing, 11.0, Some(300.0)), t0 + secs(1.0)).unwrap().as_secs_f64();
+        assert!((30.0..100.0).contains(&left), "{left}");
+        assert_eq!(c.fraction, 0.25);
+        // The next step starts over.
+        assert_eq!(c.update(&st(Step::Sampling, 5.0, None), t0), None);
+        assert_eq!(c.fraction, 0.0);
+    }
+
+    #[test]
     fn names_of_copies() {
         for n in ["a (1).jpg", "a - Copy.docx", "a copy 2.txt", "a - Kopie (2).txt", "b (copy).pdf"] {
             assert!(copy_name(Path::new(n)), "{n}");
@@ -1236,8 +1688,25 @@ mod tests {
         let root = PathBuf::from(std::env::var_os("CB_CLEANUP_BENCH").unwrap());
         let mut p = Places::system(vec![root.clone()], vec![root]);
         p.trash = false;
+        // Read it the way a network drive is read.
+        if std::env::var_os("CB_CLEANUP_NETWORK").is_some() {
+            p.network = p.roots.clone();
+        }
         let at = std::time::Instant::now();
-        let r = scan(&p, &Progress::default(), SystemTime::now());
+        let pr = Progress::default();
+        let end = AtomicBool::new(false);
+        let r = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !end.load(Ordering::Relaxed) {
+                    let st = pr.status();
+                    println!("{:?} {:.1} s, left {:.1?}", st.step, st.spent.as_secs_f32(), st.left);
+                    std::thread::sleep(Duration::from_millis(1000));
+                }
+            });
+            let r = scan(&p, &pr, SystemTime::now());
+            end.store(true, Ordering::Relaxed);
+            r
+        });
         println!("{} files, {:.2} s", r.files, at.elapsed().as_secs_f32());
         for g in &r.groups {
             println!("{:?}: {} items, {} MB", g.kind, g.items.len(), g.bytes() / MB);

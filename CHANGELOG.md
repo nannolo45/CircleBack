@@ -4,6 +4,14 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.49
+- Clean up now shows how far a scan is and about how much time is left, for each of its three steps
+- Clean up skips the recycle bins and snapshots that network storage keeps on its drives, such as #recycle, so files you already deleted there no longer show up as duplicates
+- Clean up reads network drives faster: it asks for several folders and files at once instead of one after the other
+- When some items can't go to the Recycle Bin, CircleBack says how many moved, how many stayed and why. Ctrl+Z now brings back all of those that moved
+- Important fix for Windows: deleting on a network drive, or with the Recycle Bin turned off, removed files for good while CircleBack said they went to the Recycle Bin. Now they stay, and CircleBack asks first. Files on other drives that were deleted together with them are safe too
+- Windows: CircleBack comes back to the front after the administrator prompt, and says why when Windows still refuses
+
 ## 0.17.48
 - Making a ZIP is much faster: it now uses your processor's cores side by side, about 3 times as fast on a PC with 4 cores. The ZIP is as small as before and opens everywhere
 - Photos, videos, installers and other files that are packed already go into a ZIP without trying to shrink them, which is faster still

@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.17.48"
+version = "0.17.49"
 description = "A fast, lightweight file manager for Windows and Linux with Miller columns"
 edition = "2024"
 
@@ -75,6 +75,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-core = "0.62"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 wayland-backend = { version = "0.3", features = ["client_system"] }

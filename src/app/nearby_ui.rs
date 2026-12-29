@@ -517,8 +517,7 @@ fn devices(ui: &mut Ui, pal: &Palette, s: &Share, v: &View, w: &mut Win) {
     });
 }
 
-/// One transfer. True: the window closes, to show the files.
-fn time_left(secs: f64) -> String {
+pub(super) fn time_left(secs: f64) -> String {
     let m = (secs / 60.0).ceil() as u64;
     match secs {
         s if s < 5.0 => tr!("A few seconds left").to_owned(),
@@ -529,6 +528,7 @@ fn time_left(secs: f64) -> String {
     }
 }
 
+/// One transfer. True: the window closes, to show the files.
 fn transfer_row(ui: &mut Ui, pal: &Palette, s: &Share, t: &Transfer, pin: Option<&mut String>, actions: &mut Vec<Action>) -> bool {
     let mut close = false;
     let st = t.state();

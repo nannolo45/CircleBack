@@ -7411,7 +7411,11 @@ impl App {
                     ui.spacing_mut().interact_size.y = 28.0;
                     let all = self.conflict_all;
                     use crate::ops::Choice;
-                    if ui.add(primary_button(ui, tr!("Replace  R"))).on_hover_text(trf!("The existing item goes to the {TRASH_NAME}")).clicked() {
+                    if ui.add(primary_button(ui, tr!("Replace  R"))).on_hover_text(if cfg!(windows) {
+                        tr!("The existing item goes to the Recycle Bin. Where there is none, as on network drives, it is deleted.").to_owned()
+                    } else {
+                        trf!("The existing item goes to the {TRASH_NAME}")
+                    }).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::Replace, all));
                     }
                     if ui.button(tr!("Keep both  K")).on_hover_text(tr!("The new one gets \u{201c}- Copy\u{201d} in its name")).clicked() {
@@ -10618,7 +10622,9 @@ impl App {
                     ui.heading(tr!("Delete permanently?"));
                     ui.add_space(theme::SP_S);
                     if *no_trash {
-                        ui.label(if paths.len() == 1 {
+                        ui.label(if cfg!(windows) {
+                            tr!("The Recycle Bin can't take this: the drive has none, it is turned off, or it is too small.").to_owned()
+                        } else if paths.len() == 1 {
                             trf!("This item can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.")
                         } else {
                             trf!("These items can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.")

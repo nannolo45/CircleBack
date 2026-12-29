@@ -38,6 +38,7 @@ mod ops;
 mod places;
 #[cfg(not(windows))]
 mod props;
+mod recycle;
 mod preview;
 mod quicklook;
 mod rules;
