@@ -53,6 +53,9 @@ pub struct Claims {
     /// Folders that get new items whose names aren't known yet. These get
     /// free names, so what is in the folder already is safe.
     fills: Paths,
+    /// What is changed or taken away, as [`crate::watches::key`]s. Without
+    /// what is created: that may be a folder that is there and gets merged.
+    pub gone: HashSet<PathBuf>,
 }
 
 impl Claims {
@@ -139,6 +142,11 @@ impl Collect {
 
     /// `p` goes away or changes.
     pub fn takes(&mut self, p: &Path) {
+        self.claims.gone.insert(crate::watches::key(p));
+        self.writes(p);
+    }
+
+    fn writes(&mut self, p: &Path) {
         let q = self.item(p);
         if self.claims.writes.add(&q) {
             self.note_roots(&q);
@@ -147,7 +155,7 @@ impl Collect {
 
     /// `p` is created, under another name if this one is taken.
     pub fn makes(&mut self, p: &Path) {
-        self.takes(p);
+        self.writes(p);
         let q = self.item(p);
         self.claims.makes.insert(q);
     }

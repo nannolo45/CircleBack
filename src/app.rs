@@ -1532,7 +1532,7 @@ impl App {
         let ops = Ops::new(ctx.clone());
         let mut app = Self {
             ctx: ctx.clone(),
-            loader: Loader::new(ctx.clone()),
+            loader: Loader::new(ctx.clone(), ops.watches()),
             rules: persisted.rules,
             organizer: crate::rules::Organizer::new(ctx.clone(), ops.submitter()),
             auto_undo: Vec::new(),

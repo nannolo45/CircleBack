@@ -5,6 +5,8 @@ after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
 ## 0.17.57
+- Windows: folders you had opened a subfolder of often couldn't be deleted, moved or renamed ("access is denied"), because CircleBack itself was watching the subfolder. It now lets go first
+- When Windows refuses a change, CircleBack no longer always blames Controlled folder access. If a file in the folder is open in another program, it names the program
 - The lists in Clean up have a Filter button (file type, size, date, drive) and a Sort button. The Sort button at the top, Ctrl+Shift+1 to 4 and Ctrl+F work there too, and you can click Folder to sort by folder
 
 ## 0.17.55

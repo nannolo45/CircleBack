@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::claims::{Claims, Collect};
+use crate::watches::Watches;
 use crate::copy;
 use crate::elevate::{self, Cmd};
 use crate::fs;
@@ -305,8 +306,8 @@ impl Queue {
     }
 
     /// Wait until job `id` may start. It only ever waits for earlier jobs, so
-    /// no two can wait for each other. False when it was cancelled.
-    fn turn(&self, id: u64, op: &Op, ctrl: &Ctrl) -> bool {
+    /// no two can wait for each other. None when it was cancelled.
+    fn turn(&self, id: u64, op: &Op, ctrl: &Ctrl) -> Option<Arc<Claims>> {
         let mine = Arc::new(op.claims());
         if let Some(s) = self.lock().iter_mut().find(|s| s.id == id) {
             s.claims = Some(mine.clone());
@@ -323,7 +324,7 @@ impl Queue {
         });
         // Not under the lock: it can take a moment for very many files.
         before.retain(|(_, c)| c.conflict(&mine));
-        known
+        let go = known
             && self.wait(ctrl, |slots| {
                 if slots.iter().any(|s| before.iter().any(|b| b.0 == s.id)) {
                     return false;
@@ -338,7 +339,8 @@ impl Queue {
                 }
                 slots[k].running = true;
                 true
-            })
+            });
+        go.then_some(mine)
     }
 
     fn leave(&self, id: u64) {
@@ -356,6 +358,7 @@ pub struct Submitter {
     jobs: Sender<Job>,
     results: Sender<(u64, OpResult)>,
     next_id: Arc<AtomicU64>,
+    watches: Watches,
 }
 
 impl Submitter {
@@ -380,7 +383,8 @@ impl Submitter {
         };
         let me = self.clone();
         let started = std::thread::Builder::new().name("file-ops".into()).spawn(move || {
-            let res = if me.queue.turn(id, &op, &ctrl) {
+            let res = if let Some(claims) = me.queue.turn(id, &op, &ctrl) {
+                let _free = me.watches.let_go(&claims.gone);
                 let mut w = Worker {
                     ctrl: &ctrl,
                     ctx: &me.ctx,
@@ -429,11 +433,16 @@ impl Ops {
         let (results, rx) = unbounded();
         let (jobs, submitted) = unbounded();
         Self {
-            submitter: Submitter { ctx, queue: Arc::default(), jobs, results, next_id: Arc::new(AtomicU64::new(1)) },
+            submitter: Submitter { ctx, queue: Arc::default(), jobs, results, next_id: Arc::new(AtomicU64::new(1)), watches: Watches::default() },
             submitted,
             rx,
             jobs: Vec::new(),
         }
+    }
+
+    /// The folder watches that jobs let go of when they are in the way.
+    pub fn watches(&self) -> Watches {
+        self.submitter.watches.clone()
     }
 
     pub fn submitter(&self) -> Submitter {
@@ -720,8 +729,8 @@ impl<'a> Worker<'a> {
         }
         match &mut self.admin {
             Admin::Granted(h) => h.call(cmd).map_err(|err| match held {
-                Some(p) => elevate::refused_for_good(explain_in_use(p, err)),
-                None => elevate::refused_for_good(err),
+                Some(p) => elevate::refused_for_good(Some(p), explain_in_use(p, err)),
+                None => elevate::refused_for_good(None, err),
             }),
             Admin::Refused(None) => Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -2759,6 +2768,10 @@ mod side_by_side {
             p
         }
 
+        fn is_there(&self, p: &str) -> bool {
+            self.dir.join(p).symlink_metadata().is_ok()
+        }
+
         /// A copy that stops half-way, at the question about a name that is taken.
         fn stuck(&mut self, name: &str) -> u64 {
             let src = self.file(&format!("from/{name}"), "new");
@@ -2891,5 +2904,31 @@ mod side_by_side {
             r.ends_well(id);
         }
         assert_eq!(std::fs::read_to_string(r.dir.join("from/59.txt")).unwrap(), "59");
+    }
+
+    /// On Windows a watched folder inside kept the whole folder from going:
+    /// "access is denied", from our own watch.
+    #[test]
+    fn folders_we_watch_can_go() {
+        let mut r = Run::new("watched");
+        let w = r.ops.watches();
+        w.set_watcher(notify::recommended_watcher(|_| {}).ok());
+        for d in ["shop/sub/deep", "old/sub"] {
+            std::fs::create_dir_all(r.dir.join(d)).unwrap();
+        }
+        for d in ["", "shop", "shop/sub", "shop/sub/deep", "old", "old/sub"] {
+            w.watch(&r.dir.join(d));
+        }
+        assert!(w.is_watched(&r.dir.join("shop/sub/deep")));
+        let id = r.ops.submit(Op::Rename { from: r.dir.join("old"), to: r.dir.join("new") });
+        r.ends_well(id);
+        assert!(r.is_there("new/sub") && !r.is_there("old"));
+        // A real recycling needs a desktop on Linux.
+        let shop = vec![r.dir.join("shop")];
+        let id = r.ops.submit(if cfg!(windows) { Op::Trash { paths: shop } } else { Op::DeletePermanently { paths: shop } });
+        r.ends_well(id);
+        assert!(!r.is_there("shop"));
+        assert!(w.is_watched(&r.dir.join("")));
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 }
