@@ -25,6 +25,7 @@ pub(super) enum Spot {
     DriveHealth,
     Cleanup,
     Bin,
+    CleanupFolders,
     Nearby,
     Settings,
     RulesTab,
@@ -46,6 +47,7 @@ impl Spot {
             Spot::DriveHealth => "drive-health",
             Spot::Cleanup => "cleanup",
             Spot::Bin => "bin",
+            Spot::CleanupFolders => "cleanup-folders",
             Spot::Nearby => "nearby",
             Spot::Settings => "settings",
             Spot::RulesTab => "rules-tab",
@@ -59,6 +61,7 @@ impl Spot {
             Spot::DriveHealth => (tr!("On a drive's card"), tr!("Health")),
             Spot::Cleanup => (tr!("In the sidebar"), tr!("Clean up")),
             Spot::Bin => (tr!("In the sidebar"), tr!("CircleBack bin")),
+            Spot::CleanupFolders => (tr!("Above the lists in Clean up"), tr!("Group by folder")),
             Spot::Nearby => (tr!("At the bottom of the sidebar"), tr!("Nearby")),
             Spot::Settings => (tr!("At the bottom of the sidebar"), tr!("Settings")),
             Spot::RulesTab => (tr!("At the top of Settings"), tr!("Folder rules")),
@@ -72,7 +75,7 @@ impl Spot {
             Spot::Bin => Some(Glyph::Delete),
             Spot::Nearby => Some(Glyph::Send),
             Spot::Settings => Some(Glyph::Gear),
-            Spot::DriveHealth | Spot::RulesTab => None,
+            Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab => None,
         }
     }
 
@@ -131,6 +134,27 @@ fn tips() -> Vec<Tip> {
             steps: vec![Step { spot: Spot::Bin, say: tr!("Click CircleBack bin to put files back or delete them for good. There you can also have old ones deleted by themselves."), go: None }],
             menu: None,
             key: None,
+        },
+        Tip {
+            since: "0.17.61",
+            icon: Glyph::Columns,
+            title: tr!("Clean up folder by folder"),
+            why: tr!("Shows which folders hold the copies and where the originals are, so you can tick or keep a whole folder at once."),
+            steps: vec![
+                Step { spot: Spot::Cleanup, say: tr!("Click Clean up and scan the drives you want."), go: Some(Action::Cleanup(None)) },
+                Step { spot: Spot::CleanupFolders, say: tr!("After a scan, open a list and click Group by folder. Sort, next to it, takes up to three levels."), go: None },
+            ],
+            menu: None,
+            key: Some(keymap::Command::Cleanup),
+        },
+        Tip {
+            since: "0.17.61",
+            icon: Glyph::Picture,
+            title: tr!("JPGs of raw photos"),
+            why: tr!("Finds JPGs you also have as a raw photo, in any folder. Only those with the same picture go to the Recycle Bin."),
+            steps: vec![Step { spot: Spot::Cleanup, say: tr!("Click Clean up, scan the drives with your photos and open JPGs of raw photos."), go: None }],
+            menu: None,
+            key: Some(keymap::Command::Cleanup),
         },
         Tip {
             since: "0.17.55",
@@ -440,6 +464,7 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
             Spot::Drives => top(3),
             Spot::Cleanup => top(4),
             Spot::Bin => top(5),
+            Spot::CleanupFolders => Rect::from_min_size(main.right_top() + vec2(-40.0, 4.0), vec2(34.0, 11.0)),
             Spot::Nearby => low(0),
             Spot::Settings => low(1),
             Spot::DriveHealth => {

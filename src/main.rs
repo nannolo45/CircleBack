@@ -39,6 +39,7 @@ mod logo;
 mod meta;
 mod onscreen;
 mod ops;
+mod photos;
 mod places;
 #[cfg(not(windows))]
 mod props;

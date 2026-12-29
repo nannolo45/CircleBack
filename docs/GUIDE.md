@@ -277,14 +277,19 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 | Old downloads | In Downloads for more than 90 days |
 | Installers | Setup files and packages |
 | Unfinished downloads | Parts of downloads and temporary files older than a week (ticked for you) |
-| JPGs next to raw photos | The JPG of a photo whose raw file is in the same folder |
+| JPGs of raw photos | JPGs of the same shot as a raw photo, in any folder: the same file name, time and camera, and not saved by another program since. Before one is removed, its picture is compared with the one inside the raw file; edited or cropped ones are left alone. Works with Fujifilm, Sony, Nikon, Canon CR2 and DNG files |
 | Old screenshots | Older than 30 days |
 | Empty folders | With nothing in them, at any depth |
 
 **Filter** narrows a list by file type, size, date or drive, and **Sort** changes its
-order (a click on a column title does too). The search box takes the same words as
+order, by up to three things in a row (a click on a column title does too, and **Shift+click** adds a level). The search box takes the same words as
 everywhere: `rome type:image size:>10MB`. Ticked files that a filter hides are still
 moved; the line at the bottom says how many there are.
+
+**Group by folder** shows one line per folder, with its size and where the files are that
+stay. Click the box to tick everything in it, or the line to open it (**Left / Right** on
+the keyboard). For duplicates, right-click a folder and choose **Keep the ones in this
+folder instead** to swap which copies stay.
 
 **Copy log** puts a text on the clipboard that says what was found, how duplicates were
 matched and which copy stays, for a second opinion before you remove anything. It holds

@@ -78,7 +78,7 @@ impl ResultCols {
 /// The titles above the results. Drag the line between two to resize them,
 /// double-click it for the automatic width. With `sort` (the order now), a
 /// click on a title sorts by it; the one clicked is returned.
-pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, sort: Option<(ResultSort, bool)>) -> Option<ResultSort> {
+pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, sort: &[(ResultSort, bool)]) -> Option<ResultSort> {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITLES_H), Sense::hover());
     let (left, right) = (rect.left(), rect.right());
     let [name, date, size] = cols.edges(left, right);
@@ -94,7 +94,7 @@ pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, s
         let cell = Rect::from_min_max(egui::pos2(l, rect.top()), egui::pos2(r.max(l), rect.bottom()));
         let mut color = pal.muted;
         let mut arrow = None;
-        if let (Some(by), Some((now, ascending))) = (by, sort) {
+        if let Some(by) = by.filter(|_| !sort.is_empty()) {
             let resp = ui
                 .interact(cell, ui.scope_id().with(("result_title", k)), Sense::click())
                 .on_hover_text(tr!("Click to sort"));
@@ -104,17 +104,21 @@ pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, s
             if resp.clicked() {
                 picked = Some(by);
             }
-            if by == now {
+            if let Some(level) = sort.iter().position(|l| l.0 == by) {
                 color = pal.text;
-                arrow = Some(ascending);
+                arrow = Some((level, sort[level].1));
             }
         }
         let text = cell_text(ui, cell, label, theme::TEXT_S, color, at_right);
-        if let (Some(ascending), Some(text)) = (arrow, text) {
+        if let (Some((level, ascending)), Some(text)) = (arrow, text) {
             let x = if at_right { text.left() - 9.0 } else { text.right() + 9.0 };
             let at = Rect::from_center_size(egui::pos2(x, cell.center().y), vec2(9.0, 11.0));
             if cell.contains_rect(at) {
                 paint_arrow(ui.painter(), at, ascending, pal.accent);
+                if sort.len() > 1 {
+                    let to = if at_right { (at.left_center() - vec2(2.0, 0.0), Align2::RIGHT_CENTER) } else { (at.right_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER) };
+                    ui.painter().with_clip_rect(cell).text(to.0, to.1, (level + 1).to_string(), FontId::proportional(theme::TEXT_XS), pal.accent);
+                }
             }
         }
     }
