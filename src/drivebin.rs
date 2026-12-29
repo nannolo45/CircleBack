@@ -315,8 +315,8 @@ pub fn put(root: &Path, paths: &[PathBuf]) -> Vec<io::Result<PathBuf>> {
     out
 }
 
-/// Over the network Windows keeps files open for a moment after they were
-/// closed, and refuses to move the folder around them meanwhile. `patience`
+/// Windows refuses to move a folder while anything in it is open, if only for
+/// a moment (seen right after files were written over the network). `patience`
 /// ends with the first folder that waiting didn't help.
 fn rename_patiently(from: &Path, to: &Path, patience: &mut bool) -> io::Result<()> {
     let mut r = std::fs::rename(from, to);
@@ -539,38 +539,6 @@ mod tests {
         };
         assert!(k(Some(70)).older_than(30, now) && !k(Some(71)).older_than(30, now));
         assert!(!k(Some(500)).older_than(30, now) && !k(None).older_than(30, now));
-    }
-
-    /// What keeps a folder from moving over the network, and for how long.
-    #[cfg(windows)]
-    #[test]
-    fn folders_over_the_network() {
-        use std::io::Write;
-        let d = drive("far");
-        let far = d.display().to_string().trim_start_matches(r"\\?\").replacen(':', "$", 1);
-        let far = PathBuf::from(format!(r"\\localhost\{far}"));
-        for (name, near_write, list) in [("empty", false, false), ("written-far", false, false), ("written-near", true, false), ("written-near-listed", true, true)] {
-            let sub = if near_write { d.join(name) } else { far.join(name) };
-            std::fs::create_dir(&sub).unwrap();
-            if name != "empty" {
-                std::fs::write(sub.join("x.txt"), "x").unwrap();
-            }
-            if list {
-                std::fs::read(far.join(name).join("x.txt")).unwrap();
-            }
-            let t = std::time::Instant::now();
-            let mut n = 0;
-            let r = loop {
-                let r = std::fs::rename(far.join(name), far.join(format!("{name}-moved")));
-                n += 1;
-                if r.is_ok() || t.elapsed().as_secs() > 25 {
-                    break r;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            };
-            let _ = writeln!(io::stderr(), "NETRENAME {name}: {r:?} after {n} tries, {:?}", t.elapsed());
-        }
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(windows)]
