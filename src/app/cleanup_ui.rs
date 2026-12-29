@@ -1706,7 +1706,7 @@ impl App {
             let mut p = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink2(vec2(theme::SP_M, theme::SP_XS))).layout(egui::Layout::top_down(egui::Align::Min)));
             let hint = if v.kind == Kind::Duplicates { tr!("Click the one to keep, or press its number. The others are ticked.") } else { tr!("The raw photo stays. Click the JPG to tick it.") };
             p.add(egui::Label::new(RichText::new(if set.is_empty() { "" } else { hint }).size(theme::TEXT_S).color(pal.muted)).truncate());
-            let w = ((p.available_width() - theme::SP_S * (set.len().max(1) - 1) as f32) / set.len().max(1) as f32).clamp(230.0, 420.0);
+            let w = ((p.available_width() - theme::SP_S * (set.len().max(1) - 1) as f32) / set.len().max(1) as f32).clamp(190.0, 420.0);
             egui::ScrollArea::horizontal().id_salt("cleanup_compare").auto_shrink([false, false]).show(&mut p, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::SP_S;
@@ -2079,7 +2079,7 @@ fn compare_card(ui: &mut Ui, pal: &Palette, w: f32, c: &Card, thumb: Option<(egu
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.rect_filled(rect, pal.r + 2.0, if resp.hovered() { pal.hover } else if c.stays { pal.tint(0.12) } else { pal.chrome });
     p.rect_stroke(rect, pal.r + 2.0, edge, egui::StrokeKind::Inside);
-    let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(96.0));
+    let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(if w < 250.0 { 64.0 } else { 96.0 }, 96.0));
     let dim = if goes { 0.45 } else { 1.0 };
     match thumb {
         Some((id, size)) => {
@@ -2094,7 +2094,8 @@ fn compare_card(ui: &mut Ui, pal: &Palette, w: f32, c: &Card, thumb: Option<(egu
     line(&p, egui::pos2(x, rect.top() + 7.0), room, &name, FontId::proportional(theme::TEXT_M), ink);
     let dir = folder_from(&c.file.path, &c.other.path).display().to_string();
     line(&p, egui::pos2(x, rect.top() + 27.0), room, &dir, FontId::proportional(theme::TEXT_S), ink);
-    let about = format!("{} · {}", fs::format_time(c.file.modified), fs::format_size(c.file.bytes));
+    let when = if room < 150.0 { fs::format_short_time(c.file.modified) } else { fs::format_time(c.file.modified) };
+    let about = format!("{when} · {}", fs::format_size(c.file.bytes));
     line(&p, egui::pos2(x, rect.top() + 44.0), room, &about, FontId::proportional(theme::TEXT_S), pal.muted);
     let at = egui::pos2(x, rect.top() + 63.0);
     if c.stays {
