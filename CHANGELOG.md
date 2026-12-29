@@ -6,6 +6,12 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.61
+- Clean up lists can be grouped by folder: tick, open or keep a whole folder at once, and see where the files are that stay
+- Clean up lists can be sorted by up to three things in a row, in the Sort menu or with Shift+click on a column title
+- JPGs of raw photos are now found in any folder, not only next to the raw file. Before a JPG is removed, its picture is compared with the raw photo, and edited or cropped ones are left alone. Works with Fujifilm, Sony, Nikon, Canon CR2 and DNG files
+- Clean up says which groups came up empty
+
 ## 0.17.60
 - After an update, What's new shows each new feature as a card: what it is for, a small picture of where it is, the menu or button that opens it, and its key
 - Show me on a card points at the real button in the window, one step at a time. You can click it right there

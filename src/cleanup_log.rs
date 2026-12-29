@@ -84,6 +84,22 @@ pub fn text(r: &Report, places: &Places, known: &Known) -> String {
         let extra = if g.kind == Kind::Duplicates { ", without the copies that stay" } else { "" };
         let _ = writeln!(o, "- {:?}: {} items, {}{extra}; ticked: {}, {}", g.kind, g.items.len(), format_size(g.bytes()), ticked.len(), format_size(bytes));
     }
+    let _ = writeln!(o, "Nothing under: {}", Kind::ALL.iter().filter(|k| r.group(**k).is_none()).map(|k| format!("{k:?}")).collect::<Vec<_>>().join(", "));
+
+    let _ = writeln!(o, "\nJPGS OF RAW PHOTOS");
+    let _ = writeln!(o, "Raw photos: {}, JPGs: {}. JPGs with the name of a raw photo, in any folder: {}, of the same shot: {}", t.raws, t.jpgs, t.jpg_names, t.jpg_shots);
+    let _ = writeln!(o, "The same shot: same time, camera and camera software. Before a JPG is removed, its picture is compared with the one inside the raw file.");
+    for i in r.group(Kind::RawJpg).iter().flat_map(|g| &g.items).take(100) {
+        let Some(k) = &i.keep else { continue };
+        let seen = known.picture(i).map_or("not compared yet".into(), |a| format!("difference {:.1}, at most {:.1} of 255, {}", a.mean, a.spot, if a.same() { "same" } else { "NOT the same" }));
+        let _ = writeln!(o, "- {} | stays {} | {seen}", i.path.display(), k.path.display());
+    }
+    if !t.left_alone.is_empty() {
+        let _ = writeln!(o, "\nLEFT ALONE, because the full comparison found a difference: {}", t.left_alone.len());
+        for p in t.left_alone.iter().take(200) {
+            let _ = writeln!(o, "- {}", p.display());
+        }
+    }
     if let Some(g) = r.group(Kind::Duplicates) {
         duplicates(&mut o, &g.items, r, known);
     }
@@ -115,7 +131,7 @@ fn duplicates(o: &mut String, items: &[Item], r: &Report, known: &Known) {
     sets.sort_by(|a, b| size(&b.1).cmp(&size(&a.1)).then(a.0.cmp(b.0)));
     let _ = writeln!(o, "\nSETS OF DUPLICATES, biggest first, {} sets", sets.len());
     let _ = writeln!(o, "[x] = ticked. id = number of the disk and of the file on it: the same id would mean the same file.");
-    let known = known.lock().unwrap();
+    let known = known.hashes.lock().unwrap();
     for (k, (keep, copies)) in sets.iter().enumerate() {
         if o.len() > MOST {
             let rest: u64 = sets[k..].iter().map(|s| size(&s.1)).sum();

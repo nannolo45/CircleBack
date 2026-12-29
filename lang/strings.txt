@@ -4785,10 +4785,10 @@ Unfinished downloads
 	de=Unfertige Downloads
 	ru=Незавершённые загрузки
 	it=Download incompleti
-JPGs next to raw photos
-	de=JPGs neben Raw-Fotos
-	ru=JPG рядом с RAW-снимками
-	it=JPG accanto a foto raw
+JPGs of raw photos
+	de=JPGs von RAW-Fotos
+	ru=JPG от снимков RAW
+	it=JPG di foto RAW
 Old screenshots
 	de=Alte Screenshots
 	ru=Старые снимки экрана
@@ -4833,6 +4833,34 @@ What was found, how, and which copy stays, as text to paste somewhere
 	de=Was gefunden wurde, wie und welche Kopie bleibt, als Text zum Einfügen
 	ru=Что найдено, как и какая копия остаётся, в виде текста для вставки
 	it=Cosa è stato trovato, come e quale copia resta, come testo da incollare
+Group by folder
+	de=Nach Ordner gruppieren
+	ru=Группировать по папкам
+	it=Raggruppa per cartella
+Click to turn it around
+	de=Klick kehrt die Richtung um
+	ru=Щелчок меняет направление
+	it=Clic per invertire la direzione
+Show the folder of the files that stay
+	de=Ordner der Dateien zeigen, die bleiben
+	ru=Показать папку остающихся файлов
+	it=Mostra la cartella dei file che restano
+Keep the ones in this folder instead
+	de=Stattdessen die in diesem Ordner behalten
+	ru=Оставить файлы из этой папки
+	it=Tieni invece quelli in questa cartella
+Stay in: {to}
+	de=Bleiben in: {to}
+	ru=Остаются в: {to}
+	it=Restano in: {to}
+Stay in: {to} · further folders: {more}
+	de=Bleiben in: {to} · weitere Ordner: {more}
+	ru=Остаются в: {to} · других папок: {more}
+	it=Restano in: {to} · altre cartelle: {more}
+Nothing listed under: {}
+	de=Nichts gefunden für: {}
+	ru=Ничего не найдено: {}
+	it=Niente trovato per: {}
 Not the same after all, so left alone: {}
 	de=Doch nicht gleich, daher nicht angetastet: {}
 	ru=Всё же не одинаковы и не тронуты: {}
@@ -4857,10 +4885,10 @@ Parts of downloads and temporary files, older than a week
 	de=Teile von Downloads und temporäre Dateien, älter als eine Woche
 	ru=Части загрузок и временные файлы старше недели
 	it=Parti di download e file temporanei, più vecchi di una settimana
-A raw photo with the same name is in the same folder
-	de=Ein Raw-Foto mit demselben Namen liegt im selben Ordner
-	ru=В той же папке есть RAW-снимок с тем же именем
-	it=Nella stessa cartella c'è una foto raw con lo stesso nome
+The same shot is there as a raw file. The pictures are compared before a JPG is removed.
+	de=Dieselbe Aufnahme ist als RAW-Datei da. Die Bilder werden verglichen, bevor ein JPG entfernt wird.
+	ru=Тот же снимок есть в RAW. Перед удалением JPG изображения сравниваются.
+	it=Lo stesso scatto c'è come file RAW. Le immagini vengono confrontate prima di rimuovere un JPG.
 Screenshots and screen recordings older than 30 days
 	de=Screenshots und Bildschirmaufnahmen, älter als 30 Tage
 	ru=Снимки и записи экрана старше 30 дней
@@ -5389,3 +5417,31 @@ See what's new and where it is
 	de=Neuerungen ansehen und wo sie sind
 	ru=Посмотреть новое и где оно находится
 	it=Guarda le novità e dove si trovano
+Above the lists in Clean up
+	de=Über den Listen in Aufräumen
+	ru=Над списками в разделе «Очистка»
+	it=Sopra gli elenchi in Pulizia
+Clean up folder by folder
+	de=Ordner für Ordner aufräumen
+	ru=Очистка по папкам
+	it=Pulizia cartella per cartella
+Shows which folders hold the copies and where the originals are, so you can tick or keep a whole folder at once.
+	de=Zeigt, in welchen Ordnern die Kopien liegen und wo die Originale sind. So können Sie einen ganzen Ordner auf einmal auswählen oder behalten.
+	ru=Показывает, в каких папках лежат копии и где оригиналы, чтобы можно было отметить или оставить сразу всю папку.
+	it=Mostra in quali cartelle sono le copie e dove sono gli originali, così puoi selezionare o tenere un'intera cartella in una volta.
+Click Clean up and scan the drives you want.
+	de=Klicken Sie auf Aufräumen und durchsuchen Sie die gewünschten Laufwerke.
+	ru=Нажмите «Очистка» и просканируйте нужные диски.
+	it=Fai clic su Pulizia ed esegui la scansione delle unità che vuoi.
+After a scan, open a list and click Group by folder. Sort, next to it, takes up to three levels.
+	de=Öffnen Sie nach der Suche eine Liste und klicken Sie auf „Nach Ordner gruppieren“. „Sortieren“ daneben nimmt bis zu drei Ebenen.
+	ru=После сканирования откройте список и нажмите «Группировать по папкам». Сортировка рядом поддерживает до трёх уровней.
+	it=Dopo la scansione apri un elenco e fai clic su Raggruppa per cartella. Ordina, lì accanto, accetta fino a tre livelli.
+Finds JPGs you also have as a raw photo, in any folder. Only those with the same picture go to the Recycle Bin.
+	de=Findet JPGs, die Sie auch als RAW-Foto haben, in jedem Ordner. Nur die mit demselben Bild kommen in den Papierkorb.
+	ru=Находит JPG, которые есть у вас и в формате RAW, в любой папке. В корзину попадут только те, где снимок тот же.
+	it=Trova i JPG che hai anche come foto RAW, in qualsiasi cartella. Solo quelli con la stessa immagine vanno nel Cestino.
+Click Clean up, scan the drives with your photos and open JPGs of raw photos.
+	de=Klicken Sie auf Aufräumen, durchsuchen Sie die Laufwerke mit Ihren Fotos und öffnen Sie die Liste der JPGs von RAW-Fotos.
+	ru=Нажмите «Очистка», просканируйте диски с фотографиями и откройте список JPG от RAW-снимков.
+	it=Fai clic su Pulizia, esegui la scansione delle unità con le tue foto e apri l'elenco dei JPG delle foto RAW.

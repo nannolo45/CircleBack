@@ -5111,7 +5111,7 @@ impl App {
         let cur = self.sort_for(dir);
         // A list of the Clean up page has an order of its own.
         let (label, up, extra) = match self.cleanup_sort() {
-            Some((by, up)) => (sort_text(by.label()), up, 0),
+            Some((by, up, more)) => (sort_text(by.label()), up, more),
             None => (sort_label(cur.key), cur.ascending, cur.then.iter().flatten().count()),
         };
         let width = self.sort_button_width(ui, dir);
@@ -5144,9 +5144,9 @@ impl App {
         let cur = self.sort_for(dir);
         let font = FontId::proportional(theme::TEXT_S);
         let sorted = self.cleanup_sort();
-        let label = sorted.map_or_else(|| sort_label(cur.key), |(by, _)| sort_text(by.label()));
+        let label = sorted.map_or_else(|| sort_label(cur.key), |(by, ..)| sort_text(by.label()));
         let tw = ui.fonts_mut(|f| f.layout_no_wrap(label, font, self.pal.text).size().x);
-        tw + 32.0 + if sorted.is_none() && cur.then.iter().flatten().count() > 0 { 18.0 } else { 0.0 }
+        tw + 32.0 + if sorted.map_or(cur.then.iter().flatten().count(), |s| s.2) > 0 { 18.0 } else { 0.0 }
     }
 
     fn more_menu(&mut self, ui: &mut Ui) {
@@ -6928,7 +6928,7 @@ impl App {
                     ui.label(RichText::new(status).size(theme::TEXT_S).color(pal.muted));
                 });
                 ui.separator();
-                result_titles(ui, &pal, &mut self.result_cols, None);
+                result_titles(ui, &pal, &mut self.result_cols, &[]);
                 let cols = self.result_cols;
                 let max_h = (screen.height() - 330.0 - results_ui::TITLES_H).max(160.0);
                 let root = s.root.clone();
@@ -8772,7 +8772,7 @@ impl App {
             return;
         }
         body_ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some(k) = result_titles(&mut body_ui, &pal, &mut self.result_cols, Some((s.sort, s.ascending))) {
+        if let Some(k) = result_titles(&mut body_ui, &pal, &mut self.result_cols, &[(s.sort, s.ascending)]) {
             s.toggle_sort(k);
         }
         let cols = self.result_cols;
@@ -10872,19 +10872,19 @@ fn name_prompt(ui: &mut Ui, name: &mut String, focus: &mut bool) -> (bool, bool)
     (ok && !name.trim().is_empty(), cancel)
 }
 
+/// The calendar day of a time, for sorting by it with more levels after it.
+fn day_of() -> impl Fn(Option<std::time::SystemTime>) -> Option<i64> {
+    let offset = jiff::tz::TimeZone::system().to_offset(jiff::Timestamp::now()).seconds() as i64;
+    move |t| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| (d.as_secs() as i64 + offset).div_euclid(86_400))
+}
+
 fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
     use std::cmp::Ordering;
     let levels = sort.levels();
     let n = levels.len();
     // A date that is not the last level groups by calendar day, otherwise
     // "by date, then by name" would never get to the names.
-    let offset = jiff::tz::TimeZone::system()
-        .to_offset(jiff::Timestamp::now())
-        .seconds() as i64;
-    let day = |t: Option<std::time::SystemTime>| {
-        t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| (d.as_secs() as i64 + offset).div_euclid(86_400))
-    };
+    let day = day_of();
     idx.sort_by(|&a, &b| {
         let (x, y) = (&entries[a], &entries[b]);
         let dirs = if sort.mix_folders { Ordering::Equal } else { y.is_dir.cmp(&x.is_dir) };
