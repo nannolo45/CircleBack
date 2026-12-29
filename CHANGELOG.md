@@ -4,6 +4,9 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.51
+- Deleting on a drive without a Recycle Bin, such as a network drive, asks right away whether to delete for good. Before, it went through all files first and then started again from zero
+
 ## 0.17.49
 - Clean up now shows how far a scan is and about how much time is left, for each of its three steps
 - Clean up skips the recycle bins and snapshots that network storage keeps on its drives, such as #recycle, so files you already deleted there no longer show up as duplicates

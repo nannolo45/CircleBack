@@ -697,7 +697,8 @@ impl<'a> Worker<'a> {
                 let total = paths.len();
                 self.update(|p| p.total_items = total as u64);
                 let mut stayed: Vec<(String, std::io::Error)> = Vec::new();
-                for chunk in paths.chunks(32) {
+                let mut parts = crate::recycle::Parts::new(paths);
+                while let Some(chunk) = parts.next() {
                     if self.checkpoint().is_err() {
                         errors.push(CANCELLED.into());
                         break;
@@ -706,6 +707,7 @@ impl<'a> Worker<'a> {
                     let (here, missing): (Vec<PathBuf>, Vec<PathBuf>) = chunk.iter().cloned().partition(|p| p.symlink_metadata().is_ok());
                     let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
                     stayed.extend(missing.iter().map(|p| (fs::display_name(p), gone())));
+                    let refused_before = no_trash.len();
                     for (p, r) in here.iter().zip(crate::recycle::recycle(&here)) {
                         match r.or_else(|e| self.guarded(Cmd::Trash(p), || Err(e))) {
                             Ok(()) => steps.push(UndoStep::Restore(p.clone())),
@@ -716,6 +718,12 @@ impl<'a> Worker<'a> {
                         }
                     }
                     self.update(|p| p.done_items += chunk.len() as u64);
+                    if !here.is_empty() && no_trash.len() - refused_before == here.len() {
+                        // No use in trying the rest one by one: ask about it now.
+                        let rest = parts.none_taken(here.len());
+                        self.update(|p| p.total_items -= rest.len() as u64);
+                        no_trash.extend(rest);
+                    }
                 }
                 if let [(name, e)] = &stayed[..]
                     && total == 1
@@ -2502,6 +2510,28 @@ mod tests {
 #[cfg(test)]
 mod trash_fallback {
     use super::*;
+
+    /// Through the network name of the drive; skipped where that is off limits.
+    #[cfg(windows)]
+    #[test]
+    fn files_on_a_network_drive_are_all_asked_about() {
+        let d = std::env::temp_dir().canonicalize().unwrap().join(format!("cb-far-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let far = d.display().to_string().trim_start_matches(r"\\?\").replacen(':', "$", 1);
+        let far = PathBuf::from(format!(r"\\localhost\{far}"));
+        if std::fs::read_dir(&far).is_ok() {
+            let paths: Vec<PathBuf> = (0..40).map(|k| far.join(format!("{k}.txt"))).collect();
+            paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
+            let mut r = tests::run(Op::Trash { paths: paths.clone() });
+            r.no_trash.sort();
+            let mut want = paths.clone();
+            want.sort();
+            assert_eq!(r.no_trash, want);
+            assert!(!r.is_error && r.undo.is_none());
+            assert!(paths.iter().all(|p| p.exists()));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn reasons_are_counted_with_a_few_names() {
