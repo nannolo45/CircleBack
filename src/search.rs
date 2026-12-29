@@ -27,6 +27,8 @@ pub enum ResultSort {
     /// before deep.
     Best,
     Name,
+    /// The folder it is in (by a click on that title).
+    Folder,
     Kind,
     Modified,
     Size,
@@ -38,6 +40,7 @@ impl ResultSort {
         match self {
             Self::Best => tr!("Best match"),
             Self::Name => tr!("Name"),
+            Self::Folder => tr!("Folder"),
             Self::Kind => tr!("Type"),
             Self::Modified => tr!("Date"),
             Self::Size => tr!("Size"),
@@ -301,6 +304,7 @@ impl Search {
             let o = match self.sort {
                 ResultSort::Best => ranks[a].cmp(&ranks[b]),
                 ResultSort::Name => by_name(a, b),
+                ResultSort::Folder => fs::by_folder(&res[a].path, &res[b].path),
                 ResultSort::Kind => res[b].is_dir.cmp(&res[a].is_dir).then_with(|| {
                     fs::kind_label(&res[a]).cmp(&fs::kind_label(&res[b]))
                 }),

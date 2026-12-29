@@ -58,6 +58,7 @@ mod wl_drag;
 #[cfg(target_os = "linux")]
 mod wl_activate;
 mod thumbs;
+mod watches;
 mod zipper;
 
 fn main() -> eframe::Result {

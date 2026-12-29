@@ -281,6 +281,11 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 | Old screenshots | Older than 30 days |
 | Empty folders | With nothing in them, at any depth |
 
+**Filter** narrows a list by file type, size, date or drive, and **Sort** changes its
+order (a click on a column title does too). The search box takes the same words as
+everywhere: `rome type:image size:>10MB`. Ticked files that a filter hides are still
+moved; the line at the bottom says how many there are.
+
 In a list, **Up / Down** move, **Space** ticks, **Shift+arrows** tick several, **Ctrl+A**
 ticks all, **Enter** shows the file full screen, **Delete** moves the ticked ones, and
 **Esc** goes back. Right-click a file and choose **Show in its folder** to see it there

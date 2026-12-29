@@ -21,6 +21,12 @@ pub struct Entry {
     pub hidden: bool,
 }
 
+/// Orders two items by the folders they are in.
+pub fn by_folder(a: &Path, b: &Path) -> std::cmp::Ordering {
+    let dir = |p: &Path| p.parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default();
+    natural_cmp(&dir(a), &dir(b))
+}
+
 /// The list of drives, a place of its own: the empty path. On Windows it is
 /// also the root above every drive.
 pub fn drives_dir() -> PathBuf {

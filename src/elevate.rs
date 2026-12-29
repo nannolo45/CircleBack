@@ -228,20 +228,63 @@ fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
 /// Programs that have `path` open, by their display names ("Notepad",
 /// "CircleBack"). Empty when none, or when Windows can't tell.
 pub fn in_use_by(path: &Path) -> Vec<String> {
-    imp::in_use_by(path)
+    if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return imp::in_use_by(&[path.to_path_buf()]);
+    }
+    // Windows answers for files only: ask about those in the folder.
+    let files = if cfg!(windows) { files_inside(path, 1000) } else { Vec::new() };
+    if files.is_empty() { Vec::new() } else { imp::in_use_by(&files) }
+}
+
+/// Up to `most` files in a folder and its subfolders, the outer ones first.
+fn files_inside(dir: &Path, most: usize) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut dirs = std::collections::VecDeque::from([dir.to_path_buf()]);
+    // Not for long: a folder can be huge, or far away.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while let Some(d) = dirs.pop_front() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            if files.len() >= most || std::time::Instant::now() > end {
+                return files;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push_back(e.path()),
+                Ok(t) if t.is_file() => files.push(e.path()),
+                _ => {}
+            }
+        }
+    }
+    files
 }
 
 /// Refused even with administrator rights: say so, and why if it can be told.
-pub fn refused_for_good(e: io::Error) -> io::Error {
+pub fn refused_for_good(path: Option<&Path>, e: io::Error) -> io::Error {
     if !is_denied(&e) {
         return e;
     }
-    let why = if imp::folders_are_protected() {
-        tr!("Windows Security protects this folder (Controlled folder access); allow CircleBack there")
+    // Only a guess: Windows doesn't say who refused.
+    let guarded = imp::folders_are_protected();
+    let is_dir = path.is_some_and(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()));
+    let why = if guarded && path.is_some_and(usually_protected) {
+        tr!("Windows Security may be protecting this folder (Controlled folder access). Allow CircleBack there, then restart CircleBack")
+    } else if is_dir {
+        tr!("Windows refuses this even with administrator permission. Something in the folder may be open in another program")
+    } else if guarded {
+        tr!("Windows refuses this even with administrator permission. Windows Security may be the reason (Controlled folder access)")
     } else {
         tr!("Windows refuses this even with administrator permission")
     };
     io::Error::new(io::ErrorKind::PermissionDenied, why)
+}
+
+/// In one of the folders that Controlled folder access covers by itself.
+fn usually_protected(p: &Path) -> bool {
+    use crate::shell::Special;
+    let p = crate::watches::key(p);
+    [Special::Documents, Special::Pictures, Special::Music, Special::Videos]
+        .into_iter()
+        .filter_map(crate::shell::known_folder)
+        .any(|d| p.starts_with(crate::watches::key(&d)))
 }
 
 /// A name to move a running exe aside to, next to it, so a new copy can
@@ -569,7 +612,7 @@ mod imp {
         unsafe { MoveFileExW(PCWSTR(w.as_ptr()), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) }.map_err(win_err)
     }
 
-    pub fn in_use_by(path: &Path) -> Vec<String> {
+    pub fn in_use_by(paths: &[PathBuf]) -> Vec<String> {
         let mut out = Vec::new();
         let mut session = 0u32;
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
@@ -577,8 +620,8 @@ mod imp {
             if RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())).0 != 0 {
                 return out;
             }
-            let w = wide(path);
-            let files = [PCWSTR(w.as_ptr())];
+            let names: Vec<_> = paths.iter().map(|p| wide(p)).collect();
+            let files: Vec<PCWSTR> = names.iter().map(|w| PCWSTR(w.as_ptr())).collect();
             if RmRegisterResources(session, Some(&files), None, None).0 == 0 {
                 let mut list = vec![RM_PROCESS_INFO::default(); 16];
                 let (mut needed, mut n, mut reasons) = (0u32, list.len() as u32, 0u32);
@@ -623,7 +666,7 @@ mod imp {
         false
     }
 
-    pub fn in_use_by(_path: &Path) -> Vec<String> {
+    pub fn in_use_by(_paths: &[PathBuf]) -> Vec<String> {
         Vec::new()
     }
 }

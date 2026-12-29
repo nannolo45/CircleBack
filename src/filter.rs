@@ -77,6 +77,14 @@ impl Filter {
             })
     }
 
+    /// Like `matches`, but the words may also be in the path.
+    pub fn matches_path(&self, e: &Entry) -> bool {
+        let path = e.path.to_string_lossy().to_lowercase();
+        let (words, rest): (Vec<&Term>, Vec<&Term>) = self.terms.iter().partition(|t| matches!(t, Term::Word(_)));
+        words.iter().all(|t| matches!(t, Term::Word(w) if path.contains(w.as_str()) || e.name_lower.contains(w.as_str())))
+            && Filter { terms: rest.into_iter().cloned().collect() }.matches(e)
+    }
+
     /// What can be told from the name alone; `matches` has the last word when
     /// `needs_details`.
     pub fn matches_name(&self, name_lower: &str, is_dir: bool) -> bool {
@@ -275,6 +283,14 @@ mod tests {
             modified: Some(SystemTime::now()),
             created: None,
             hidden: false,
+        }
+    }
+
+    #[test]
+    fn words_can_be_in_the_path() {
+        let e = Entry { name: "a.jpg".into(), name_lower: "a.jpg".into(), path: "/mnt/Trip to Rome/a.jpg".into(), size: 5 << 20, ..Entry::default() };
+        for (q, ok) in [("rome trip", true), ("rome type:image", true), ("rome type:video", false), ("a.jpg size:>1MB", true), ("paris", false)] {
+            assert_eq!(Filter::parse(q).matches_path(&e), ok, "{q}");
         }
     }
 

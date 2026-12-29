@@ -5017,10 +5017,18 @@ the Recycle Bin can't take it
 	de=der Papierkorb kann es nicht aufnehmen
 	ru=корзина не может это принять
 	it=il Cestino non può accettarlo
-Windows Security protects this folder (Controlled folder access); allow CircleBack there
-	de=Windows-Sicherheit schützt diesen Ordner (Überwachter Ordnerzugriff); lassen Sie CircleBack dort zu
-	ru=папку защищает «Безопасность Windows» (контролируемый доступ к папкам); разрешите там CircleBack
-	it=Sicurezza di Windows protegge questa cartella (Accesso alle cartelle controllato); consenti lì CircleBack
+Windows Security may be protecting this folder (Controlled folder access). Allow CircleBack there, then restart CircleBack
+	de=Vielleicht schützt Windows-Sicherheit diesen Ordner (Überwachter Ordnerzugriff). Lassen Sie CircleBack dort zu und starten Sie CircleBack dann neu
+	ru=возможно, папку защищает «Безопасность Windows» (контролируемый доступ к папкам). Разрешите там CircleBack и перезапустите его
+	it=Forse Sicurezza di Windows protegge questa cartella (Accesso alle cartelle controllato). Consenti lì CircleBack, poi riavvialo
+Windows refuses this even with administrator permission. Something in the folder may be open in another program
+	de=Windows verweigert das auch mit Administratorrechten. Vielleicht ist etwas in dem Ordner in einem anderen Programm geöffnet
+	ru=Windows запрещает это даже с правами администратора. Возможно, что-то в папке открыто в другой программе
+	it=Windows lo rifiuta anche con l'autorizzazione di amministratore. Forse qualcosa nella cartella è aperto in un altro programma
+Windows refuses this even with administrator permission. Windows Security may be the reason (Controlled folder access)
+	de=Windows verweigert das auch mit Administratorrechten. Der Grund kann Windows-Sicherheit sein (Überwachter Ordnerzugriff)
+	ru=Windows запрещает это даже с правами администратора. Причиной может быть «Безопасность Windows» (контролируемый доступ к папкам)
+	it=Windows lo rifiuta anche con l'autorizzazione di amministratore. Il motivo può essere Sicurezza di Windows (Accesso alle cartelle controllato)
 Windows refuses this even with administrator permission
 	de=Windows verweigert das auch mit Administratorrechten
 	ru=Windows запрещает это даже с правами администратора
@@ -5041,6 +5049,14 @@ The existing item goes to the Recycle Bin. Where there is none, as on network dr
 	de=Das vorhandene Element kommt in den Papierkorb. Wo es keinen gibt, etwa auf Netzlaufwerken, wird es gelöscht.
 	ru=Имеющийся элемент отправится в корзину. Там, где её нет, например на сетевых дисках, он будет удалён.
 	it=L'elemento esistente va nel Cestino. Dove non c'è, come nelle unità di rete, viene eliminato.
+Over 1 GB
+	de=Über 1 GB
+	ru=Больше 1 ГБ
+	it=Oltre 1 GB
+{} of them hidden by the filter
+	de=davon {} durch den Filter ausgeblendet
+	ru=из них скрыто фильтром: {}
+	it={} nascosti dal filtro
 Left alone for now, because another copy is being removed: {}
 	de=Vorerst behalten, weil gerade eine andere Kopie entfernt wird: {}
 	ru=Пока не тронуто, так как удаляется другая копия: {}

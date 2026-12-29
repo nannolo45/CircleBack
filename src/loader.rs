@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::fs::{self, Entry};
+use crate::watches::Watches;
 
 pub struct Listing {
     pub entries: Arc<Vec<Entry>>,
@@ -45,14 +45,13 @@ pub struct Loader {
     req_tx: Sender<PathBuf>,
     res_rx: Receiver<LoadResult>,
     dirty_rx: Receiver<PathBuf>,
-    watcher: Option<RecommendedWatcher>,
-    watched: HashSet<PathBuf>,
+    watches: Watches,
     generation: u64,
     ctx: egui::Context,
 }
 
 impl Loader {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(ctx: egui::Context, watches: Watches) -> Self {
         let (req_tx, req_rx) = unbounded::<PathBuf>();
         let (res_tx, res_rx) = unbounded::<LoadResult>();
         for i in 0..WORKERS {
@@ -114,6 +113,7 @@ impl Loader {
             }
         })
         .ok();
+        watches.set_watcher(watcher);
 
         Self {
             cache: HashMap::new(),
@@ -121,8 +121,7 @@ impl Loader {
             req_tx,
             res_rx,
             dirty_rx,
-            watcher,
-            watched: HashSet::new(),
+            watches,
             generation: 0,
             ctx,
         }
@@ -198,8 +197,8 @@ impl Loader {
                 (Some(_), Some(old)) if old.error.is_some() => old.failures + 1,
                 (Some(_), _) => 1,
             };
-            if error.is_none() {
-                self.watch(&r.path);
+            if error.is_none() && !fs::is_drives(&r.path) {
+                self.watches.watch(&r.path);
             }
             self.cache.insert(
                 r.path,
@@ -218,6 +217,7 @@ impl Loader {
         while let Ok(p) = self.dirty_rx.try_recv() {
             dirty.insert(p);
         }
+        dirty.extend(self.watches.take_free());
         // Drives changed (a card was put in, say): folders that could not be
         // read get another go.
         if dirty.contains(&fs::drives_dir()) {
@@ -235,20 +235,6 @@ impl Loader {
         self.evict();
     }
 
-    fn watch(&mut self, path: &Path) {
-        if fs::is_drives(path) {
-            return;
-        }
-        if self.watched.contains(path) {
-            return;
-        }
-        if let Some(w) = self.watcher.as_mut() {
-            if w.watch(path, RecursiveMode::NonRecursive).is_ok() {
-                self.watched.insert(path.to_path_buf());
-            }
-        }
-    }
-
     fn evict(&mut self) {
         if self.cache.len() <= CACHE_LIMIT {
             return;
@@ -262,11 +248,7 @@ impl Loader {
         let excess = self.cache.len() - CACHE_LIMIT;
         for (_, p) in by_age.into_iter().take(excess) {
             self.cache.remove(&p);
-            if self.watched.remove(&p) {
-                if let Some(w) = self.watcher.as_mut() {
-                    let _ = w.unwatch(&p);
-                }
-            }
+            self.watches.unwatch(&p);
         }
     }
 }
