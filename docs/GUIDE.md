@@ -250,7 +250,8 @@ programs left behind (Windows, untouched for a day or more) and saved thumbnails
 be undone.
 
 **Worth a look** is for you to decide. Open a card, tick what goes, and press **Move to
-Recycle Bin**; **Ctrl+Z** brings it back.
+Recycle Bin**; **Ctrl+Z** brings it back. You don't have to wait for it: what is on its
+way turns pale, and you can go on ticking and send off the next ones meanwhile.
 
 | Card | What is in it |
 |---|---|
@@ -586,8 +587,14 @@ The command palette shows what Ctrl+Z will undo ("Undo move of 3 items").
 
 While a copy or move runs, a panel above the status bar shows each job with a
 progress bar, speed and time left. **Pause** and **Resume** hold a job between
-files and blocks; **Cancel** stops it and removes half-copied items. More jobs wait
-their turn underneath.
+files and blocks; **Cancel** stops it and removes half-copied items.
+
+Jobs run side by side, so you can select, delete, rename or copy other things while a
+long copy goes on. A job that touches the same files as an earlier one, such as deleting
+a folder that is still being copied, shows **Waiting** and starts by itself afterwards. Of
+big jobs (copies, moves, zips and unpacking) up to three run at once; the others wait
+their turn. On a hard disk, two big copies at once are slower than one after the other:
+**Pause** one of them.
 
 When a name already exists, the job stops and asks in a box over the whole window,
 showing both items with their sizes and dates (the newer one is marked, and items

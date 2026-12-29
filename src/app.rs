@@ -1143,7 +1143,19 @@ pub struct App {
     conflict_all: bool,
     /// A conflict put off with "Later": (job id, existing path). The overlay
     /// stays hidden for it, and R/K/S type into the app again.
-    conflict_later: Option<(u64, PathBuf)>,
+    conflict_later: Vec<(u64, PathBuf)>,
+    /// The job whose question is showing. Its keys only count once nothing was
+    /// typed for a moment: it can come up while the user types elsewhere.
+    conflict_shown: Option<(u64, std::time::Instant, bool)>,
+    /// The newest job seen, and where the user was when each one started:
+    /// (job, folder, selected item).
+    last_job: u64,
+    job_from: Vec<(u64, PathBuf, Option<PathBuf>)>,
+    /// The message from before the newest job started.
+    old_status: Option<(String, bool)>,
+    /// Items that can only be deleted for good, to ask about once no other
+    /// question is open.
+    ask_delete: Vec<PathBuf>,
     /// What the taskbar / dock icon shows now, to only tell the OS on change.
     task_state: crate::taskbar::State,
     updater: crate::update::Updater,
@@ -1668,7 +1680,12 @@ impl App {
             selection_mode: false,
             cursor_outline: false,
             conflict_all: false,
-            conflict_later: None,
+            conflict_later: Vec::new(),
+            conflict_shown: None,
+            last_job: 0,
+            job_from: Vec::new(),
+            old_status: None,
+            ask_delete: Vec::new(),
             task_state: crate::taskbar::State::default(),
             updater: crate::update::Updater::new(persisted.update_check, persisted.update_background, persisted.update_last),
             whats_new: Some(&persisted.last_version)
@@ -1833,6 +1850,21 @@ impl App {
     /// or deleted. Search results are always files and folders.
     fn at_drives(&self) -> bool {
         self.search.is_none() && fs::is_root(&self.current_dir())
+    }
+
+    /// Remember where the user is as jobs start; `ended`: the newest one that
+    /// is over already.
+    fn note_new_jobs(&mut self, ended: Option<u64>) {
+        let newest = self.ops.jobs.iter().map(|j| j.id).max().max(ended).unwrap_or(0);
+        if newest <= self.last_job {
+            return;
+        }
+        let selected = self.columns[self.active].selected.clone();
+        for id in self.last_job + 1..=newest {
+            self.job_from.push((id, self.current_dir(), selected.clone()));
+        }
+        self.last_job = newest;
+        self.old_status = self.status.clone();
     }
 
     /// Bring search results up to date after files were moved, renamed or deleted.
@@ -3145,10 +3177,10 @@ impl App {
             Action::CancelOp(id) => self.ops.cancel(id),
             Action::CancelAllOps => self.ops.cancel_all(),
             Action::AnswerConflict(id, c, all) => {
-                self.conflict_later = None;
+                self.conflict_later.retain(|l| l.0 != id);
                 self.ops.answer(id, c, all);
             }
-            Action::ShowConflict => self.conflict_later = None,
+            Action::ShowConflict => self.conflict_later.clear(),
             Action::GlobalSearch => {
                 self.global_bar = Some(GlobalBar {
                     query: String::new(),
@@ -7173,14 +7205,41 @@ impl App {
         });
     }
 
+    /// The question to show: the one that is showing already, or else the first
+    /// that was not put off. Another job's must not take its place while the
+    /// user is about to answer.
+    fn conflict_now(&mut self) -> Option<(u64, crate::ops::Conflict)> {
+        let all: Vec<_> = self.ops.conflicts().collect();
+        self.conflict_later.retain(|l| all.iter().any(|(id, c)| *id == l.0 && c.dst == l.1));
+        let later = &self.conflict_later;
+        let mut open = all.into_iter().filter(|(id, c)| !later.iter().any(|l| l.0 == *id && l.1 == c.dst));
+        let first = open.next();
+        let shown = self.conflict_shown.map(|s| s.0);
+        let now = if first.as_ref().map(|c| c.0) == shown { first } else { open.find(|c| Some(c.0) == shown).or(first) };
+        match &now {
+            None => self.conflict_shown = None,
+            Some((id, _)) if shown == Some(*id) => {}
+            Some((id, _)) => self.conflict_shown = Some((*id, std::time::Instant::now(), false)),
+        }
+        now
+    }
+
     /// Keys for a pending "already exists" question: R replace, K keep both,
     /// S skip (with Shift: for all remaining), Esc cancels that job.
     fn conflict_keys(&mut self, ctx: &egui::Context) -> bool {
-        let Some((id, c)) = self.ops.pending_conflict() else {
+        let Some((id, _)) = self.conflict_now() else {
             return false;
         };
-        if self.conflict_later.as_ref() == Some(&(id, c.dst.clone())) {
-            return false;
+        if let Some((_, last, live)) = &mut self.conflict_shown
+            && !*live
+            && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })))
+        {
+            *live = last.elapsed() > std::time::Duration::from_millis(600);
+            *last = std::time::Instant::now();
+            if !*live {
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))));
+                return true;
+            }
         }
         use crate::ops::Choice;
         let mut act = None;
@@ -7261,7 +7320,7 @@ impl App {
     fn update_window(&mut self, ctx: &egui::Context) {
         use crate::update::State;
         // A device that waits for an answer comes before our own news.
-        if self.dialog.is_some() || self.ops.pending_conflict().is_some() || self.nearby_asking() {
+        if self.dialog.is_some() || self.ops.conflicts().next().is_some() || self.nearby_asking() {
             return;
         }
         let pal = self.pal;
@@ -7356,13 +7415,10 @@ impl App {
     /// "This name already exists": a question over the whole window, so it
     /// can't be missed while a long copy waits on it.
     fn conflict_overlay(&mut self, ctx: &egui::Context) {
-        let Some((id, c)) = self.ops.pending_conflict() else {
-            self.conflict_later = None;
-            return;
-        };
-        if self.dialog.is_some() || self.conflict_later.as_ref() == Some(&(id, c.dst.clone())) {
+        if self.dialog.is_some() {
             return;
         }
+        let Some((id, c)) = self.conflict_now() else { return };
         let pal = self.pal;
         let job = self.ops.jobs.iter().find(|j| j.id == id);
         let title = job.map(|j| j.title.clone()).unwrap_or_default();
@@ -7457,7 +7513,7 @@ impl App {
                 });
             });
         if later {
-            self.conflict_later = Some((id, c.dst.clone()));
+            self.conflict_later.push((id, c.dst.clone()));
         }
         if let Some(a) = act {
             self.conflict_all = false;
@@ -7487,8 +7543,10 @@ impl App {
                 }
             });
         });
-        for (k, job) in self.ops.jobs.iter().enumerate().take(5) {
-            let p = job.progress();
+        // Those that run come before those that wait.
+        let mut jobs: Vec<_> = self.ops.jobs.iter().map(|j| (j, j.progress())).collect();
+        jobs.sort_by_key(|(_, p)| p.started.is_none());
+        for (k, (job, p)) in jobs.into_iter().enumerate().take(5) {
             let paused = job.paused();
             let id = job.id;
             if k > 0 {
@@ -7816,7 +7874,7 @@ impl App {
                     pal.muted,
                 ));
                 // In a narrow window a message comes before the free space.
-                let message = self.status.as_ref().filter(|_| self.ops.running.is_none());
+                let message = self.status.as_ref().filter(|_| self.ops.jobs.is_empty() || self.status != self.old_status);
                 let width = |ui: &Ui, t: &str| {
                     ui.painter().layout_no_wrap(t.to_owned(), FontId::proportional(theme::TEXT_S), pal.muted).size().x + 14.0
                 };
@@ -7836,7 +7894,7 @@ impl App {
                         }
                     }
                 }
-                // While something runs, the operations panel shows the details.
+                // While something runs, only what came up since it started.
                 if let Some((msg, err)) = message {
                     let color = if *err { ui.visuals().error_fg_color } else { pal.muted };
                     ui.add(egui::Label::new(small(msg.clone(), color)).truncate());
@@ -10655,7 +10713,8 @@ impl App {
                         if ui
                             .add(egui::Button::new(RichText::new(tr!("Delete")).color(Color32::WHITE)).fill(Color32::from_rgb(196, 43, 28)))
                             .clicked()
-                            || ui.input(|i| i.key_pressed(Key::Enter))
+                            // This question can come up while the user types elsewhere.
+                            || !*no_trash && ui.input(|i| i.key_pressed(Key::Enter))
                         {
                             close = true;
                             submit = Some(Op::DeletePermanently {
@@ -11999,16 +12058,25 @@ impl eframe::App for App {
         self.spring_zones.clear();
         self.loader.poll();
         self.poll_rules();
-        for r in self.ops.poll() {
+        let ended = self.ops.poll();
+        self.note_new_jobs(ended.iter().map(|e| e.0).max());
+        for (id, r) in ended {
+            let from = self.job_from.iter().position(|j| j.0 == id).map(|k| self.job_from.remove(k));
             if r.auto {
                 self.auto_sorted(r.message, r.is_error, r.undo);
                 continue;
             }
-            if let Some(p) = r.select {
+            // Whoever went on to select something else keeps that.
+            let c = &self.columns[self.active];
+            if let (Some(p), Some((_, dir, selected))) = (r.select, from)
+                && c.marked.is_empty()
+                && c.selected == selected
+                && self.current_dir() == dir
+            {
                 self.pending_select = Some(p);
             }
             self.refresh_results(r.undo.as_ref());
-            self.cleanup_ops_done();
+            self.cleanup_ops_done(id, &r.no_trash);
             if let Some(u) = r.undo {
                 self.undo_stack.push(u);
                 if self.undo_stack.len() > 100 {
@@ -12016,14 +12084,15 @@ impl eframe::App for App {
                 }
             }
             if !r.no_trash.is_empty() {
-                self.dialog = Some(Dialog::ConfirmDelete {
-                    paths: r.no_trash,
-                    no_trash: true,
-                });
+                self.ask_delete.extend(r.no_trash);
             }
             self.status = Some((r.message, r.is_error));
             let dir = self.current_dir();
             self.loader.request(&dir);
+        }
+        if self.dialog.is_none() && !self.ask_delete.is_empty() {
+            let paths = std::mem::take(&mut self.ask_delete);
+            self.dialog = Some(Dialog::ConfirmDelete { paths, no_trash: true });
         }
         self.counts.poll();
         self.git.poll();
