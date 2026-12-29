@@ -406,8 +406,12 @@ fn from_attrs(attrs: &[Attr], model: &str) -> Reading {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use imp::disks_under;
+
+/// Also used for ejecting.
 #[cfg(windows)]
-mod imp {
+pub(crate) mod imp {
     use super::*;
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
@@ -428,7 +432,7 @@ mod imp {
 
     const USB: u32 = 7;
 
-    struct Handle(HANDLE);
+    pub(crate) struct Handle(pub(crate) HANDLE);
 
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -438,7 +442,7 @@ mod imp {
     }
 
     /// Without `rights` this needs no administrator.
-    fn open(name: &[u16], rights: u32) -> io::Result<Handle> {
+    pub(crate) fn open(name: &[u16], rights: u32) -> io::Result<Handle> {
         // SAFETY: every caller's name ends in 0.
         unsafe {
             CreateFileW(
@@ -456,7 +460,7 @@ mod imp {
     }
 
     /// What comes back, at most `len` bytes.
-    fn control(h: &Handle, code: u32, ask: &[u8], len: usize) -> Option<Vec<u8>> {
+    pub(crate) fn control(h: &Handle, code: u32, ask: &[u8], len: usize) -> Option<Vec<u8>> {
         let mut out = vec![0u8; len];
         let mut got = 0u32;
         // SAFETY: the buffers and their sizes match and outlive the call.
@@ -477,16 +481,16 @@ mod imp {
         Some(out)
     }
 
-    fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    pub(crate) fn u32_at(b: &[u8], at: usize) -> Option<u32> {
         Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
     }
 
-    fn words(w: &[u32]) -> Vec<u8> {
+    pub(crate) fn words(w: &[u32]) -> Vec<u8> {
         w.iter().flat_map(|x| x.to_le_bytes()).collect()
     }
 
     /// The numbers of the disks a drive is on.
-    fn disks_of(root: &Path) -> Option<Vec<u32>> {
+    pub(crate) fn disks_of(root: &Path) -> Option<Vec<u32>> {
         let w: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: the name ends in 0. 2 is removable, 3 fixed.
         if !matches!(unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) }, 2 | 3) {
@@ -704,7 +708,7 @@ mod imp {
 
     /// The whole disks a block device is on: through encryption and volume
     /// groups down to the partitions, and from those to their disk.
-    pub(super) fn disks_under(sys: &Path, name: &str) -> Vec<String> {
+    pub(crate) fn disks_under(sys: &Path, name: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut todo = vec![name.to_owned()];
         while let Some(n) = todo.pop() {

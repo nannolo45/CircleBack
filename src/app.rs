@@ -32,6 +32,7 @@ use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_gly
 #[cfg(target_os = "linux")]
 mod linux_ui;
 mod extract_ui;
+mod eject_ui;
 mod health_ui;
 mod rules_ui;
 mod nearby_ui;
@@ -918,6 +919,8 @@ enum Action {
     Cleanup(Option<PathBuf>),
     /// How the disk behind a drive is doing; without one, the drive in front.
     DiskHealth(Option<PathBuf>),
+    /// These drives, which leave together.
+    Eject(Vec<PathBuf>),
     OpenBin,
     /// Go to a file's folder with it selected.
     ShowFile(PathBuf),
@@ -1120,6 +1123,8 @@ pub struct App {
     counts: Counts,
     drives: Drives,
     health: crate::health::Health,
+    /// Drives being ejected, with the job's number.
+    ejecting: Vec<(u64, Vec<PathBuf>)>,
     bins: bin_ui::Bins,
     /// MEGA, OneDrive, Dropbox, ... (found in the background at startup).
     cloud: std::sync::Arc<std::sync::Mutex<Vec<crate::places::Place>>>,
@@ -1642,6 +1647,7 @@ impl App {
             counts: Counts::new(ctx.clone()),
             drives: Drives::new(ctx.clone()),
             health: crate::health::Health::new(ctx.clone()),
+            ejecting: Vec::new(),
             bins: bin_ui::Bins::new(ctx.clone(), persisted.bin_days),
             cloud: {
                 let cell = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2562,6 +2568,7 @@ impl App {
             }
             Action::Cleanup(drive) => self.cleanup_open(drive),
             Action::DiskHealth(drive) => self.health_open(drive),
+            Action::Eject(roots) => self.eject(roots),
             Action::OpenBin => self.bin_open(),
             Action::Nearby => self.nearby_open(Vec::new()),
             Action::CloseNearby => self.nearby_close(),
@@ -6096,6 +6103,7 @@ impl App {
         use keymap::Command as C;
         let km = self.keymap.clone();
         let k = |c: C| km.label(c);
+        let ejectable = self.ejectable();
         let mut v: Vec<PaletteItem> = Vec::new();
         let mut add = |group: &'static str, label: String, keys: String, acts: Vec<Action>| {
             v.push(PaletteItem { group, label, keys, acts });
@@ -6254,6 +6262,9 @@ impl App {
         add(tr!("Go to"), tr!("Drives: free space on all drives").into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
         add(tr!("Go to"), tr!("Clean up: duplicates, large files and more").into(), k(C::Cleanup), vec![Action::Cleanup(None)]);
         add(tr!("Go to"), tr!("Disk health: is this drive about to fail?").into(), String::new(), vec![Action::DiskHealth(None)]);
+        for roots in ejectable {
+            add(tr!("Go to"), trf!("Eject {}", platform_drive_name(&roots[0])), String::new(), vec![Action::Eject(roots)]);
+        }
         add(tr!("Go to"), tr!("CircleBack bin: deleted files on network drives and USB sticks").into(), String::new(), vec![Action::OpenBin]);
         add(tr!("Go to"), tr!("Back").into(), k(C::Back), vec![Action::Back]);
         add(tr!("Go to"), tr!("Forward").into(), k(C::Forward), vec![Action::Forward]);
@@ -7290,6 +7301,9 @@ impl App {
                 self.actions.push(Action::FocusPane(other));
                 self.actions.push(Action::Navigate(p.to_path_buf()));
                 ui.close();
+            }
+            if drive {
+                self.eject_item(ui, p);
             }
             if drive && self.has_health(p) && news_ui::menu_new(ui, &self.pal, tr!("Check disk health\u{2026}"), self.news.is_new(Spot::DriveHealth)).clicked() {
                 self.actions.push(Action::DiskHealth(Some(p.to_path_buf())));
@@ -9791,6 +9805,9 @@ impl App {
             self.actions.push(Action::Cleanup(Some(path.to_path_buf())));
             ui.close();
         }
+        if at_root {
+            self.eject_item(ui, path);
+        }
         if at_root && self.has_health(path) && news_ui::menu_new(ui, &self.pal, tr!("Check disk health\u{2026}"), self.news.is_new(Spot::DriveHealth)).clicked() {
             self.actions.push(Action::DiskHealth(Some(path.to_path_buf())));
             ui.close();
@@ -12190,6 +12207,7 @@ impl eframe::App for App {
             {
                 self.pending_select = Some(p);
             }
+            self.eject_done(id);
             self.refresh_results(r.undo.as_ref());
             self.cleanup_ops_done(id, &r.no_trash);
             if let Some(u) = r.undo {

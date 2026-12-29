@@ -123,6 +123,7 @@ impl App {
             None => paint_icon(&painter, icon, IconKind::Drive, false),
         }
         let pill = if self.has_health(&e.path) { self.health_pill(ui, &e.path, inner.right_top()) } else { 0.0 };
+        let pill = pill + self.eject_pill(ui, &e.path, inner.right_top() - vec2(pill, 0.0));
         let line = |at: egui::Pos2, w: f32, text: String, font: FontId, color: Color32| {
             let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(20.0));

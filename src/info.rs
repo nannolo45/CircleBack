@@ -106,6 +106,9 @@ pub struct Drive {
     pub format: String,
     pub free: u64,
     pub total: u64,
+    /// What leaves when this is ejected, itself first (see `eject::together`).
+    /// Empty: it can't be.
+    pub eject: Vec<PathBuf>,
 }
 
 impl Drive {
@@ -219,7 +222,7 @@ fn query(root: &Path) -> Option<Drive> {
         5 => DriveKind::Disc,
         _ => DriveKind::Local,
     };
-    Some(Drive { kind, format, free, total })
+    Some(Drive { kind, format, free, total, eject: crate::eject::together(root) })
 }
 
 #[cfg(target_os = "linux")]
@@ -227,7 +230,7 @@ fn query(root: &Path) -> Option<Drive> {
     let (free, total) = crate::linux::disk_space(root)?;
     let format = crate::linux::mounts().into_iter().find(|m| m.path == root).map(|m| m.fstype).unwrap_or_default();
     let kind = linux_kind(root, &format);
-    Some(Drive { kind, format, free, total })
+    Some(Drive { kind, format, free, total, eject: crate::eject::together(root) })
 }
 
 #[cfg(target_os = "linux")]

@@ -14,6 +14,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
+      - name: Check ejecting
+        run: packaging/windows/test-eject.ps1
       - run: cargo build --release --locked
       - name: Check opening files in the running CircleBack
         run: packaging/windows/test-open.ps1 target/release/circleback.exe

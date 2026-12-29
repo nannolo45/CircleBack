@@ -5629,3 +5629,59 @@ Click Clean up and open Duplicates. The files of a line are below the list: clic
 	de=Klicken Sie auf Aufräumen und öffnen Sie Duplikate. Die Dateien einer Zeile stehen unter der Liste: Klicken Sie auf die, die bleiben soll.
 	ru=Нажмите «Очистка» и откройте «Дубликаты». Файлы строки показаны под списком: нажмите на тот, который оставить.
 	it=Fai clic su Pulizia e apri Duplicati. I file di una riga sono sotto l'elenco: fai clic su quello da tenere.
+Eject
+	de=Auswerfen
+	ru=Извлечь
+	it=Espelli
+Eject {}
+	de={} auswerfen
+	ru=Извлечь {}
+	it=Espelli {}
+Eject, so that it is safe to unplug
+	de=Auswerfen, damit Sie es sicher abziehen können
+	ru=Извлечь, чтобы можно было безопасно отключить
+	it=Espelli, così puoi scollegarlo in sicurezza
+Ejecting {}
+	de={} wird ausgeworfen
+	ru=Извлечение: {}
+	it=Espulsione di {}
+Ejecting {names}
+	de={names} wird ausgeworfen
+	ru=Извлечение: {names}
+	it=Espulsione di {names}
+Ejected {names}. It is safe to unplug now
+	de=Ausgeworfen: {names}. Sie können es jetzt sicher abziehen
+	ru=Извлечено: {names}. Теперь можно безопасно отключить
+	it=Espulso: {names}. Ora puoi scollegarlo in sicurezza
+Could not eject {names}: {e}
+	de={names} konnte nicht ausgeworfen werden: {e}
+	ru=Не удалось извлечь {names}: {e}
+	it=Impossibile espellere {names}: {e}
+it is still in use by {who}. Close it there, then try again
+	de=wird noch von {who} verwendet. Schließen Sie es dort und versuchen Sie es dann erneut
+	ru=ещё используется программой {who}. Закройте там и попробуйте снова
+	it=è ancora in uso da {who}. Chiudilo lì, poi riprova
+something on it is still open. Close the files and programs that use it, then try again
+	de=darauf ist noch etwas geöffnet. Schließen Sie die Dateien und Programme, die es verwenden, und versuchen Sie es dann erneut
+	ru=на нём ещё что-то открыто. Закройте файлы и программы, которые его используют, и попробуйте снова
+	it=qualcosa è ancora aperto lì. Chiudi i file e i programmi che lo usano, poi riprova
+Windows refused (code {})
+	de=Windows hat es abgelehnt (Code {})
+	ru=Windows отказала (код {})
+	it=Windows ha rifiutato (codice {})
+the system service for drives (udisks2) isn't running
+	de=der Systemdienst für Laufwerke (udisks2) läuft nicht
+	ru=системная служба дисков (udisks2) не запущена
+	it=il servizio di sistema per le unità (udisks2) non è in esecuzione
+Eject drives
+	de=Laufwerke auswerfen
+	ru=Извлечение дисков
+	it=Espelli unità
+Makes a USB drive, memory card or disc safe to unplug: everything is written to it and nothing on it is open any more.
+	de=Macht ein USB-Laufwerk, eine Speicherkarte oder eine Disc bereit zum Abziehen: Alles ist darauf geschrieben und nichts darauf ist mehr geöffnet.
+	ru=Подготавливает USB-накопитель, карту памяти или диск к отключению: всё записано и ничего на нём больше не открыто.
+	it=Rende sicuro scollegare un'unità USB, una scheda di memoria o un disco: tutto è stato scritto e niente è più aperto lì.
+Click the eject button on the drive's card and wait until CircleBack says it is safe to unplug.
+	de=Klicken Sie auf der Karte des Laufwerks auf den Auswurfknopf und warten Sie, bis CircleBack sagt, dass Sie es sicher abziehen können.
+	ru=Нажмите кнопку извлечения на карточке диска и дождитесь, пока CircleBack сообщит, что его можно безопасно отключить.
+	it=Fai clic sul pulsante di espulsione sulla scheda dell'unità e aspetta che CircleBack dica che puoi scollegarla in sicurezza.

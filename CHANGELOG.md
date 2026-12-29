@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.66
+- New Eject for USB drives, memory cards and discs: right-click the drive, or use the button on its card on the Drives page. CircleBack waits for running copies, closes what it has open there itself and tells you when it is safe to unplug
+- If another program still uses the drive, CircleBack says so and leaves the drive connected
+
 ## 0.17.64
 - Duplicates in Clean up are one line per file, however many copies there are. Below the list you see all of them side by side, with picture, folder and date: click the one to keep, or press its number, and the others are ticked. Keep all here decides for every file that is also in that folder
 - Raw photos show their picture as a thumbnail (Fujifilm, Nikon, Sony, Canon CR2 and DNG), also where Windows has none

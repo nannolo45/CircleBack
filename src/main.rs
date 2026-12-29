@@ -26,6 +26,7 @@ mod git;
 #[cfg(target_os = "linux")]
 mod gnome_search;
 mod guide;
+mod eject;
 mod health;
 mod i18n;
 mod icons;
