@@ -289,12 +289,13 @@ pub fn put(root: &Path, paths: &[PathBuf]) -> Vec<io::Result<PathBuf>> {
     let items: Vec<Noted> = stored.iter().flatten().map(|(s, f)| Noted { stored: s.clone(), from: f.clone() }).collect();
     let batch = if items.is_empty() { None } else { new_batch(root, items).ok() };
     let Some(batch) = batch else { return paths.iter().map(|_| Err(no_bin())).collect() };
+    let mut patience = true;
     let out: Vec<io::Result<PathBuf>> = paths
         .iter()
         .zip(&stored)
         .map(|(p, s)| {
             let to = batch.join(&s.as_ref().ok_or_else(no_bin)?.0);
-            match std::fs::rename(p, &to) {
+            match rename_patiently(p, &to, &mut patience) {
                 Ok(()) => Ok(to),
                 // Another disk is mounted in this folder.
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => Err(no_bin()),
@@ -312,6 +313,26 @@ pub fn put(root: &Path, paths: &[PathBuf]) -> Vec<io::Result<PathBuf>> {
         tidy(&batch);
     }
     out
+}
+
+/// Over the network Windows keeps files open for a moment after they were
+/// closed, and refuses to move the folder around them meanwhile. `patience`
+/// ends with the first folder that waiting didn't help.
+fn rename_patiently(from: &Path, to: &Path, patience: &mut bool) -> io::Result<()> {
+    let mut r = std::fs::rename(from, to);
+    if !cfg!(windows) || r.is_ok() || !*patience || !from.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return r;
+    }
+    for ms in [100, 300, 700, 1500] {
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+        if !matches!(&r, Err(e) if matches!(e.raw_os_error(), Some(5 | 32))) {
+            return r;
+        }
+        std::thread::sleep(Duration::from_millis(ms));
+        r = std::fs::rename(from, to);
+    }
+    *patience = r.is_ok();
+    r
 }
 
 /// What is in the bin of a drive, newest first.
@@ -518,6 +539,38 @@ mod tests {
         };
         assert!(k(Some(70)).older_than(30, now) && !k(Some(71)).older_than(30, now));
         assert!(!k(Some(500)).older_than(30, now) && !k(None).older_than(30, now));
+    }
+
+    /// What keeps a folder from moving over the network, and for how long.
+    #[cfg(windows)]
+    #[test]
+    fn folders_over_the_network() {
+        use std::io::Write;
+        let d = drive("far");
+        let far = d.display().to_string().trim_start_matches(r"\\?\").replacen(':', "$", 1);
+        let far = PathBuf::from(format!(r"\\localhost\{far}"));
+        for (name, near_write, list) in [("empty", false, false), ("written-far", false, false), ("written-near", true, false), ("written-near-listed", true, true)] {
+            let sub = if near_write { d.join(name) } else { far.join(name) };
+            std::fs::create_dir(&sub).unwrap();
+            if name != "empty" {
+                std::fs::write(sub.join("x.txt"), "x").unwrap();
+            }
+            if list {
+                std::fs::read(far.join(name).join("x.txt")).unwrap();
+            }
+            let t = std::time::Instant::now();
+            let mut n = 0;
+            let r = loop {
+                let r = std::fs::rename(far.join(name), far.join(format!("{name}-moved")));
+                n += 1;
+                if r.is_ok() || t.elapsed().as_secs() > 25 {
+                    break r;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            let _ = writeln!(io::stderr(), "NETRENAME {name}: {r:?} after {n} tries, {:?}", t.elapsed());
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(windows)]

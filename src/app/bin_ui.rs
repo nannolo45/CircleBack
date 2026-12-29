@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// How long a delete button waits for the second click.
 const ARMED_FOR: Duration = Duration::from_secs(5);
+/// The second click counts only after this.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Old files are looked for this long after the start, after the choice was
 /// changed (time to change one's mind), and then again and again.
 const AFTER_START: Duration = Duration::from_secs(2 * 60);
@@ -259,7 +261,9 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
     );
     ui.add_space(theme::SP_XS);
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut b.query).hint_text(tr!("Find by name or folder")).desired_width(240.0));
+        if ui.add(egui::TextEdit::singleline(&mut b.query).hint_text(tr!("Find by name or folder")).desired_width(240.0)).changed() {
+            b.armed = None;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut d = b.days;
             days_choice(ui, "bin_days", &mut d);
@@ -291,16 +295,18 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
             }
             toggle = i.consume_key(Modifiers::NONE, Key::Space);
             all = i.consume_key(Modifiers::COMMAND, Key::A);
-            delete = i.consume_key(Modifiers::NONE, Key::Delete);
+            // Holding the key down is not a second press.
+            delete = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Delete, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()));
         });
         if step != 0 {
             b.cursor = Some(step_pos(step, b.cursor, shown.len()));
             b.reveal = true;
         }
-        if let Some(k) = b.cursor.filter(|_| toggle).map(|c| &shown[c])
-            && !b.picked.remove(&k.path)
-        {
-            b.picked.insert(k.path.clone());
+        if let Some(k) = b.cursor.filter(|_| toggle).map(|c| &shown[c]) {
+            b.armed = None;
+            if !b.picked.remove(&k.path) {
+                b.picked.insert(k.path.clone());
+            }
         }
         if all {
             pick_all(b, &shown);
@@ -330,7 +336,10 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
                 egui::Button::new(text)
             };
             let pressed = ui.add_enabled(!items.is_empty(), button).clicked() || which == Armed::Picked && delete && !items.is_empty();
-            if pressed && armed {
+            let read = b.armed.is_some_and(|a| a.1.elapsed() > DOUBLE_CLICK);
+            if pressed && armed && !read {
+                // The rest of a double-click.
+            } else if pressed && armed {
                 op = Some(Op::EmptyBin { paths: items.iter().map(|k| k.path.clone()).collect() });
             } else if pressed {
                 b.armed = Some((which, Instant::now()));
