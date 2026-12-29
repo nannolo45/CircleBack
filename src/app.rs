@@ -32,6 +32,7 @@ use crate::theme::{self, Glyph, Look, LookPrefs, Palette, ThemeChoice, paint_gly
 #[cfg(target_os = "linux")]
 mod linux_ui;
 mod extract_ui;
+mod health_ui;
 mod rules_ui;
 mod nearby_ui;
 mod search_list_ui;
@@ -624,6 +625,8 @@ enum Dialog {
         never_ask: bool,
     },
     Extract(Box<extract_ui::ExtractDlg>),
+    /// How the disk behind this drive is doing.
+    Health(PathBuf),
     /// What the folder rules are about to do.
     SortByRules(Box<rules_ui::SortDlg>),
 }
@@ -889,6 +892,8 @@ enum Action {
     SendNearby,
     /// The Clean up page, for one drive when given.
     Cleanup(Option<PathBuf>),
+    /// How the disk behind a drive is doing; without one, the drive in front.
+    DiskHealth(Option<PathBuf>),
     /// Go to a file's folder with it selected.
     ShowFile(PathBuf),
     NewTextFile(PathBuf),
@@ -1089,6 +1094,7 @@ pub struct App {
     default_view: Option<String>,
     counts: Counts,
     drives: Drives,
+    health: crate::health::Health,
     /// MEGA, OneDrive, Dropbox, ... (found in the background at startup).
     cloud: std::sync::Arc<std::sync::Mutex<Vec<crate::places::Place>>>,
     /// The visual language in use, and the settings of every look.
@@ -1603,6 +1609,7 @@ impl App {
             default_view: persisted.default_view,
             counts: Counts::new(ctx.clone()),
             drives: Drives::new(ctx.clone()),
+            health: crate::health::Health::new(ctx.clone()),
             cloud: {
                 let cell = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
                 let (c2, ctx2) = (cell.clone(), ctx.clone());
@@ -2523,6 +2530,7 @@ impl App {
                 self.ops.submit(Op::Compress { sources, dest });
             }
             Action::Cleanup(drive) => self.cleanup_open(drive),
+            Action::DiskHealth(drive) => self.health_open(drive),
             Action::Nearby => self.nearby_open(Vec::new()),
             Action::CloseNearby => self.nearby_close(),
             Action::SendNearby => {
@@ -5890,7 +5898,7 @@ impl App {
                             None => SideIcon::Folder(self.folder_tint(&p), None),
                         };
                         let r = side_item(ui, &pal, icon, &name, "", cur == p);
-                        self.folder_item_actions(&r, &p, false);
+                        self.folder_item_actions(&r, &p, false, false);
                     }
                     for p in self.pins.clone() {
                         let (c, e) = self.folder_look(&p);
@@ -5903,7 +5911,7 @@ impl App {
                             cur == p,
                         )
                         .on_hover_text(p.display().to_string());
-                        self.folder_item_actions(&r, &p, true);
+                        self.folder_item_actions(&r, &p, true, false);
                     }
                 }
 
@@ -6009,14 +6017,14 @@ impl App {
                             ));
                         }
                         ui.add_space(theme::SP_XS);
-                        self.folder_item_actions(&r, &d, false);
+                        self.folder_item_actions(&r, &d, false, true);
                     }
                     let cloud = self.cloud.lock().map(|g| g.clone()).unwrap_or_default();
                     for c in cloud {
                         let (col, e) = self.folder_look(&c.path);
                         let r = side_item(ui, &pal, SideIcon::Folder(col, e), &c.name, "", cur == c.path)
                             .on_hover_text(c.path.display().to_string());
-                        self.folder_item_actions(&r, &c.path, false);
+                        self.folder_item_actions(&r, &c.path, false, false);
                     }
                 }
             });
@@ -6185,6 +6193,7 @@ impl App {
         add(tr!("Saved view"), tr!("Save current view…").into(), String::new(), vec![Action::SaveViewDialog]);
         add(tr!("Go to"), tr!("Drives: free space on all drives").into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
         add(tr!("Go to"), tr!("Clean up: duplicates, large files and more").into(), k(C::Cleanup), vec![Action::Cleanup(None)]);
+        add(tr!("Go to"), tr!("Disk health: is this drive about to fail?").into(), String::new(), vec![Action::DiskHealth(None)]);
         add(tr!("Go to"), tr!("Back").into(), k(C::Back), vec![Action::Back]);
         add(tr!("Go to"), tr!("Forward").into(), k(C::Forward), vec![Action::Forward]);
         add(tr!("Go to"), tr!("Parent folder").into(), k(C::Up), vec![Action::Up]);
@@ -7199,7 +7208,7 @@ impl App {
     }
 
     /// Click to open, middle-click for a new tab, right-click menu.
-    fn folder_item_actions(&mut self, r: &egui::Response, p: &Path, pinned: bool) {
+    fn folder_item_actions(&mut self, r: &egui::Response, p: &Path, pinned: bool, drive: bool) {
         self.side_register(r, SideTarget::Dir(p.to_path_buf(), pinned), &fs::display_name(p));
         if r.clicked() {
             self.actions.push(Action::Navigate(p.to_path_buf()));
@@ -7217,6 +7226,10 @@ impl App {
                 let other = 1 - self.pane;
                 self.actions.push(Action::FocusPane(other));
                 self.actions.push(Action::Navigate(p.to_path_buf()));
+                ui.close();
+            }
+            if drive && self.has_health(p) && ui.button(tr!("Check disk health\u{2026}")).clicked() {
+                self.actions.push(Action::DiskHealth(Some(p.to_path_buf())));
                 ui.close();
             }
             if pinned && ui.button(tr!("Remove from Favorites")).clicked() {
@@ -9725,6 +9738,10 @@ impl App {
             self.actions.push(Action::Cleanup(Some(path.to_path_buf())));
             ui.close();
         }
+        if at_root && self.has_health(path) && ui.button(tr!("Check disk health\u{2026}")).clicked() {
+            self.actions.push(Action::DiskHealth(Some(path.to_path_buf())));
+            ui.close();
+        }
         if is_dir && self.split && ui.button(tr!("Open in other pane")).clicked() {
             self.actions.push(Action::FocusPane(1 - self.pane));
             self.actions.push(Action::Navigate(path.to_path_buf()));
@@ -10711,6 +10728,7 @@ impl App {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
                 Dialog::SortByRules(d) => submit = rules_ui::sort_dialog(ui, d, &mut close, &mut act),
+                Dialog::Health(root) => health_ui::health_dialog(ui, &self.pal, &mut self.health, root, &mut close),
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);
                 }
@@ -12134,6 +12152,7 @@ impl eframe::App for App {
         self.updater.poll(&ctx);
         self.nearby_poll();
         self.cleanup_poll();
+        self.health.poll();
         if let Some(t) = self.search_restart {
             if t.elapsed() > std::time::Duration::from_millis(180) {
                 self.apply(Action::StartSearch);
