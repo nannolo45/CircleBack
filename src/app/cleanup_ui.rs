@@ -56,8 +56,10 @@ struct Scan {
 #[derive(Default)]
 pub(super) struct Page {
     pub open: bool,
-    /// The tab, folder and search it was opened over: going elsewhere closes it.
-    over: Option<(usize, PathBuf, Option<String>)>,
+    /// The folder and search it is over: going elsewhere in this tab closes
+    /// it (None: whatever its tab shows next). Another tab in front only
+    /// hides it, see `TabState::cleanup`.
+    pub over: Option<(PathBuf, Option<String>)>,
     /// Ticked drives (None: the built-in ones).
     picked: Option<HashSet<PathBuf>>,
     scan: Option<Scan>,
@@ -165,12 +167,14 @@ impl App {
         }
     }
 
-    fn cleanup_place(&self) -> (usize, PathBuf, Option<String>) {
-        (self.tab, self.current_dir(), self.search.as_ref().map(|s| s.title.clone().unwrap_or_else(|| s.query.clone())))
+    fn cleanup_place(&self) -> (PathBuf, Option<String>) {
+        (self.current_dir(), self.search.as_ref().map(|s| s.title.clone().unwrap_or_else(|| s.query.clone())))
     }
 
     /// Show the page; with a drive, that one is the only one ticked.
     pub(super) fn cleanup_open(&mut self, drive: Option<PathBuf>) {
+        // There is one page: it moves here from the tab that had it.
+        self.tabs.iter_mut().for_each(|t| t.cleanup = false);
         self.cleanup.over = Some(self.cleanup_place());
         self.cleanup.open = true;
         self.cleanup.review = None;
@@ -201,11 +205,9 @@ impl App {
                 true
             }
             Action::Navigate(_)
-            | Action::NewTab(_)
             | Action::ApplyView(_)
             | Action::ShowRecent
             | Action::ShowStarred
-            | Action::ShowFile(_)
             | Action::FocusSearch
             | Action::StartSearch
             | Action::SetFilter(_)
@@ -413,8 +415,11 @@ impl App {
                 self.ops.submit(Op::Trash { paths });
             }
         }
-        if self.cleanup.open && self.cleanup.over.as_ref() != Some(&self.cleanup_place()) {
-            self.cleanup.open = false;
+        if self.cleanup.open {
+            let place = self.cleanup_place();
+            if self.cleanup.over.get_or_insert_with(|| place.clone()) != &place {
+                self.cleanup.open = false;
+            }
         }
     }
 

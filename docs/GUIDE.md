@@ -265,7 +265,8 @@ Recycle Bin**; **Ctrl+Z** brings it back.
 
 In a list, **Up / Down** move, **Space** ticks, **Shift+arrows** tick several, **Ctrl+A**
 ticks all, **Enter** shows the file full screen, **Delete** moves the ticked ones, and
-**Esc** goes back.
+**Esc** goes back. Right-click a file and choose **Show in its folder** to see it there
+in a new tab; Clean up stays open in its own tab, with your ticks.
 
 System folders, programs, app data, hidden folders and files that are only in the cloud
 are left out, and so are the recycle bins and snapshots that network storage keeps on its
