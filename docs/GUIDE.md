@@ -258,7 +258,7 @@ and choose **Clean up this drive…**
 ![The Clean up page](img/33-cleanup.png)
 
 A scan has three steps: looking through the folders, comparing files of the same size,
-and reading possible duplicates in full. Each shows how far it is and about how much time
+and taking a closer look at large files. Each shows how far it is and about how much time
 it still needs. **Stop** ends the scan and shows what was found so far.
 
 **Safe to clean now** is what can go at once: the Recycle Bin, temporary files that
@@ -272,7 +272,7 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 
 | Card | What is in it |
 |---|---|
-| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. One copy always stays, and each row says which; right-click and choose **Keep this one instead** to swap. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
+| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. The scan compares the size and parts of each file. When you remove copies, they are first compared with the one that stays from start to end, and what differs is left alone. That can take a while on a network drive: the line at the bottom shows how long, and **Stop** ends it with nothing removed. One copy always stays, and each row says which; right-click and choose **Keep this one instead** to swap. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
 | Large files | 100 MB or more. Files of programs, games and projects are marked as such |
 | Old downloads | In Downloads for more than 90 days |
 | Installers | Setup files and packages |
@@ -294,7 +294,7 @@ in a new tab; Clean up stays open in its own tab, with your ticks.
 System folders, programs, app data, hidden folders and files that are only in the cloud
 are left out, and so are the recycle bins and snapshots that network storage keeps on its
 drives (such as `#recycle`). Network and removable drives are not ticked at first: finding duplicates
-means reading files in full, which takes long there.
+means reading parts of many files, which takes longer there.
 
 ## 4. Sorting
 

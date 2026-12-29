@@ -1458,6 +1458,10 @@ mod tests {
         std::fs::create_dir_all(base.join("tree/a/b")).unwrap();
         let slot = Slot::for_test(base.join("tree"), &base);
         slot.wait_built();
+        // It is saved by itself once it is built: not over what is tried below.
+        while !slot.file.exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         slot.save();
         let good = std::fs::read(&slot.file).unwrap();
         assert!(Index::load(&slot.file).is_some());

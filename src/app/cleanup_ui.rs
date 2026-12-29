@@ -4,7 +4,7 @@
 use super::results_ui::cell_text;
 use super::*;
 use crate::filter::Filter;
-use crate::cleanup::{self, Clock, Item, Kind, Places, Progress, Report, Step, Swept};
+use crate::cleanup::{self, Checked, Clock, Known, Item, Kind, Places, Progress, Report, Step, Swept};
 use crate::info::DriveKind;
 use crate::search::ResultSort;
 use crossbeam_channel::{Receiver, bounded};
@@ -110,7 +110,16 @@ struct Scan {
 struct Check {
     kind: Kind,
     items: Vec<Item>,
-    rx: Receiver<(Vec<Item>, usize)>,
+    progress: Arc<Progress>,
+    clock: Clock,
+    rx: Receiver<Checked>,
+}
+
+/// Nobody waits for the answer any more.
+impl Drop for Check {
+    fn drop(&mut self) {
+        self.progress.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 #[derive(Default)]
@@ -138,9 +147,10 @@ pub(super) struct Page {
     armed: Option<Instant>,
     sweep: Option<(Arc<AtomicUsize>, usize, Receiver<Swept>)>,
     swept: Option<Swept>,
-    /// Items of a group, looked at again before they go, and the answers:
-    /// (still fine, how many changed).
+    /// Items of a group, looked at again before they go.
     checking: Vec<Check>,
+    /// What was read in full for that.
+    known: Arc<Known>,
     /// Sent to the Recycle Bin by this job, and gone from their place.
     pending: Vec<(u64, Kind, Item)>,
     /// What is on its way, of both: it can't be ticked.
@@ -415,13 +425,10 @@ impl App {
             return;
         }
         let sent = items.clone();
-        let rx = background(&self.ctx, move || {
-            let n = items.len();
-            let ok = cleanup::still_true(items);
-            let changed = n - ok.len();
-            (ok, changed)
-        });
-        self.cleanup.checking.extend(rx.map(|rx| Check { kind, items: sent, rx }));
+        let progress = Arc::new(Progress::default());
+        let (places, pr, known) = (self.cleanup.places.clone(), progress.clone(), self.cleanup.known.clone());
+        let rx = background(&self.ctx, move || cleanup::still_true(items, &places, &pr, &known));
+        self.cleanup.checking.extend(rx.map(|rx| Check { kind, items: sent, progress, clock: Clock::default(), rx }));
         self.cleanup_note_going();
     }
 
@@ -518,9 +525,14 @@ impl App {
             }
         }
         let mut checked = false;
-        while let Some((k, (items, changed))) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
+        while let Some((k, Checked { fine: items, changed, differ, stopped })) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
             let kind = c.checking.remove(k).kind;
-            if changed > 0 {
+            if stopped {
+                self.status = Some((tr!("Stopped, so nothing was removed. What was compared so far is remembered").to_owned(), false));
+            } else if !differ.is_empty() {
+                self.status = Some((trf!("Not the same after all, so left alone: {}", crate::i18n::items(differ.len())), true));
+                c.drop_paths(&differ);
+            } else if changed > 0 {
                 self.status = Some((trf!("Changed since the scan, so left alone: {}", crate::i18n::items(changed)), true));
             }
             if !items.is_empty() {
@@ -531,6 +543,9 @@ impl App {
                 c.pending.extend(items.into_iter().map(|i| (id, kind, i)));
             }
             checked = true;
+        }
+        if self.cleanup.open && !self.cleanup.checking.is_empty() {
+            self.ctx.request_repaint_after(Duration::from_millis(200));
         }
         if checked {
             self.cleanup_note_going();
@@ -861,7 +876,7 @@ impl App {
         if !scanning && drives.iter().any(|d| self.drive_ticked(d) && self.drives.answered(d) && !self.scanned_by_default(d)) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(tr!("To find duplicates, files are read in full. On network and cloud drives they are downloaded for that."))
+                    RichText::new(tr!("To find duplicates, parts of files are read. Before a copy is removed, both files are read in full. On network and cloud drives that means downloading them."))
                         .size(theme::TEXT_S)
                         .color(pal.muted),
                 )
@@ -897,7 +912,7 @@ impl App {
                 let mut t = match st.step {
                     Step::Listing => tr!("Step 1 of 3: looking through the folders"),
                     Step::Sampling => tr!("Step 2 of 3: comparing files of the same size"),
-                    Step::Comparing => tr!("Step 3 of 3: making sure the duplicates are the same"),
+                    Step::Comparing => tr!("Step 3 of 3: taking a closer look at large files"),
                 }
                 .to_owned();
                 if let Some(left) = left {
@@ -1105,6 +1120,16 @@ impl App {
             v.anchor = v.anchor.min(v.cursor);
             v.rows_for = Some(key);
         }
+        // Copies are read in full before they go, which can take a while.
+        let mut stop_check = false;
+        let check = self.cleanup.checking.iter_mut().find(|c| c.kind == v.kind && c.kind == Kind::Duplicates).map(|c| {
+            let left = c.clock.update(&c.progress.status(), Instant::now());
+            let mut t = trf!("Comparing in full before removing: {}", crate::i18n::items(c.items.len()));
+            if let Some(left) = left {
+                t.push_str(&format!(" · {:.0}% · {}", c.clock.fraction * 100.0, super::nearby_ui::time_left(left.as_secs_f64())));
+            }
+            t
+        });
         let going = &self.cleanup.going;
         let (n, bytes) = g.items.iter().filter(|i| i.ticked && !going.contains(&i.path)).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
         let all = !v.rows.is_empty() && v.rows.iter().all(|&k| g.items[k].ticked || going.contains(&g.items[k].path));
@@ -1185,12 +1210,18 @@ impl App {
         if g.items.iter().any(|i| going.contains(&i.path)) {
             f.spinner();
         }
+        if check.is_some() {
+            stop_check = f.add(egui::Button::new(tr!("Stop")).min_size(vec2(0.0, 30.0))).clicked();
+        }
         f.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let mut t = if n > 0 { trf!("{n} selected · {}", fs::format_size(bytes)) } else { tr!("Nothing selected").to_owned() };
             // They go too: that must not come as a surprise.
             if n > shown {
                 t.push_str(" · ");
                 t.push_str(&trf!("{} of them hidden by the filter", n - shown));
+            }
+            if let Some(c) = &check {
+                t = if n > 0 { format!("{c} · {t}") } else { c.clone() };
             }
             ui.add(egui::Label::new(RichText::new(t).color(if n > 0 { pal.accent } else { pal.muted })).truncate());
         });
@@ -1288,6 +1319,11 @@ impl App {
         }
         if remove {
             self.cleanup_remove();
+        }
+        if stop_check {
+            for c in self.cleanup.checking.iter().filter(|c| c.kind == Kind::Duplicates) {
+                c.progress.stop.store(true, Ordering::Relaxed);
+            }
         }
         if back {
             self.cleanup_back();
