@@ -9,6 +9,10 @@ New versions go at the top, under a "## x.y.z" heading.
 - It also shows the disk's temperature, damaged spots, how much of its rated life is used and how long it has been running, where the disk reports them
 - Some external disks answer only to an administrator on Windows; CircleBack then offers to check that way
 
+## 0.17.50
+- "Show in its folder" on the Clean up page opens the folder in a new tab, with the file selected. So does "Show" on a file you received with Nearby
+- Clean up stays open in its own tab while you look at other tabs, with your list and ticks as you left them
+
 ## 0.17.49
 - Clean up now shows how far a scan is and about how much time is left, for each of its three steps
 - Clean up skips the recycle bins and snapshots that network storage keeps on its drives, such as #recycle, so files you already deleted there no longer show up as duplicates
