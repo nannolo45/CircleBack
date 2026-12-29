@@ -4809,10 +4809,22 @@ They are made again when needed
 	de=Sie werden bei Bedarf neu erstellt
 	ru=При необходимости они создаются заново
 	it=Vengono ricreate quando servono
-Extra copies of a file that stays. The contents were compared, not only the names.
-	de=Zusätzliche Kopien einer Datei, die bleibt. Verglichen wurde der Inhalt, nicht nur der Name.
-	ru=Лишние копии файла, который останется. Сравнивалось содержимое, а не только имена.
-	it=Copie in più di un file che resta. È stato confrontato il contenuto, non solo il nome.
+Extra copies of a file that stays. Size and parts of the contents match; the rest is compared before a copy is removed.
+	de=Zusätzliche Kopien einer Datei, die bleibt. Größe und Teile des Inhalts stimmen überein; der Rest wird verglichen, bevor eine Kopie entfernt wird.
+	ru=Лишние копии файла, который останется. Размер и части содержимого совпадают; остальное сравнивается перед удалением копии.
+	it=Copie in più di un file che resta. Dimensione e parti del contenuto coincidono; il resto viene confrontato prima di rimuovere una copia.
+Stopped, so nothing was removed. What was compared so far is remembered
+	de=Angehalten, es wurde nichts entfernt. Was schon verglichen wurde, bleibt gemerkt
+	ru=Остановлено, ничего не удалено. Уже сравнённое запомнено
+	it=Interrotto, non è stato rimosso nulla. Quanto già confrontato viene ricordato
+Not the same after all, so left alone: {}
+	de=Doch nicht gleich, daher nicht angetastet: {}
+	ru=Всё же не одинаковы и не тронуты: {}
+	it=In realtà non uguali, quindi lasciati stare: {}
+Comparing in full before removing: {}
+	de=Vollständiger Vergleich vor dem Entfernen: {}
+	ru=Полное сравнение перед удалением: {}
+	it=Confronto completo prima di rimuovere: {}
 Files of 100 MB or more
 	de=Dateien ab 100 MB
 	ru=Файлы от 100 МБ
@@ -4857,10 +4869,10 @@ Finds duplicates, large files and other things that take up space. Programs, sys
 	de=Findet Duplikate, große Dateien und anderes, was Platz belegt. Programme, Systemordner und versteckte Ordner werden ausgelassen.
 	ru=Находит дубликаты, большие файлы и другое, что занимает место. Программы, системные и скрытые папки не затрагиваются.
 	it=Trova duplicati, file grandi e altro che occupa spazio. Programmi, cartelle di sistema e cartelle nascoste sono esclusi.
-To find duplicates, files are read in full. On network and cloud drives they are downloaded for that.
-	de=Um Duplikate zu finden, werden Dateien ganz gelesen. Von Netz- und Cloud-Laufwerken werden sie dafür heruntergeladen.
-	ru=Чтобы найти дубликаты, файлы читаются целиком. С сетевых и облачных дисков они для этого скачиваются.
-	it=Per trovare i duplicati i file vengono letti per intero. Dalle unità di rete e cloud vengono scaricati per farlo.
+To find duplicates, parts of files are read. Before a copy is removed, both files are read in full. On network and cloud drives that means downloading them.
+	de=Um Duplikate zu finden, werden Teile von Dateien gelesen. Bevor eine Kopie entfernt wird, werden beide Dateien ganz gelesen. Von Netz- und Cloud-Laufwerken werden sie dafür heruntergeladen.
+	ru=Чтобы найти дубликаты, читаются части файлов. Перед удалением копии оба файла читаются целиком. С сетевых и облачных дисков они для этого скачиваются.
+	it=Per trovare i duplicati vengono lette parti dei file. Prima di rimuovere una copia, entrambi i file vengono letti per intero. Dalle unità di rete e cloud vengono scaricati per farlo.
 Stop
 	de=Stopp
 	ru=Остановить
@@ -4881,10 +4893,10 @@ Step 2 of 3: comparing files of the same size
 	de=Schritt 2 von 3: Gleich große Dateien werden verglichen
 	ru=Шаг 2 из 3: сравнение файлов одного размера
 	it=Passaggio 2 di 3: confronto dei file della stessa dimensione
-Step 3 of 3: making sure the duplicates are the same
-	de=Schritt 3 von 3: Duplikate werden genau geprüft
-	ru=Шаг 3 из 3: точная проверка дубликатов
-	it=Passaggio 3 di 3: verifica completa dei duplicati
+Step 3 of 3: taking a closer look at large files
+	de=Schritt 3 von 3: große Dateien werden genauer geprüft
+	ru=Шаг 3 из 3: более тщательная проверка больших файлов
+	it=Passaggio 3 di 3: controllo più attento dei file grandi
 {left} in this step
 	de={left} in diesem Schritt
 	ru={left} на этом шаге

@@ -26,6 +26,9 @@ const SHOT_DAYS: u32 = 30;
 const LEFTOVER_DAYS: u32 = 7;
 /// How much of both ends of a file is compared before reading all of it.
 const SAMPLE: usize = 64 * 1024;
+/// From this size on, parts from the middle are compared too. All of a file is
+/// only read before one of the copies goes, see [`still_true`].
+const MIDDLE_FROM: u64 = 16 * MB;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
@@ -88,7 +91,7 @@ impl Kind {
             Kind::Trash => tr!("Everything you deleted earlier. It can't be brought back after this."),
             Kind::Temp => tr!("Left behind by programs and not touched for a day or more"),
             Kind::Thumbs => tr!("They are made again when needed"),
-            Kind::Duplicates => tr!("Extra copies of a file that stays. The contents were compared, not only the names."),
+            Kind::Duplicates => tr!("Extra copies of a file that stays. Size and parts of the contents match; the rest is compared before a copy is removed."),
             Kind::Large => tr!("Files of 100 MB or more"),
             Kind::OldDownloads => tr!("In Downloads for more than 90 days"),
             Kind::Installers => tr!("Setup files and packages, usually not needed after installing"),
@@ -220,7 +223,8 @@ pub enum Step {
     Listing,
     /// Reading both ends of files of the same size.
     Sampling,
-    /// Reading what still looks like a copy from start to end.
+    /// Reading parts from the middle of large files that still look like
+    /// copies; before copies go, reading them from start to end.
     Comparing,
 }
 
@@ -1001,6 +1005,20 @@ fn sample_hash(p: &Path, size: u64) -> Option<(Option<(u64, u64)>, Hash)> {
     Some((id, h.finalize().into()))
 }
 
+/// A few parts from the middle of a large file, hashed.
+fn middle_hash(p: &Path, size: u64) -> Option<Hash> {
+    use sha2::{Digest, Sha256};
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; SAMPLE];
+    for part in 1..4 {
+        f.seek(SeekFrom::Start(size / 4 * part)).ok()?;
+        f.read_exact(&mut buf).ok()?;
+        h.update(&buf);
+    }
+    Some(h.finalize().into())
+}
+
 /// All of a file, hashed. None when it can't be read, isn't `size` long (it is
 /// being written) or the scan was stopped.
 fn full_hash(p: &Path, size: u64, progress: &Progress, lane: &Lane, buf: &mut [u8]) -> Option<Hash> {
@@ -1094,7 +1112,7 @@ fn per_drive(files: &[File], list: &[usize], drives: usize, cost: impl Fn(&File)
 }
 
 /// Extra copies among `pool` (indexes into `files`): the same size, then the
-/// same ends, then the same contents.
+/// same ends, then the same in the middle.
 fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Progress) -> Vec<(usize, Item)> {
     let drives = places.roots.len();
     let mut sizes: HashMap<u64, usize> = HashMap::new();
@@ -1122,12 +1140,12 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
     // The big ones first: if it is stopped half way, those are the ones to have.
     same_ends.sort_by_key(|g| (std::cmp::Reverse(files[g[0]].size * (g.len() as u64 - 1)), g[0]));
 
-    let list: Vec<usize> = same_ends.iter().flatten().copied().collect();
-    let lanes = progress.begin(Step::Comparing, per_drive(files, &list, drives, |f| f.size + OPENING));
-    let mut hashes = on_each(files, &list, lanes, progress, |_| 1, |f, lane, buf| {
-        buf.resize(1 << 20, 0);
-        lane.done.fetch_add(OPENING, Ordering::Relaxed);
-        full_hash(&f.path, f.size, progress, lane, buf)
+    let list: Vec<usize> = same_ends.iter().flatten().copied().filter(|&k| files[k].size >= MIDDLE_FROM).collect();
+    let lanes = progress.begin(Step::Comparing, per_drive(files, &list, drives, |_| 1));
+    let mut hashes = on_each(files, &list, lanes, progress, several, |f, lane, _| {
+        let h = middle_hash(&f.path, f.size);
+        lane.done.fetch_add(1, Ordering::Relaxed);
+        h
     })
     .into_iter();
 
@@ -1135,7 +1153,8 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
     let mut out = Vec::new();
     for group in same_ends {
         let mut by_hash: HashMap<Hash, Vec<usize>> = HashMap::new();
-        for (k, h) in group.into_iter().zip(hashes.by_ref()) {
+        for k in group {
+            let h = if files[k].size >= MIDDLE_FROM { hashes.next().flatten() } else { Some(Hash::default()) };
             if let Some(h) = h {
                 by_hash.entry(h).or_default().push(k);
             }
@@ -1311,9 +1330,26 @@ fn remove(p: &Path) -> std::io::Result<()> {
     if p.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
 }
 
+/// Files read in full so far, so that a check that was stopped can go on.
+pub type Known = Mutex<HashMap<(PathBuf, u64, Option<SystemTime>), Hash>>;
+
+/// Reviewed items after the last look at them.
+#[derive(Debug, Default)]
+pub struct Checked {
+    /// Still what the list said.
+    pub fine: Vec<Item>,
+    /// How many changed since the scan, or can't be read any more.
+    pub changed: usize,
+    /// No copies after all: the contents differ somewhere.
+    pub differ: HashSet<PathBuf>,
+    /// Stopped before the end: then nothing is `fine`.
+    pub stopped: bool,
+}
+
 /// Look at reviewed items once more before they go: the files may have changed
-/// since the scan. Returns those that are still what the list said.
-pub fn still_true(items: Vec<Item>) -> Vec<Item> {
+/// since the scan, and of copies the scan compared only parts. Here they are
+/// read in full, together with the file that stays.
+pub fn still_true(items: Vec<Item>, places: &Places, progress: &Progress, known: &Known) -> Checked {
     fn nothing_inside(p: &Path) -> bool {
         std::fs::read_dir(p).is_ok_and(|mut l| l.all(|e| e.is_ok_and(|e| e.file_type().is_ok_and(|t| t.is_dir()) && nothing_inside(&e.path()))))
     }
@@ -1321,16 +1357,73 @@ pub fn still_true(items: Vec<Item>) -> Vec<Item> {
         p.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == bytes && m.modified().ok() == modified)
     }
     let going: HashSet<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
-    items
-        .into_iter()
-        .filter(|i| {
-            if i.is_dir {
-                return i.path.is_dir() && nothing_inside(&i.path);
+    let unchanged = |i: &Item| {
+        if i.is_dir {
+            return i.path.is_dir() && nothing_inside(&i.path);
+        }
+        same(&i.path, i.bytes, i.modified) && i.keep.as_ref().is_none_or(|k| !going.contains(&k.path) && same(&k.path, i.bytes, k.modified))
+    };
+    let mut out = Checked::default();
+    let count = items.len();
+    let items: Vec<Item> = items.into_iter().filter(unchanged).collect();
+
+    let get = |p: &Path, size: u64, modified: Option<SystemTime>| known.lock().unwrap().get(&(p.to_path_buf(), size, modified)).copied();
+    let mut files: Vec<File> = Vec::new();
+    let mut listed = HashSet::new();
+    for i in &items {
+        let Some(k) = &i.keep else { continue };
+        for (path, modified) in [(&k.path, k.modified), (&i.path, i.modified)] {
+            if get(path, i.bytes, modified).is_none() && listed.insert(path) {
+                let drive = places.drive_of(path).and_then(|d| places.roots.iter().position(|r| r == d)).unwrap_or(0);
+                files.push(File {
+                    path: path.clone(),
+                    drive,
+                    size: i.bytes,
+                    modified,
+                    touched: None,
+                    managed: false,
+                    downloads: false,
+                    shots: false,
+                    raw_twin: false,
+                });
             }
-            same(&i.path, i.bytes, i.modified)
-                && i.keep.as_ref().is_none_or(|k| !going.contains(&k.path) && same(&k.path, i.bytes, k.modified))
-        })
-        .collect()
+        }
+    }
+    let list: Vec<usize> = (0..files.len()).collect();
+    let lanes = progress.begin(Step::Comparing, per_drive(&files, &list, places.roots.len().max(1), |f| f.size + OPENING));
+    // A few at once make up for the way to a network drive and back. A disk in
+    // this computer is quickest with one after the other.
+    let workers = |d: usize| if places.roots.get(d).is_some_and(|r| places.network.contains(r)) { 3 } else { 1 };
+    on_each(&files, &list, lanes, progress, workers, |f, lane, buf| {
+        buf.resize(1 << 20, 0);
+        lane.done.fetch_add(OPENING, Ordering::Relaxed);
+        let h = full_hash(&f.path, f.size, progress, lane, buf)?;
+        known.lock().unwrap().insert((f.path.clone(), f.size, f.modified), h);
+        Some(())
+    });
+    if progress.stopped() {
+        out.stopped = true;
+        return out;
+    }
+    let long = !files.is_empty();
+    for i in items {
+        if let Some(k) = &i.keep {
+            match (get(&i.path, i.bytes, i.modified), get(&k.path, i.bytes, k.modified)) {
+                (Some(a), Some(b)) if a == b => {}
+                (Some(_), Some(_)) => {
+                    out.differ.insert(i.path);
+                    continue;
+                }
+                _ => continue,
+            }
+        }
+        // Reading can take hours: is it all still as it was?
+        if !long || unchanged(&i) {
+            out.fine.push(i);
+        }
+    }
+    out.changed = count - out.fine.len() - out.differ.len();
+    out
 }
 
 #[cfg(test)]
@@ -1380,6 +1473,10 @@ mod tests {
         scan(p, &Progress::default(), SystemTime::now() + DAY * days)
     }
 
+    fn look(t: &Tree, items: Vec<Item>) -> Vec<Item> {
+        still_true(items, &t.places(), &Progress::default(), &Known::default()).fine
+    }
+
     fn paths(r: &Report, k: Kind) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = r.group(k).map(|g| g.items.iter().map(|i| i.path.clone()).collect()).unwrap_or_default();
         v.sort();
@@ -1401,19 +1498,45 @@ mod tests {
         // Not worth it.
         t.file("home/small1", 4, 100);
         t.file("home/small2", 4, 100);
+        // A large one that differs in the middle is not even listed.
+        for (name, seed) in [("home/x/1.iso", 1u8), ("home/x/2.iso", 2)] {
+            let p = t.file(name, 0, 0);
+            let mut f = fs::File::options().write(true).open(&p).unwrap();
+            f.set_len(MIDDLE_FROM).unwrap();
+            f.seek(SeekFrom::Start(MIDDLE_FROM / 2 + 9)).unwrap();
+            std::io::Write::write_all(&mut f, &[seed]).unwrap();
+        }
         // The oldest outside Downloads stays.
         fs::File::options().write(true).open(&backup).unwrap().set_modified(SystemTime::now() + DAY).unwrap();
         let r = run(&t.places(), 0);
         assert_eq!(paths(&r, Kind::Duplicates), {
-            let mut v = vec![backup.clone(), down.clone()];
+            // `near` too: the scan compares only parts.
+            let mut v = vec![backup.clone(), down.clone(), near.clone()];
             v.sort();
             v
         });
         for i in &r.group(Kind::Duplicates).unwrap().items {
             assert_eq!(i.keep.as_ref().unwrap().path, keep);
             // A copy in Downloads is ticked, a possible backup is not.
-            assert_eq!(i.ticked, i.path == down);
+            assert_eq!(i.ticked, i.path == down || i.path == near);
         }
+        // Before anything goes, all of it is compared.
+        let items = r.group(Kind::Duplicates).unwrap().items.clone();
+        let known = Known::default();
+        let stop = Progress::default();
+        stop.stop.store(true, Ordering::Relaxed);
+        let c = still_true(items.clone(), &t.places(), &stop, &known);
+        assert!(c.stopped && c.fine.is_empty() && c.differ.is_empty());
+        let pr = Progress::default();
+        let c = still_true(items.clone(), &t.places(), &pr, &known);
+        assert_eq!(c.differ, HashSet::from([near]));
+        assert_eq!((c.fine.len(), c.changed, c.stopped), (2, 0, false));
+        let l = &pr.stages[2].get().unwrap().lanes;
+        assert!(l.iter().all(|l| l.done.load(Ordering::Relaxed) == l.total.load(Ordering::Relaxed)));
+        // The second time nothing is read again.
+        let pr = Progress::default();
+        assert_eq!(still_true(items, &t.places(), &pr, &known).fine.len(), 2);
+        assert!(pr.stages[2].get().unwrap().lanes.iter().all(|l| l.done.load(Ordering::Relaxed) == 0));
     }
 
     #[test]
@@ -1430,7 +1553,7 @@ mod tests {
         want.sort();
         assert_eq!(paths(&r, Kind::Duplicates), want);
         // All of them still pass the last look before they go.
-        assert_eq!(still_true(r.group(Kind::Duplicates).unwrap().items.clone()).len(), 2);
+        assert_eq!(look(&t, r.group(Kind::Duplicates).unwrap().items.clone()).len(), 2);
     }
 
     #[cfg(unix)]
@@ -1540,13 +1663,13 @@ mod tests {
         let copies = r.group(Kind::Duplicates).unwrap().items.clone();
         let empty = r.group(Kind::Empty).unwrap().items.clone();
         assert_eq!(copies[0].path, copy);
-        assert_eq!(still_true(copies.clone()).len(), 1);
-        assert_eq!(still_true(empty.clone()).len(), 1);
+        assert_eq!(look(&t, copies.clone()).len(), 1);
+        assert_eq!(look(&t, empty.clone()).len(), 1);
         fs::write(dir.join("new.txt"), "x").unwrap();
-        assert!(still_true(empty).is_empty());
+        assert!(look(&t, empty).is_empty());
         // The last copy never goes.
         fs::remove_file(&keep).unwrap();
-        assert!(still_true(copies.clone()).is_empty());
+        assert!(look(&t, copies.clone()).is_empty());
         let mut r = r;
         let out = r.take(&HashSet::from([keep]));
         assert!(out.is_empty() && r.group(Kind::Duplicates).is_none());
@@ -1606,6 +1729,9 @@ mod tests {
         let t = Tree::new("progress");
         for k in 0..60 {
             t.file(&format!("home/{}/{k}/a.bin", k % 7), (k % 5) as u8, BIG);
+        }
+        for p in ["home/1.iso", "home/2.iso"] {
+            fs::File::options().write(true).open(t.file(p, 0, 0)).unwrap().set_len(MIDDLE_FROM).unwrap();
         }
         let pr = Progress::default();
         assert_eq!(pr.status().left, None);

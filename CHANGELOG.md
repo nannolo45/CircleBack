@@ -4,6 +4,10 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.58
+- Clean up finds duplicates much faster, above all on network drives: it compares parts of the files instead of reading all of each one
+- Before copies are removed, they are compared in full with the file that stays, and anything that differs is left alone. You see how long that takes and can stop it
+
 ## 0.17.57
 - Windows: folders you had opened a subfolder of often couldn't be deleted, moved or renamed ("access is denied"), because CircleBack itself was watching the subfolder. It now lets go first
 - When Windows refuses a change, CircleBack no longer always blames Controlled folder access. If a file in the folder is open in another program, it names the program
