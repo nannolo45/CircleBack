@@ -4,6 +4,10 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.59
+- Clean up: two network drives that lead to the same folder no longer make one file look like two copies. Before a copy is removed, CircleBack also makes sure that it isn't the file that stays
+- Clean up has a Copy log button: what was found, how it was matched and which copy stays, as text to paste somewhere
+
 ## 0.17.58
 - Clean up finds duplicates much faster, above all on network drives: it compares parts of the files instead of reading all of each one
 - Before copies are removed, they are compared in full with the file that stays, and anything that differs is left alone. You see how long that takes and can stop it

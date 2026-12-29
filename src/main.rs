@@ -12,6 +12,7 @@ mod volumes;
 mod batch;
 mod claims;
 mod cleanup;
+mod cleanup_log;
 mod clipboard;
 mod copy;
 mod crash;

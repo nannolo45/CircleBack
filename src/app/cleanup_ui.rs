@@ -22,6 +22,7 @@ const TICK_W: f32 = 26.0;
 enum Stop {
     Drive(PathBuf),
     Scan,
+    Log,
     Safe(Kind),
     Clean,
     Card(Kind),
@@ -157,6 +158,7 @@ pub(super) struct Page {
     going: HashSet<PathBuf>,
     removed: Vec<(Kind, Item)>,
     trash: Option<Receiver<Vec<Item>>>,
+    log: Option<Receiver<String>>,
 }
 
 impl Page {
@@ -366,9 +368,18 @@ impl App {
         }
     }
 
+    /// Put a log of what was found on the clipboard.
+    fn cleanup_log(&mut self) {
+        let c = &mut self.cleanup;
+        let Some(r) = c.report.clone().filter(|_| c.log.is_none()) else { return };
+        let (places, known) = (c.places.clone(), c.known.clone());
+        // Asks the drives what they are, which can take a moment.
+        c.log = background(&self.ctx, move || crate::cleanup_log::text(&r, &places, &known));
+    }
+
     fn cleanup_stop(&mut self) {
         if let Some(s) = &self.cleanup.scan {
-            s.progress.stop.store(true, Ordering::Relaxed);
+            s.progress.stop();
         }
     }
 
@@ -524,11 +535,20 @@ impl App {
                 c.rev += 1;
             }
         }
+        if let Some(t) = c.log.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            c.log = None;
+            self.copy_text = Some(t);
+            self.status = Some((tr!("The log is on the clipboard: paste it where you need it").to_owned(), false));
+        }
         let mut checked = false;
-        while let Some((k, Checked { fine: items, changed, differ, stopped })) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
+        while let Some((k, Checked { fine: items, changed, differ, same_file, stopped })) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
             let kind = c.checking.remove(k).kind;
             if stopped {
                 self.status = Some((tr!("Stopped, so nothing was removed. What was compared so far is remembered").to_owned(), false));
+            } else if !same_file.is_empty() {
+                self.status = Some((trf!("Left alone, because it is the file that stays, reached by another path: {}", crate::i18n::items(same_file.len())), true));
+                c.drop_paths(&same_file);
+                c.drop_paths(&differ);
             } else if !differ.is_empty() {
                 self.status = Some((trf!("Not the same after all, so left alone: {}", crate::i18n::items(differ.len())), true));
                 c.drop_paths(&differ);
@@ -608,6 +628,7 @@ impl App {
             }
             Stop::Scan if self.cleanup.scan.is_some() => self.cleanup_stop(),
             Stop::Scan => self.cleanup_scan(),
+            Stop::Log => self.cleanup_log(),
             Stop::Safe(k) => {
                 self.cleanup.armed = None;
                 if !self.cleanup.off.remove(&k) {
@@ -906,6 +927,14 @@ impl App {
                 *pressed = Some(Stop::Scan);
             }
             self.cleanup_stop_at(ui, r.rect, Stop::Scan);
+            if running.is_none() && self.cleanup.report.is_some() {
+                let r = ui.add(egui::Button::new(tr!("Copy log")).min_size(vec2(0.0, 30.0)));
+                let rect = r.rect;
+                if r.on_hover_text(tr!("What was found, how, and which copy stays, as text to paste somewhere")).clicked() {
+                    *pressed = Some(Stop::Log);
+                }
+                self.cleanup_stop_at(ui, rect, Stop::Log);
+            }
             let note = |t: String| egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).truncate();
             if let Some((st, left, fraction, _)) = &running {
                 ui.spinner();
@@ -1136,7 +1165,7 @@ impl App {
         // How many of those can be seen now.
         let shown = v.rows.iter().filter(|&&k| g.items[k].ticked && !going.contains(&g.items[k].path)).count();
 
-        let (mut back, mut tick_all, mut remove) = (false, false, false);
+        let (mut back, mut tick_all, mut remove, mut copy_log) = (false, false, false, false);
         // Head: what this is, a search box and "Select all".
         let head = Rect::from_min_size(full.min, vec2(full.width(), 84.0));
         let mut h = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(theme::SP_S, theme::SP_XS))).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -1197,6 +1226,8 @@ impl App {
             }
             let t = if all { tr!("Select none") } else { tr!("Select all") };
             tick_all = ui.add(egui::Button::new(t).min_size(vec2(0.0, 26.0))).clicked();
+            let log = ui.add(egui::Button::new(tr!("Copy log")).min_size(vec2(0.0, 26.0)));
+            copy_log = log.on_hover_text(tr!("What was found, how, and which copy stays, as text to paste somewhere")).clicked();
         });
 
         // Foot: what goes, and the button.
@@ -1319,6 +1350,9 @@ impl App {
         }
         if remove {
             self.cleanup_remove();
+        }
+        if copy_log {
+            self.cleanup_log();
         }
         if stop_check {
             for c in self.cleanup.checking.iter().filter(|c| c.kind == Kind::Duplicates) {

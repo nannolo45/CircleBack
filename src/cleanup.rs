@@ -148,6 +148,40 @@ pub struct Report {
     pub unread: usize,
     /// Stopped before the end: there may be more.
     pub stopped: bool,
+    pub trace: Trace,
+}
+
+/// How a scan went, for the log.
+#[derive(Clone, Debug, Default)]
+pub struct Trace {
+    pub started: Option<SystemTime>,
+    /// The step it ended in, and how long each took.
+    pub step: Step,
+    pub took: Vec<Duration>,
+    /// Files and bytes looked at for duplicates, for each of the drives.
+    pub pool: Vec<(usize, u64)>,
+    /// Files that share their size with another, how many of those were read,
+    /// and how many of these have the same ends as another.
+    pub same_size: usize,
+    pub read: usize,
+    pub same_ends: usize,
+    /// Files left out because they are another one under a second path.
+    pub same_file: usize,
+    /// Some of those: both paths.
+    pub same_file_paths: Vec<(PathBuf, PathBuf)>,
+    /// What is known about the files listed as copies, and those that stay.
+    pub prints: HashMap<PathBuf, Print>,
+}
+
+/// What a file was recognised by.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Print {
+    /// Which file on which disk it is, as far as the drive says.
+    pub id: Option<(u64, u64)>,
+    pub ends: Hash,
+    pub middle: Option<Hash>,
+    /// The later of changed and created.
+    pub touched: Option<SystemTime>,
 }
 
 impl Report {
@@ -216,7 +250,7 @@ impl Report {
 }
 
 /// The steps of a scan, in order.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug, Default)]
 pub enum Step {
     /// Going through the folders.
     #[default]
@@ -270,12 +304,20 @@ pub struct Status {
 pub struct Progress {
     pub files: AtomicUsize,
     pub stop: AtomicBool,
+    /// The step it was in when it was stopped.
+    stopped_in: OnceLock<Step>,
     stages: [OnceLock<Stage>; 3],
 }
 
 impl Progress {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// End it early.
+    pub fn stop(&self) {
+        self.stopped_in.get_or_init(|| self.status().step);
+        self.stop.store(true, Ordering::Relaxed);
     }
 
     /// Begin a step, with the work each drive has in it.
@@ -459,7 +501,7 @@ const LINUX_TOP: [&str; 23] = [
 /// What network storage (Synology, QNAP, Samba, macOS) keeps for itself on its
 /// drives: recycle bins, snapshots, thumbnails. What lies in the bin was deleted
 /// already, and must not count as the copy that stays.
-const STORAGE_DIRS: [&str; 11] = [
+const STORAGE_DIRS: [&str; 12] = [
     "#recycle",
     "#snapshot",
     "@recycle",
@@ -467,6 +509,7 @@ const STORAGE_DIRS: [&str; 11] = [
     "@eadir",
     "@tmp",
     "@sharebin",
+    "~snapshot",
     "$recycle.bin",
     "recycler",
     "network trash folder",
@@ -914,7 +957,7 @@ pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
     report.set(Kind::RawJpg, raw);
 
     let pool: Vec<usize> = (0..files.len()).filter(|&k| !taken[k] && !files[k].managed && files[k].size >= DUPE_MIN).collect();
-    let copies = duplicates(&files, pool, places, progress);
+    let copies = duplicates(&files, pool, places, progress, &mut report.trace);
     for (k, _) in &copies {
         taken[*k] = true;
     }
@@ -931,6 +974,12 @@ pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
     report.set(Kind::OldDownloads, old);
     report.set(Kind::Empty, empty.iter().map(|p| folder_item(p, std::fs::metadata(p).and_then(|m| m.modified()).ok(), 0, false)).collect());
     report.stopped = progress.stopped();
+    report.trace.started = Some(now);
+    let begun: Vec<Instant> = progress.stages.iter().filter_map(|s| s.get().map(|s| s.since)).collect();
+    let ends = begun.iter().skip(1).copied().chain([Instant::now()]);
+    report.trace.took = begun.iter().zip(ends).map(|(a, b)| b.duration_since(*a)).collect();
+    // Stopped early, the later steps still pass by, with nothing in them.
+    report.trace.step = progress.stopped_in.get().copied().unwrap_or(Step::Comparing);
     report
 }
 
@@ -988,7 +1037,39 @@ fn identity(f: &std::fs::File) -> Option<(u64, u64)> {
     (index != 0).then_some((i.dwVolumeSerialNumber.into(), index))
 }
 
-type Hash = [u8; 32];
+pub type Hash = [u8; 32];
+
+/// Whether two files with the same contents, on network drives, are one file
+/// that two paths lead to: two shares of a server can overlap. Each share then
+/// calls its disk something else, but the number of the file is the same.
+fn one_on_server(a: (&File, Option<(u64, u64)>), b: (&File, Option<(u64, u64)>)) -> bool {
+    matches!((a.1, b.1), (Some(x), Some(y)) if x.1 == y.1) && a.0.size == b.0.size && a.0.modified == b.0.modified && a.0.touched == b.0.touched
+}
+
+/// Whether two paths are different files for certain. Holds the first open so
+/// that nobody else can open it, and tries to open the second: that fails when
+/// it is the same file, whatever way leads to it.
+#[cfg(windows)]
+fn apart(a: &Path, b: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    let open = |p: &Path, share: u32| std::fs::OpenOptions::new().read(true).share_mode(share).open(p);
+    // A virus scanner or a preview may have it open for a moment.
+    for wait in [0, 100, 400] {
+        std::thread::sleep(Duration::from_millis(wait));
+        let Ok(_held) = open(a, 0) else { continue };
+        // 1 + 2 + 4: others may read, write and delete.
+        if open(b, 7).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn apart(a: &Path, b: &Path) -> bool {
+    let id = |p: &Path| std::fs::File::open(p).ok().and_then(|f| identity(&f));
+    matches!((id(a), id(b)), (Some(a), Some(b)) if a != b)
+}
 
 /// The first and last bytes of a file, hashed.
 fn sample_hash(p: &Path, size: u64) -> Option<(Option<(u64, u64)>, Hash)> {
@@ -1113,8 +1194,13 @@ fn per_drive(files: &[File], list: &[usize], drives: usize, cost: impl Fn(&File)
 
 /// Extra copies among `pool` (indexes into `files`): the same size, then the
 /// same ends, then the same in the middle.
-fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Progress) -> Vec<(usize, Item)> {
+fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Progress, trace: &mut Trace) -> Vec<(usize, Item)> {
     let drives = places.roots.len();
+    trace.pool = vec![(0, 0); drives];
+    for &k in &pool {
+        let p = &mut trace.pool[files[k].drive];
+        *p = (p.0 + 1, p.1 + files[k].size);
+    }
     let mut sizes: HashMap<u64, usize> = HashMap::new();
     for &k in &pool {
         *sizes.entry(files[k].size).or_default() += 1;
@@ -1127,16 +1213,52 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
         lane.done.fetch_add(1, Ordering::Relaxed);
         h
     });
-    let mut seen = HashSet::new();
+    trace.same_size = list.len();
+    let mut prints: HashMap<usize, Print> = HashMap::new();
+    let mut seen: HashMap<(u64, (u64, u64)), usize> = HashMap::new();
+    let one_file = |trace: &mut Trace, a: usize, b: usize| {
+        trace.same_file += 1;
+        if trace.same_file_paths.len() < 200 {
+            trace.same_file_paths.push((files[a].path.clone(), files[b].path.clone()));
+        }
+    };
     let mut by_ends: HashMap<(u64, Hash), Vec<usize>> = HashMap::new();
     for (&k, e) in list.iter().zip(ends) {
-        if let Some((id, h)) = e
-            && id.is_none_or(|id| seen.insert((files[k].size, id)))
-        {
-            by_ends.entry((files[k].size, h)).or_default().push(k);
+        let Some((id, h)) = e else { continue };
+        trace.read += 1;
+        if let Some(id) = id {
+            match seen.entry((files[k].size, id)) {
+                std::collections::hash_map::Entry::Occupied(o) => {
+                    one_file(trace, *o.get(), k);
+                    continue;
+                }
+                std::collections::hash_map::Entry::Vacant(v) => _ = v.insert(k),
+            }
         }
+        prints.insert(k, Print { id, ends: h, middle: None, touched: files[k].touched });
+        by_ends.entry((files[k].size, h)).or_default().push(k);
     }
+    let network: Vec<bool> = places.roots.iter().map(|r| places.network.contains(r)).collect();
     let mut same_ends: Vec<Vec<usize>> = by_ends.into_values().filter(|g| g.len() > 1).collect();
+    for g in &mut same_ends {
+        let mut kept: Vec<usize> = Vec::with_capacity(g.len());
+        let mut first: HashMap<u64, Vec<usize>> = HashMap::new();
+        for &k in g.iter() {
+            let id = prints[&k].id;
+            if let Some((_, index)) = id.filter(|_| network[files[k].drive]) {
+                let same = first.entry(index).or_default();
+                if let Some(&a) = same.iter().find(|&&a| one_on_server((&files[a], prints[&a].id), (&files[k], id))) {
+                    one_file(trace, a, k);
+                    continue;
+                }
+                same.push(k);
+            }
+            kept.push(k);
+        }
+        *g = kept;
+    }
+    same_ends.retain(|g| g.len() > 1);
+    trace.same_ends = same_ends.iter().map(Vec::len).sum();
     // The big ones first: if it is stopped half way, those are the ones to have.
     same_ends.sort_by_key(|g| (std::cmp::Reverse(files[g[0]].size * (g.len() as u64 - 1)), g[0]));
 
@@ -1154,7 +1276,11 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
     for group in same_ends {
         let mut by_hash: HashMap<Hash, Vec<usize>> = HashMap::new();
         for k in group {
-            let h = if files[k].size >= MIDDLE_FROM { hashes.next().flatten() } else { Some(Hash::default()) };
+            let large = files[k].size >= MIDDLE_FROM;
+            let h = if large { hashes.next().flatten() } else { Some(Hash::default()) };
+            if large && let Some(p) = prints.get_mut(&k) {
+                p.middle = h;
+            }
             if let Some(h) = h {
                 by_hash.entry(h).or_default().push(k);
             }
@@ -1167,6 +1293,7 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
                 (casual(&f.path), copy_name(&f.path), f.touched, f.path.clone())
             });
             let keep = &files[same[0]];
+            trace.prints.extend(same.iter().map(|k| (files[*k].path.clone(), prints[k])));
             for &k in &same[1..] {
                 let f = &files[k];
                 let mut i = file_item(f);
@@ -1342,6 +1469,9 @@ pub struct Checked {
     pub changed: usize,
     /// No copies after all: the contents differ somewhere.
     pub differ: HashSet<PathBuf>,
+    /// No copies, but the file that stays itself, reached by another path (or
+    /// that could not be ruled out).
+    pub same_file: HashSet<PathBuf>,
     /// Stopped before the end: then nothing is `fine`.
     pub stopped: bool,
 }
@@ -1365,7 +1495,25 @@ pub fn still_true(items: Vec<Item>, places: &Places, progress: &Progress, known:
     };
     let mut out = Checked::default();
     let count = items.len();
-    let items: Vec<Item> = items.into_iter().filter(unchanged).collect();
+    let mut items: Vec<Item> = items.into_iter().filter(unchanged).collect();
+    // First of all: removing a file that is its own copy would remove the only one.
+    let next = AtomicUsize::new(0);
+    let doubtful = Mutex::new(HashSet::new());
+    std::thread::scope(|s| {
+        for _ in 0..NETWORK_THREADS {
+            s.spawn(|| {
+                while !progress.stopped()
+                    && let Some(i) = items.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    if i.keep.as_ref().is_some_and(|k| !apart(&i.path, &k.path)) {
+                        doubtful.lock().unwrap().insert(i.path.clone());
+                    }
+                }
+            });
+        }
+    });
+    out.same_file = doubtful.into_inner().unwrap();
+    items.retain(|i| !out.same_file.contains(&i.path));
 
     let get = |p: &Path, size: u64, modified: Option<SystemTime>| known.lock().unwrap().get(&(p.to_path_buf(), size, modified)).copied();
     let mut files: Vec<File> = Vec::new();
@@ -1422,7 +1570,7 @@ pub fn still_true(items: Vec<Item>, places: &Places, progress: &Progress, known:
             out.fine.push(i);
         }
     }
-    out.changed = count - out.fine.len() - out.differ.len();
+    out.changed = count - out.fine.len() - out.differ.len() - out.same_file.len();
     out
 }
 
@@ -1554,6 +1702,62 @@ mod tests {
         assert_eq!(paths(&r, Kind::Duplicates), want);
         // All of them still pass the last look before they go.
         assert_eq!(look(&t, r.group(Kind::Duplicates).unwrap().items.clone()).len(), 2);
+    }
+
+    #[test]
+    fn one_file_by_two_ways_is_no_copy() {
+        let t = Tree::new("ways");
+        let a = t.file("home/x/a.jpg", 1, BIG);
+        let b = t.file("home/x/b.jpg", 1, BIG);
+        let link = t.at("home/x/c.jpg");
+        fs::hard_link(&a, &link).unwrap();
+        assert!(apart(&a, &b) && !apart(&a, &link) && !apart(&link, &a));
+        // Even if the scan had taken it for a copy, it stays.
+        let modified = fs::metadata(&a).unwrap().modified().ok();
+        let item = Item { keep: Some(Kept { path: a.clone(), modified }), modified, ..folder_item(&link, None, BIG as u64, true) };
+        let c = still_true(vec![Item { is_dir: false, ..item }], &t.places(), &Progress::default(), &Known::default());
+        assert!(c.fine.is_empty() && c.changed == 0);
+        assert_eq!(c.same_file, HashSet::from([link]));
+    }
+
+    /// Two shares of a server that lead to the same folder: the disks seem to
+    /// be two, the file has one number.
+    #[test]
+    fn overlapping_shares_are_recognised() {
+        let f = |p: &str, t: u64| File {
+            path: p.into(),
+            drive: 0,
+            size: 9,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(t)),
+            touched: None,
+            managed: false,
+            downloads: false,
+            shots: false,
+            raw_twin: false,
+        };
+        assert!(one_on_server((&f("y/a", 1), Some((1, 7))), (&f("z/tom/a", 1), Some((2, 7)))));
+        assert!(!one_on_server((&f("y/a", 1), Some((1, 7))), (&f("z/tom/a", 1), Some((2, 8)))));
+        assert!(!one_on_server((&f("y/a", 1), Some((1, 7))), (&f("z/tom/a", 5), Some((2, 7)))));
+        assert!(!one_on_server((&f("y/a", 1), None), (&f("z/tom/a", 1), None)));
+    }
+
+    /// The same folder as a drive and over the network.
+    #[cfg(windows)]
+    #[test]
+    fn a_share_of_a_scanned_folder_has_no_copies() {
+        let t = Tree::new("share");
+        let near = std::env::temp_dir().join(t.0.file_name().unwrap());
+        t.file("home/x/a.jpg", 1, BIG);
+        t.file("home/x/b.jpg", 2, BIG);
+        let far = PathBuf::from(format!(r"\\localhost\{}", near.display().to_string().replacen(':', "$", 1)));
+        assert!(far.join("home/x/a.jpg").exists(), "{far:?}");
+        assert!(!apart(&far.join("home/x/a.jpg"), &near.join("home/x/a.jpg")));
+        assert!(!apart(&near.join("home/x/a.jpg"), &far.join("home/x/a.jpg")));
+        assert!(apart(&near.join("home/x/a.jpg"), &far.join("home/x/b.jpg")));
+        let p = Places { roots: vec![near.clone(), far.clone()], drives: vec![near, far.clone()], network: vec![far], ..Places::default() };
+        let r = run(&p, 0);
+        assert!(r.group(Kind::Duplicates).is_none(), "{:?}", r.group(Kind::Duplicates));
+        assert_eq!(r.trace.same_file, 2);
     }
 
     #[cfg(unix)]
