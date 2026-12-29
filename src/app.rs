@@ -12644,6 +12644,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         crate::single::close();
+        self.cleanup_exit();
         self.updater.on_exit();
         crate::index::stop();
     }

@@ -4,6 +4,7 @@
 use super::results_ui::cell_text;
 use super::*;
 use crate::filter::Filter;
+use crate::cleanup_memory::{self, Last, Memory};
 use crate::cleanup::{self, Checked, Clock, Known, Item, Kind, Places, Progress, Report, Step, Swept};
 use crate::info::DriveKind;
 use crate::search::ResultSort;
@@ -311,7 +312,13 @@ pub(super) struct Page {
     /// What is on its way, of both: it can't be ticked.
     going: HashSet<PathBuf>,
     removed: Vec<(Kind, Item)>,
-    trash: Option<Receiver<Vec<Item>>>,
+    trash: Option<Receiver<Vec<(Kind, Vec<Item>)>>>,
+    /// The lists from before the app was closed, once the page is first opened.
+    asked_last: bool,
+    last: Option<Receiver<Option<Last>>>,
+    /// When the lists changed since they were saved, and saving going on.
+    unsaved: Option<Instant>,
+    saving: Option<Receiver<()>>,
     log: Option<Receiver<String>>,
 }
 
@@ -321,12 +328,22 @@ impl Page {
         self.review.is_some()
     }
 
+    /// The lists are not what they were.
+    fn changed(&mut self) {
+        self.rev += 1;
+        self.unsaved = Some(Instant::now());
+    }
+
+    fn to_save(&self) -> Option<Last> {
+        Some(Last::new(self.report.clone()?, &self.places))
+    }
+
     fn busy(&self) -> bool {
         self.scan.is_some() || self.sweep.is_some()
     }
 
     fn drop_paths(&mut self, gone: &HashSet<PathBuf>) -> Vec<(Kind, Item)> {
-        self.rev += 1;
+        self.changed();
         self.report.as_mut().map(|r| r.take(gone)).unwrap_or_default()
     }
 }
@@ -410,6 +427,48 @@ impl App {
         self.quick_look = None;
         if let Some(d) = drive {
             self.cleanup.picked = Some(HashSet::from([d]));
+        }
+        let c = &mut self.cleanup;
+        if !std::mem::replace(&mut c.asked_last, true) && c.report.is_none() && c.scan.is_none() {
+            c.last = background(&self.ctx, || Last::load(&cleanup_memory::dir()?));
+        }
+    }
+
+    /// The lists from before the app was closed are read.
+    fn cleanup_last(&mut self, l: Last) {
+        let c = &mut self.cleanup;
+        c.picked.get_or_insert_with(|| l.roots.iter().cloned().collect());
+        c.places = Places { network: l.network, ..Places::system(l.roots, l.drives) };
+        c.report = Some(l.report);
+        c.rev += 1;
+        let places = c.places.clone();
+        c.trash = background(&self.ctx, move || cleanup::safe_groups(&places, &Progress::default(), SystemTime::now()));
+    }
+
+    /// Save the lists a moment after they changed.
+    fn cleanup_save(&mut self) {
+        const QUIET: Duration = Duration::from_secs(2);
+        let c = &mut self.cleanup;
+        if c.saving.as_ref().is_some_and(|rx| !matches!(rx.try_recv(), Err(crossbeam_channel::TryRecvError::Empty))) {
+            c.saving = None;
+        }
+        let Some(t) = c.unsaved else { return };
+        if t.elapsed() < QUIET || c.saving.is_some() {
+            self.ctx.request_repaint_after(QUIET);
+            return;
+        }
+        c.unsaved = None;
+        if let (Some(l), Some(dir)) = (c.to_save(), cleanup_memory::dir()) {
+            c.saving = background(&self.ctx, move || l.save(&dir));
+        }
+    }
+
+    /// The app closes.
+    pub(super) fn cleanup_exit(&mut self) {
+        if (self.cleanup.unsaved.is_some() || self.cleanup.saving.is_some())
+            && let (Some(l), Some(dir)) = (self.cleanup.to_save(), cleanup_memory::dir())
+        {
+            l.save(&dir);
         }
     }
 
@@ -511,12 +570,12 @@ impl App {
         let progress = Arc::new(Progress::default());
         let (p, pr) = (places.clone(), progress.clone());
         let c = &mut self.cleanup;
-        if let Some(rx) = background(&self.ctx, move || cleanup::scan(&p, &pr, SystemTime::now())) {
+        if let Some(rx) = background(&self.ctx, move || cleanup::scan(&p, &pr, &Memory::open(cleanup_memory::dir()), SystemTime::now())) {
             c.scan = Some(Scan { progress, clock: Clock::default(), places, rx });
             (c.report, c.review, c.swept, c.armed) = (None, None, None, None);
             c.removed.clear();
             // An answer about the lists before is of no use to the new ones.
-            c.trash = None;
+            (c.trash, c.last) = (None, None);
             c.checking.clear();
             self.cleanup_note_going();
         }
@@ -647,17 +706,22 @@ impl App {
             }
         }
         let places = c.places.clone();
-        c.trash = background(&self.ctx, move || cleanup::trash_items(&places));
+        c.trash = background(&self.ctx, move || vec![(Kind::Trash, cleanup::trash_items(&places))]);
     }
 
     pub(super) fn cleanup_poll(&mut self) {
+        if let Some(l) = self.cleanup.last.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.cleanup.last = None;
+            l.into_iter().for_each(|l| self.cleanup_last(l));
+        }
+        self.cleanup_save();
         let c = &mut self.cleanup;
         if let Some(s) = c.scan.take() {
             match s.rx.try_recv() {
                 Ok(r) => {
                     c.report = Some(r);
                     c.places = s.places;
-                    c.rev += 1;
+                    c.changed();
                 }
                 Err(crossbeam_channel::TryRecvError::Empty) => {
                     if c.open {
@@ -685,7 +749,9 @@ impl App {
         if let Some(items) = c.trash.as_ref().and_then(|rx| rx.try_recv().ok()) {
             c.trash = None;
             if let Some(r) = &mut c.report {
-                r.set(Kind::Trash, items);
+                for (k, items) in items {
+                    r.set(k, items);
+                }
                 c.rev += 1;
             }
         }
@@ -796,6 +862,7 @@ impl App {
                 }
             }
         }
+        c.unsaved = Some(Instant::now());
     }
 
     fn cleanup_press(&mut self, s: Stop) {
@@ -1147,9 +1214,16 @@ impl App {
             } else if let Some(r) = &self.cleanup.report {
                 let n = crate::i18n::files(r.files as u64);
                 let mut t = if r.stopped { trf!("Stopped after {n}: there may be more to find") } else { trf!("{n} checked") };
+                if r.trace.remembered > 0 {
+                    t.push_str(" · ");
+                    t.push_str(&trf!("not read again, as nothing changed: {}", crate::i18n::files(r.trace.remembered as u64)));
+                }
                 if r.unread > 0 {
                     t.push_str(" · ");
                     t.push_str(&trf!("folders that could not be read: {}", r.unread));
+                }
+                if r.trace.started.is_some() {
+                    t = format!("{} · {t}", fs::format_time(r.trace.started));
                 }
                 ui.add(note(t));
             } else if !any {
@@ -1634,13 +1708,13 @@ impl App {
             && let Some(r) = &mut self.cleanup.report
         {
             r.keep_instead(&p);
-            self.cleanup.rev += 1;
+            self.cleanup.changed();
         }
         if let Some(p) = keep_these
             && let Some(r) = &mut self.cleanup.report
         {
             r.keep_these(&p);
-            self.cleanup.rev += 1;
+            self.cleanup.changed();
         }
         if remove {
             self.cleanup_remove();

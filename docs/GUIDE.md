@@ -261,6 +261,12 @@ A scan has three steps: looking through the folders, comparing files of the same
 and taking a closer look at large files. Each shows how far it is and about how much time
 it still needs. **Stop** ends the scan and shows what was found so far.
 
+CircleBack remembers what it read of each file. The next scan goes through the folders
+again, but reads only files that are new or changed, so it is much shorter; one that was
+stopped goes on where it was. The last lists, with your ticks, are also there again after
+you close or update CircleBack. The line next to **Scan again** says when they are from.
+Before a copy is removed, both files are still read in full.
+
 **Safe to clean now** is what can go at once: the Recycle Bin, temporary files that
 programs left behind (Windows, untouched for a day or more) and saved thumbnails
 (Linux). Untick what should stay. The button asks for a second click, because this can't

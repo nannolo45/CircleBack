@@ -52,7 +52,7 @@ pub fn threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8)
 }
 
-fn os_bytes(s: &OsStr) -> std::borrow::Cow<'_, [u8]> {
+pub fn os_bytes(s: &OsStr) -> std::borrow::Cow<'_, [u8]> {
     #[cfg(unix)]
     {
         std::os::unix::ffi::OsStrExt::as_bytes(s).into()
@@ -63,7 +63,7 @@ fn os_bytes(s: &OsStr) -> std::borrow::Cow<'_, [u8]> {
     }
 }
 
-fn os_string(b: &[u8]) -> OsString {
+pub fn os_string(b: &[u8]) -> OsString {
     #[cfg(unix)]
     {
         <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b).to_os_string()

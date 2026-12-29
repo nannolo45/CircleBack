@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.63
+- Clean up remembers what it read of each file: the next scan reads only new and changed files, and a stopped scan goes on where it was. Copies are still compared in full before they are removed
+- Clean up shows its last lists again after you close or update CircleBack, with your ticks and the time of the scan
+
 ## 0.17.61
 - Clean up lists can be grouped by folder: tick, open or keep a whole folder at once, and see where the files are that stay
 - Clean up lists can be sorted by up to three things in a row, in the Sort menu or with Shift+click on a column title
