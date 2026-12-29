@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.55
+- New disk health check: click Health on a drive's card on the Drives page, or right-click a drive and choose Check disk health. CircleBack asks the disk itself and tells you in plain words whether it is good, needs watching or is about to fail, and what to do
+- It also shows the disk's temperature, damaged spots, how much of its rated life is used and how long it has been running, where the disk reports them
+- Some external disks answer only to an administrator on Windows; CircleBack then offers to check that way
+
 ## 0.17.53
 - Several jobs run at the same time now: while files are being copied, moved or deleted, you can select, delete, rename or copy others. Before, each job waited for the one before it
 - A job that needs the same files as one that is still running waits for it by itself, so nothing gets deleted halfway through a copy

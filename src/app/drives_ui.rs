@@ -1,5 +1,5 @@
 //! The drives overview: every drive as a card with its kind, how full it is
-//! and the space left. It is what the list of drives (`fs::drives_dir`) looks
+//! and the space left, and a button for its health. It is what the list of drives (`fs::drives_dir`) looks
 //! like until a folder layout is picked for it.
 
 use super::*;
@@ -122,6 +122,7 @@ impl App {
             }
             None => paint_icon(&painter, icon, IconKind::Drive, false),
         }
+        let pill = if self.has_health(&e.path) { self.health_pill(ui, &e.path, inner.right_top()) } else { 0.0 };
         let line = |at: egui::Pos2, w: f32, text: String, font: FontId, color: Color32| {
             let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(20.0));
@@ -130,9 +131,9 @@ impl App {
         };
         let small = FontId::proportional(theme::TEXT_S);
         let x = icon.right() + theme::SP_M;
-        line(egui::pos2(x, inner.top()), inner.right() - x, e.name.clone(), FontId::proportional(theme::TEXT_L), pal.text);
+        line(egui::pos2(x, inner.top()), inner.right() - x - pill, e.name.clone(), FontId::proportional(theme::TEXT_L), pal.text);
         let kind = info.as_ref().map(describe).unwrap_or_default();
-        line(egui::pos2(x, inner.top() + 19.0), inner.right() - x, kind, small.clone(), pal.muted);
+        line(egui::pos2(x, inner.top() + 19.0), inner.right() - x - pill, kind, small.clone(), pal.muted);
 
         let foot = inner.bottom() - 14.0;
         match info.as_ref().and_then(|i| i.used().map(|u| (i, u))) {

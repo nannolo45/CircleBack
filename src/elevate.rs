@@ -5,7 +5,8 @@
 //! fails with "Access is denied", the file-operation thread starts a second
 //! CircleBack with the "runas" verb (Windows shows its UAC prompt), and
 //! hands it the refused steps one at a time over a private named pipe. The
-//! helper has no window, does only these few plain steps, and exits when
+//! helper has no window, does only these few plain steps (and reads a disk's
+//! health, see `health`), and exits when
 //! the job is over (when the pipe closes). One prompt covers a whole job.
 //!
 //! Before asking, a refused file is checked for a program holding it open
@@ -125,7 +126,17 @@ impl Helper {
 
     /// Run one step as administrator.
     pub fn call(&mut self, cmd: Cmd) -> io::Result<()> {
-        let line = cmd.encode()?;
+        self.ask(&cmd.encode()?).map(drop)
+    }
+
+    /// Read the health of the disk with this number.
+    pub fn disk_health(&mut self, number: u32) -> io::Result<crate::health::Disk> {
+        let answer = self.ask(&format!("disk-health\t{number}"))?;
+        serde_json::from_str(&answer).map_err(io::Error::other)
+    }
+
+    /// Send a line, and get what comes after "ok" in the answer.
+    fn ask(&mut self, line: &str) -> io::Result<String> {
         self.writer.write_all(line.as_bytes())?;
         self.writer.write_all(b"\n")?;
         self.writer.flush()?;
@@ -134,8 +145,8 @@ impl Helper {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, tr!("the administrator helper stopped")));
         }
         let reply = reply.trim_end_matches(['\r', '\n']);
-        if reply == "ok" {
-            return Ok(());
+        if let Some(answer) = reply.strip_prefix("ok") {
+            return Ok(answer.trim_start_matches('\t').to_owned());
         }
         let mut parts = reply.splitn(3, '\t');
         let _ = parts.next();
@@ -148,12 +159,15 @@ impl Helper {
     }
 }
 
-/// The helper's loop: one step per line in, "ok" or "err\tcode\tmessage" out.
+/// The helper's loop: one step per line in, "ok" (with a tab
+/// and the answer, for the step that has one) or "err\tcode\tmessage" out.
 pub fn serve(input: impl Read, mut out: impl Write) {
     for line in BufReader::new(input).lines() {
         let Ok(line) = line else { break };
         let reply = match execute(&line) {
-            Ok(()) => "ok".to_owned(),
+            Ok(a) if a.is_empty() => "ok".to_owned(),
+            // JSON on one line: tabs and line breaks in it are escaped.
+            Ok(a) => format!("ok\t{a}"),
             Err(e) => format!(
                 "err\t{}\t{}",
                 e.raw_os_error().unwrap_or(-1),
@@ -166,7 +180,15 @@ pub fn serve(input: impl Read, mut out: impl Write) {
     }
 }
 
-fn execute(line: &str) -> io::Result<()> {
+fn execute(line: &str) -> io::Result<String> {
+    if let Some(n) = line.strip_prefix("disk-health\t") {
+        let n = n.parse().map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        return serde_json::to_string(&crate::health::read_as_admin(n)?).map_err(io::Error::other);
+    }
+    run_step(line).map(|()| String::new())
+}
+
+fn run_step(line: &str) -> io::Result<()> {
     let mut parts = line.split('\t');
     let verb = parts.next().unwrap_or_default();
     let a = parts.next().map(Path::new);
@@ -639,6 +661,8 @@ mod tests {
         h.call(Cmd::Rename(&dir.join("d/a.txt"), &dir.join("d/b.txt"))).unwrap();
         h.call(Cmd::MakeFile(&dir.join("d/c.txt"))).unwrap();
         assert!(dir.join("d/b.txt").exists() && dir.join("d/c.txt").exists());
+        // There is no disk to read as administrator here, and it says so.
+        assert!(h.disk_health(0).is_err());
         // Errors come back with their code.
         let e = h.call(Cmd::Remove(&dir.join("nope"))).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
