@@ -53,6 +53,8 @@ pub(super) struct Bins {
     ctx: egui::Context,
     /// Delete what has been in a bin for so many days (0: never).
     pub days: u32,
+    /// There is a drive that can have one.
+    possible: bool,
     drives: HashMap<PathBuf, Bin>,
     /// All of it, newest first.
     rows: Vec<Kept>,
@@ -83,6 +85,7 @@ impl Bins {
         Self {
             ctx,
             days,
+            possible: false,
             drives: HashMap::new(),
             rows: Vec::new(),
             found: unbounded(),
@@ -105,6 +108,10 @@ impl Bins {
 
     pub fn count(&self) -> usize {
         self.rows.len()
+    }
+
+    pub fn possible(&self) -> bool {
+        self.possible && drivebin::ON.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn set_days(&mut self, days: u32) {
@@ -136,6 +143,7 @@ impl Bins {
     fn look(&mut self) {
         self.seen = Some(drivebin::changes());
         let roots = drivebin::roots();
+        self.possible = !roots.is_empty();
         self.drives.retain(|_, b| roots.contains(&b.root));
         self.collect();
         for r in roots {

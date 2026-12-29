@@ -607,8 +607,8 @@ CircleBack makes a bin of its own on such a drive the first time you delete some
 moves deleted files into it. That is quick, because they stay on the same drive, and it
 also covers Clean up, folder rules and files you replace.
 
-**CircleBack bin** in the sidebar shows what is in there, from all drives; it appears once
-there is something (or type "bin" after Ctrl+K). Tick files with the mouse or with the
+**CircleBack bin** in the sidebar shows what is in there, from all drives; it is
+there when you have such a drive (or type "bin" after Ctrl+K). Tick files with the mouse or with the
 arrows and **Space**, then **Put back** or **Delete for good**.
 
 ![The CircleBack bin](img/35-bin.png)
@@ -889,7 +889,7 @@ choose **Pin to taskbar**.
 
 **Updates:** CircleBack looks for a new version on its GitHub Releases page once a day
 when it starts. When one is out, a window asks whether to update and lists what's new
-(and after updating, a short **What's new** shows once). The status bar also shows
+(after updating, **What's new** shows once, see below). The status bar also shows
 **Update to x.y.z**: click it and
 CircleBack downloads the new CircleBack Setup, checks it, closes, updates and starts
 again. Right-click the button for **What's new** or **Later**. With **Download updates
@@ -898,6 +898,14 @@ quietly and installs when you close CircleBack. **Check now** is on the same pag
 in the command palette (**Check for updates**). On Fedora the update is the new RPM,
 installed with dnf after you approve it with your password; CircleBack then offers to
 restart. You can still update by running a newer Setup by hand.
+
+**What's new** shows each new feature as a card: what it is for, a small picture of
+where it is, the button or menu that opens it, and its key. **Show me** points at the
+real button in the window, step by step; click the button itself, or **Next** (Enter).
+Esc goes back to the cards. Features you haven't used yet have a **New** mark in the
+sidebar, on buttons and in the right-click menu, until you use them or two weeks have
+passed. Open the cards again from the **⋯** menu, Settings → **Help and guide** or the
+command palette.
 
 Without Setup, CircleBack also runs straight from the downloaded exe, but Windows only
 offers **Pin to taskbar** for apps in the Start menu. In **Settings → General**, click
