@@ -10618,7 +10618,9 @@ impl App {
                     ui.heading(tr!("Delete permanently?"));
                     ui.add_space(theme::SP_S);
                     if *no_trash {
-                        ui.label(if paths.len() == 1 {
+                        ui.label(if cfg!(windows) {
+                            tr!("The Recycle Bin can't take this: the drive has none, it is turned off, or it is too small.").to_owned()
+                        } else if paths.len() == 1 {
                             trf!("This item can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.")
                         } else {
                             trf!("These items can't be moved to the {TRASH_NAME}: this drive has none, or you can't create one on it.")

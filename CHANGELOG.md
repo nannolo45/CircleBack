@@ -8,6 +8,9 @@ New versions go at the top, under a "## x.y.z" heading.
 - Clean up now shows how far a scan is and about how much time is left, for each of its three steps
 - Clean up skips the recycle bins and snapshots that network storage keeps on its drives, such as #recycle, so files you already deleted there no longer show up as duplicates
 - Clean up reads network drives faster: it asks for several folders and files at once instead of one after the other
+- When some items can't go to the Recycle Bin, CircleBack says how many moved, how many stayed and why. Ctrl+Z now brings back all of those that moved
+- Windows: something too large for the Recycle Bin, or on a drive without one, always stays until you say that it may be deleted for good
+- Windows: CircleBack comes back to the front after the administrator prompt, and says why when Windows still refuses
 
 ## 0.17.47
 - New Clean up page: pick one or more drives and CircleBack looks for duplicates, large files, old downloads, installers, unfinished downloads, old screenshots, JPGs next to raw photos and empty folders. Open it from the sidebar, with Ctrl+5, or by right-clicking a drive

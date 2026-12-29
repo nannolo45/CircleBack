@@ -183,7 +183,7 @@ fn execute(line: &str) -> io::Result<()> {
                 std::fs::remove_file(a)
             }
         }
-        ("trash", Some(a), None) => trash::delete(a).map_err(trash_error),
+        ("trash", Some(a), None) => crate::recycle::one(a),
         ("reboot-delete", Some(a), None) => imp::delete_at_reboot(a),
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown step")),
     }
@@ -207,6 +207,19 @@ fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
 /// "CircleBack"). Empty when none, or when Windows can't tell.
 pub fn in_use_by(path: &Path) -> Vec<String> {
     imp::in_use_by(path)
+}
+
+/// Refused even with administrator rights: say so, and why if it can be told.
+pub fn refused_for_good(e: io::Error) -> io::Error {
+    if !is_denied(&e) {
+        return e;
+    }
+    let why = if imp::folders_are_protected() {
+        tr!("Windows Security protects this folder (Controlled folder access); allow CircleBack there")
+    } else {
+        tr!("Windows refuses this even with administrator permission")
+    };
+    io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
 /// A name to move a running exe aside to, next to it, so a new copy can
@@ -267,7 +280,7 @@ mod imp {
     };
     use windows::Win32::System::Threading::{CreateEventW, GetProcessId, WaitForMultipleObjects};
     use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, IsIconic, SW_HIDE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync};
     use windows::core::{PCWSTR, PWSTR};
 
     fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -355,6 +368,49 @@ mod imp {
         }
     }
 
+    /// The prompt has its own desktop. When it closes, the hidden helper is the
+    /// one Windows puts in front, and CircleBack ends up behind or minimized.
+    fn bring_back(w: HWND) {
+        unsafe {
+            if w.is_invalid() {
+                return;
+            }
+            if IsIconic(w).as_bool() {
+                let _ = ShowWindowAsync(w, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(w);
+        }
+    }
+
+    /// "Controlled folder access" of Windows Security: it keeps programs it
+    /// doesn't know from changing Documents, Pictures and so on, with
+    /// administrator rights or without.
+    pub fn folders_are_protected() -> bool {
+        use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+        [
+            r"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access",
+            r"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access",
+        ]
+        .iter()
+        .any(|key| {
+            let (key, name) = (wide(key), wide("EnableControlledFolderAccess"));
+            let (mut on, mut size) = (0u32, 4u32);
+            let r = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(name.as_ptr()),
+                    RRF_RT_REG_DWORD,
+                    None,
+                    Some((&raw mut on).cast()),
+                    Some(&mut size),
+                )
+            };
+            // 2 and 4 only take notes, 3 is about disk sectors.
+            r.is_ok() && on == 1
+        })
+    }
+
     pub fn start() -> io::Result<Helper> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -389,6 +445,7 @@ mod imp {
             }
         };
         let mut pipe = Pipe { h, ev, process: HANDLE::default() };
+        let back;
 
         // The UAC prompt. ShellExecuteEx returns once it is answered.
         let exe = std::env::current_exe()?;
@@ -409,7 +466,13 @@ mod imp {
         unsafe {
             use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            ShellExecuteExW(&mut info).map_err(win_err)?;
+            let shown = !IsIconic(info.hwnd).as_bool();
+            let asked = ShellExecuteExW(&mut info).map_err(win_err);
+            if asked.is_err() && shown {
+                bring_back(info.hwnd);
+            }
+            asked?;
+            back = shown.then_some(info.hwnd);
         }
         pipe.process = info.hProcess;
         if pipe.process.is_invalid() {
@@ -445,6 +508,9 @@ mod imp {
         if client != unsafe { GetProcessId(pipe.process) } {
             return Err(io::Error::other(tr!("an unexpected program answered on the administrator pipe")));
         }
+        if let Some(w) = back {
+            bring_back(w);
+        }
         let pipe = Arc::new(pipe);
         Ok(Helper {
             reader: BufReader::new(Box::new(End(pipe.clone()))),
@@ -457,6 +523,10 @@ mod imp {
         let (Some(name), Some(parent)) = (args.first(), args.get(1).and_then(|p| p.parse::<u32>().ok())) else { return };
         if !name.starts_with(r"\\.\pipe\circleback-admin-") {
             return;
+        }
+        // The prompt made this process the one in front: hand that back.
+        unsafe {
+            let _ = AllowSetForegroundWindow(parent);
         }
         let Ok(pipe) = std::fs::OpenOptions::new().read(true).write(true).open(name) else { return };
         // Take orders only from the CircleBack that asked for us.
@@ -525,6 +595,10 @@ mod imp {
 
     pub fn delete_at_reboot(_p: &Path) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    pub fn folders_are_protected() -> bool {
+        false
     }
 
     pub fn in_use_by(_path: &Path) -> Vec<String> {

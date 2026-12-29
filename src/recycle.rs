@@ -3,7 +3,7 @@
 //! is: Windows would otherwise delete it for good without a word.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Why something can't go to the Recycle Bin although nothing else is wrong
 /// with it: the drive has none, it is turned off, or the file is too large.
@@ -12,14 +12,29 @@ struct NoBin;
 
 impl std::fmt::Display for NoBin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the {} can't take it", crate::ops::TRASH_NAME)
+        f.write_str(tr!("the Recycle Bin can't take it"))
     }
 }
 
 impl std::error::Error for NoBin {}
 
-pub fn no_bin() -> io::Error {
+#[cfg(windows)]
+fn no_bin() -> io::Error {
     io::Error::other(NoBin)
+}
+
+/// Whether deleting for good is the only way left. On Windows it says so; on
+/// Linux everything but a refusal means that the drive has no usable Trash.
+pub fn can_only_delete(e: &io::Error) -> bool {
+    if cfg!(windows) {
+        e.get_ref().is_some_and(|e| e.is::<NoBin>())
+    } else {
+        !matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy | io::ErrorKind::NotFound)
+    }
+}
+
+pub fn one(p: &Path) -> io::Result<()> {
+    recycle(&[p.to_path_buf()]).pop().unwrap_or(Ok(()))
 }
 
 /// One answer for each of `paths`, in their order.
@@ -47,7 +62,7 @@ mod imp {
     use std::cell::RefCell;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::{Component, Path, Prefix};
+    use std::path::{Component, Prefix};
     use std::rc::Rc;
     use windows::Win32::Foundation::E_ABORT;
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
@@ -204,7 +219,7 @@ mod imp {
                 None if p.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(()),
                 None => match batch(std::slice::from_ref(p)).map(|mut v| v.pop().flatten()) {
                     Ok(Some(r)) => r,
-                    Ok(None) => Err(io::Error::other("Windows gave no reason")),
+                    Ok(None) => Err(io::Error::other(tr!("Windows gave no reason"))),
                     Err(e) => Err(os_error(e)),
                 },
             })
@@ -216,7 +231,6 @@ mod imp {
 mod tests {
     use super::*;
     use std::fs;
-    use std::path::Path;
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap().join(format!("cb-recycle-{name}-{}", std::process::id()));

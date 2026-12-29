@@ -539,8 +539,8 @@ impl<'a> Worker<'a> {
         }
         match &mut self.admin {
             Admin::Granted(h) => h.call(cmd).map_err(|err| match held {
-                Some(p) => explain_in_use(p, err),
-                None => err,
+                Some(p) => elevate::refused_for_good(explain_in_use(p, err)),
+                None => elevate::refused_for_good(err),
             }),
             Admin::Refused(None) => Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -691,36 +691,35 @@ impl<'a> Worker<'a> {
             }
             Op::Trash { paths } => {
                 undo_label = trf!("delete of {}", count(paths.len()));
-                self.update(|p| p.total_items = paths.len() as u64);
+                let total = paths.len();
+                self.update(|p| p.total_items = total as u64);
+                let mut stayed: Vec<(String, std::io::Error)> = Vec::new();
                 for chunk in paths.chunks(32) {
                     if self.checkpoint().is_err() {
                         errors.push(CANCELLED.into());
                         break;
                     }
                     self.update(|p| p.current = fs::display_name(&chunk[0]));
-                    match trash::delete_all(chunk) {
-                        Ok(()) => steps.extend(chunk.iter().cloned().map(UndoStep::Restore)),
-                        // One item can sink the whole batch: try them one by
-                        // one, and keep those that can't be trashed apart.
-                        Err(_) => {
-                            for p in chunk {
-                                match self.guarded(Cmd::Trash(p), || trash::delete(p).map_err(elevate::trash_error)) {
-                                    Ok(()) => steps.push(UndoStep::Restore(p.clone())),
-                                    // Refused or in use: permanent delete wouldn't do better.
-                                    Err(e) if matches!(
-                                        e.kind(),
-                                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
-                                    ) || elevate::is_denied(&e) || is_sharing(&e) =>
-                                    {
-                                        errors.push(format!("{}: {e}", fs::display_name(p)))
-                                    }
-                                    Err(_) if p.symlink_metadata().is_ok() => no_trash.push(p.clone()),
-                                    Err(e) => errors.push(e.to_string()),
-                                }
+                    let (here, missing): (Vec<PathBuf>, Vec<PathBuf>) = chunk.iter().cloned().partition(|p| p.symlink_metadata().is_ok());
+                    let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
+                    stayed.extend(missing.iter().map(|p| (fs::display_name(p), gone())));
+                    for (p, r) in here.iter().zip(crate::recycle::recycle(&here)) {
+                        match r.or_else(|e| self.guarded(Cmd::Trash(p), || Err(e))) {
+                            Ok(()) => steps.push(UndoStep::Restore(p.clone())),
+                            Err(e) if crate::recycle::can_only_delete(&e) && !is_sharing(&e) && p.symlink_metadata().is_ok() => {
+                                no_trash.push(p.clone())
                             }
+                            Err(e) => stayed.push((fs::display_name(p), e)),
                         }
                     }
                     self.update(|p| p.done_items += chunk.len() as u64);
+                }
+                if let [(name, e)] = &stayed[..]
+                    && total == 1
+                {
+                    errors.push(format!("{name}: {e}"));
+                } else if !stayed.is_empty() {
+                    errors.push(trf!("{} of {total} moved. Not moved: {}", steps.len(), by_reason(&stayed)));
                 }
             }
             Op::DeletePermanently { paths } => {
@@ -824,6 +823,7 @@ impl<'a> Worker<'a> {
                 }
             }
         }
+        let moved = steps.len();
         let undo = (undoable && !steps.is_empty()).then(|| UndoEntry {
             label: undo_label,
             steps,
@@ -836,6 +836,9 @@ impl<'a> Worker<'a> {
                 count(no_trash.len())
             };
             let mut message = trf!("{what} can't go to the {TRASH_NAME} on this drive");
+            if errors.is_empty() && moved > 0 {
+                message = trf!("{} moved. {message}", count(moved));
+            }
             if !errors.is_empty() {
                 message.push_str(&trf!("; also: {}", list_errors(&errors)));
             }
@@ -1097,7 +1100,7 @@ impl<'a> Worker<'a> {
             steps.push(UndoStep::MoveBack { now: aside, was: dst.clone() });
             self.replaced_running = true;
         } else {
-            let r = self.guarded(Cmd::Trash(dst), || trash::delete(dst).map_err(elevate::trash_error));
+            let r = self.guarded(Cmd::Trash(dst), || crate::recycle::one(dst));
             if let Err(e) = r {
                 errors.push(trf!("{name}: could not replace: {e}"));
                 return false;
@@ -1447,6 +1450,34 @@ fn remove_original(p: &Path, dir: bool) -> std::io::Result<()> {
 }
 
 /// The errors of a job in one line, the first few of many.
+/// "Access denied: a.txt, b.txt and 9 more; ..."
+fn by_reason(failed: &[(String, std::io::Error)]) -> String {
+    const NAMES: usize = 3;
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for (name, e) in failed {
+        let why = match e.kind() {
+            std::io::ErrorKind::NotFound => tr!("no longer there").to_owned(),
+            _ => e.to_string(),
+        };
+        match groups.iter_mut().find(|g| g.0 == why) {
+            Some(g) => g.1.push(name),
+            None => groups.push((why, vec![name])),
+        }
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse(g.1.len()));
+    let all: Vec<String> = groups
+        .iter()
+        .map(|(why, names)| {
+            let mut s = format!("{} ({why}): {}", count(names.len()), names[..names.len().min(NAMES)].join(", "));
+            if names.len() > NAMES {
+                s.push_str(", …");
+            }
+            s
+        })
+        .collect();
+    list_errors(&all)
+}
+
 fn list_errors(errors: &[String]) -> String {
     const MOST: usize = 5;
     let mut s = errors[..errors.len().min(MOST)].join("; ").replace(CANCELLED, tr!("cancelled"));
@@ -1555,7 +1586,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
             UndoStep::Remove(p) => {
                 tick(self, fs::display_name(p));
                 if p.exists() {
-                    if let Err(e) = self.guarded(Cmd::Trash(p), || trash::delete(p).map_err(elevate::trash_error)) {
+                    if let Err(e) = self.guarded(Cmd::Trash(p), || crate::recycle::one(p)) {
                         errors.push(format!("{}: {e}", p.display()));
                     }
                 }
@@ -2428,6 +2459,14 @@ mod tests {
 #[cfg(test)]
 mod trash_fallback {
     use super::*;
+
+    #[test]
+    fn reasons_are_counted_with_a_few_names() {
+        let e = |k: std::io::ErrorKind| std::io::Error::new(k, "refused");
+        let mut v: Vec<(String, std::io::Error)> = vec![("x.txt".into(), e(std::io::ErrorKind::NotFound))];
+        v.extend((0..5).map(|k| (format!("{k}.zip"), e(std::io::ErrorKind::PermissionDenied))));
+        assert_eq!(by_reason(&v), "5 items (refused): 0.zip, 1.zip, 2.zip, …; 1 item (no longer there): x.txt");
+    }
 
     /// Run by hand as a normal user on a drive without a Trash:
     /// CB_TRASH_TEST=/mnt/vol/sub/f.txt cargo test -- --ignored no_trash

@@ -5001,3 +5001,35 @@ Clean up this drive…
 	de=Dieses Laufwerk aufräumen…
 	ru=Очистить этот диск…
 	it=Fai pulizia su questa unità…
+{} of {total} moved. Not moved: {}
+	de={} von {total} verschoben. Nicht verschoben: {}
+	ru=перемещено {} из {total}. Не перемещено: {}
+	it={} di {total} spostati. Non spostati: {}
+{} moved. {message}
+	de={} verschoben. {message}
+	ru=Перемещено: {}. {message}
+	it={} spostati. {message}
+no longer there
+	de=nicht mehr vorhanden
+	ru=больше нет на месте
+	it=non più presente
+the Recycle Bin can't take it
+	de=der Papierkorb kann es nicht aufnehmen
+	ru=корзина не может это принять
+	it=il Cestino non può accettarlo
+Windows Security protects this folder (Controlled folder access); allow CircleBack there
+	de=Windows-Sicherheit schützt diesen Ordner (Überwachter Ordnerzugriff); lassen Sie CircleBack dort zu
+	ru=папку защищает «Безопасность Windows» (контролируемый доступ к папкам); разрешите там CircleBack
+	it=Sicurezza di Windows protegge questa cartella (Accesso alle cartelle controllato); consenti lì CircleBack
+Windows refuses this even with administrator permission
+	de=Windows verweigert das auch mit Administratorrechten
+	ru=Windows запрещает это даже с правами администратора
+	it=Windows lo rifiuta anche con l'autorizzazione di amministratore
+Windows gave no reason
+	de=Windows nennt keinen Grund
+	ru=Windows не сообщает причину
+	it=Windows non indica il motivo
+The Recycle Bin can't take this: the drive has none, it is turned off, or it is too small.
+	de=Der Papierkorb kann das nicht aufnehmen: Das Laufwerk hat keinen, er ist ausgeschaltet oder zu klein.
+	ru=Корзина не может это принять: на диске её нет, она отключена или слишком мала.
+	it=Il Cestino non può accettarlo: l'unità non ne ha uno, è disattivato o è troppo piccolo.
