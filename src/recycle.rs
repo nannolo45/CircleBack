@@ -1,6 +1,8 @@
 //! Sending things to the Recycle Bin (the Trash on Linux), with an answer for
 //! each of them. Where the Recycle Bin can't take something, it stays where it
-//! is: Windows would otherwise delete it for good without a word.
+//! is: Windows would otherwise delete it for good without a word, and with it
+//! others in the same operation. For a file larger than the whole Recycle Bin,
+//! Windows puts up its own question.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -287,65 +289,5 @@ mod tests {
         assert!(in_bin(&a) && in_bin(&b));
         drop(_open);
         let _ = fs::remove_dir_all(&d);
-    }
-
-    /// Only on a build machine: it changes the settings of the Recycle Bin.
-    #[test]
-    #[ignore]
-    fn probe() {
-        let d = dir("probe");
-        let ps = |s: &str| {
-            let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", s]).output().unwrap();
-            println!("ps {} {}", String::from_utf8_lossy(&o.stdout).trim(), String::from_utf8_lossy(&o.stderr));
-        };
-        for (what, set) in [("toobig", "MaxCapacity -Value 10; Set-ItemProperty $k NukeOnDelete 0"), ("off", "NukeOnDelete -Value 1")] {
-            ps(&format!(
-                "$g=(Get-Volume -DriveLetter C).UniqueId -replace '.*(\\{{.*\\}}).*','$1'; $k=\"HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\$g\"; New-Item $k -Force | Out-Null; Set-ItemProperty $k {set}; (Get-ItemProperty $k).MaxCapacity"
-            ));
-            for t in ["ours", "crate"] {
-                let p = d.join(format!("{t}-{what}.bin"));
-                let small = d.join(format!("{t}-{what}-small.txt"));
-                fs::write(&p, vec![1u8; 60 << 20]).unwrap();
-                fs::write(&small, "x").unwrap();
-                // A process of its own reads the settings afresh.
-                let mut c = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["recycle::tests::one", "--exact", "--ignored", "--nocapture"])
-                    .env("CB_RECYCLE", &p)
-                    .env("CB_RECYCLE_2", &small)
-                    .env("CB_RECYCLE_WAY", t)
-                    .spawn()
-                    .unwrap();
-                let mut ended = false;
-                for _ in 0..20 {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    ended = c.try_wait().unwrap().is_some();
-                    if ended {
-                        break;
-                    }
-                }
-                if !ended {
-                    ps(&format!("Get-Process -Id {} | Select-Object -ExpandProperty MainWindowTitle", c.id()));
-                    let _ = c.kill();
-                }
-                println!(
-                    "{t} {what}: ended={ended} there={} bin={}; small there={} bin={}",
-                    p.exists(),
-                    in_bin(&p),
-                    small.exists(),
-                    in_bin(&small)
-                );
-            }
-        }
-    }
-
-    #[test]
-    #[ignore]
-    fn one() {
-        let l = ["CB_RECYCLE", "CB_RECYCLE_2"].map(|v| PathBuf::from(std::env::var_os(v).unwrap()));
-        if std::env::var("CB_RECYCLE_WAY").unwrap() == "crate" {
-            println!("{:?}", trash::delete_all(&l));
-        } else {
-            println!("{:?}", recycle(&l));
-        }
     }
 }

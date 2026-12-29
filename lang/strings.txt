@@ -5037,3 +5037,7 @@ The Recycle Bin can't take this: the drive has none, it is turned off, or it is 
 	de={summary}: Die ZIP-Datei ist unvollständig, {n} nicht lesbar: {}
 	ru={summary} — ZIP-файл неполный, не удалось прочитать ({n}): {}
 	it={summary}: lo ZIP è incompleto, {n} non leggibili: {}
+The existing item goes to the Recycle Bin. Where there is none, as on network drives, it is deleted.
+	de=Das vorhandene Element kommt in den Papierkorb. Wo es keinen gibt, etwa auf Netzlaufwerken, wird es gelöscht.
+	ru=Имеющийся элемент отправится в корзину. Там, где её нет, например на сетевых дисках, он будет удалён.
+	it=L'elemento esistente va nel Cestino. Dove non c'è, come nelle unità di rete, viene eliminato.

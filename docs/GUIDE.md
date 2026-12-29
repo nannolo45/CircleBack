@@ -594,7 +594,7 @@ with the same size and date are pointed out as probably the same file):
 
 | Key | Choice |
 |---|---|
-| R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back) |
+| R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back; on Windows drives without a Recycle Bin, such as network drives, it is deleted) |
 | K | **Keep both** (the new one becomes "name - Copy") |
 | S | **Skip** |
 | A | Tick **Apply to all**, for every other clash in this job |

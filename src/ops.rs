@@ -927,7 +927,7 @@ impl<'a> Worker<'a> {
                 continue;
             }
             let r = match &s.to {
-                None => trash::delete(&s.src).map_err(elevate::trash_error).map(|()| {
+                None => crate::recycle::one(&s.src).map(|()| {
                     undo.push(UndoStep::Restore(s.src.clone()));
                     self.update(|p| p.done_items += 1);
                 }),
@@ -1114,12 +1114,21 @@ impl<'a> Worker<'a> {
             steps.push(UndoStep::MoveBack { now: aside, was: dst.clone() });
             self.replaced_running = true;
         } else {
-            let r = self.guarded(Cmd::Trash(dst), || crate::recycle::one(dst));
+            let mut r = self.guarded(Cmd::Trash(dst), || crate::recycle::one(dst));
+            let mut kept = true;
+            // A network drive has no Recycle Bin. The new one is all there, and
+            // the user said Replace.
+            if cfg!(windows) && r.as_ref().is_err_and(crate::recycle::can_only_delete) {
+                kept = false;
+                r = self.guarded(Cmd::Remove(dst), || remove_any(dst));
+            }
             if let Err(e) = r {
                 errors.push(trf!("{name}: could not replace: {e}"));
                 return false;
             }
-            steps.push(UndoStep::Restore(dst.clone()));
+            if kept {
+                steps.push(UndoStep::Restore(dst.clone()));
+            }
         }
         let r = self.guarded(Cmd::Rename(&item.target, dst), || std::fs::rename(&item.target, dst));
         if let Err(e) = r {
@@ -1600,7 +1609,10 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
             UndoStep::Remove(p) => {
                 tick(self, fs::display_name(p));
                 if p.exists() {
-                    if let Err(e) = self.guarded(Cmd::Trash(p), || crate::recycle::one(p)) {
+                    if let Err(e) = self.guarded(Cmd::Trash(p), || crate::recycle::one(p))
+                        // An empty folder needs no Recycle Bin.
+                        && std::fs::remove_dir(p).is_err()
+                    {
                         errors.push(format!("{}: {e}", p.display()));
                     }
                 }

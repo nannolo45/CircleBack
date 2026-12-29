@@ -9,7 +9,7 @@ New versions go at the top, under a "## x.y.z" heading.
 - Clean up skips the recycle bins and snapshots that network storage keeps on its drives, such as #recycle, so files you already deleted there no longer show up as duplicates
 - Clean up reads network drives faster: it asks for several folders and files at once instead of one after the other
 - When some items can't go to the Recycle Bin, CircleBack says how many moved, how many stayed and why. Ctrl+Z now brings back all of those that moved
-- Windows: something too large for the Recycle Bin, or on a drive without one, always stays until you say that it may be deleted for good
+- Important fix for Windows: deleting on a network drive, or with the Recycle Bin turned off, removed files for good while CircleBack said they went to the Recycle Bin. Now they stay, and CircleBack asks first. Files on other drives that were deleted together with them are safe too
 - Windows: CircleBack comes back to the front after the administrator prompt, and says why when Windows still refuses
 
 ## 0.17.48
