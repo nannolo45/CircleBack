@@ -4,8 +4,19 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.52
+- Several jobs run at the same time now: while files are being copied, moved or deleted, you can select, delete, rename or copy others. Before, each job waited for the one before it
+- A job that needs the same files as one that is still running waits for it by itself, so nothing gets deleted halfway through a copy
+- Clean up: you can go on ticking and send off the next files while the first ones move to the Recycle Bin. One copy of each duplicate still always stays
+- When a job ends, it no longer moves your selection if you went on to something else, and its result shows at the bottom even while other jobs run
+- The question whether to delete for good no longer takes Enter for a yes when it comes up by itself, and "This file already exists" ignores keys you were still typing
+
 ## 0.17.51
 - Deleting on a drive without a Recycle Bin, such as a network drive, asks right away whether to delete for good. Before, it went through all files first and then started again from zero
+
+## 0.17.50
+- "Show in its folder" on the Clean up page opens the folder in a new tab, with the file selected. So does "Show" on a file you received with Nearby
+- Clean up stays open in its own tab while you look at other tabs, with your list and ticks as you left them
 
 ## 0.17.49
 - Clean up now shows how far a scan is and about how much time is left, for each of its three steps
