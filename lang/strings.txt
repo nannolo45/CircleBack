@@ -5049,3 +5049,7 @@ Over 1 GB
 	de=davon {} durch den Filter ausgeblendet
 	ru=из них скрыто фильтром: {}
 	it={} nascosti dal filtro
+Left alone for now, because another copy is being removed: {}
+	de=Vorerst behalten, weil gerade eine andere Kopie entfernt wird: {}
+	ru=Пока не тронуто, так как удаляется другая копия: {}
+	it=Lasciati stare per ora, perché un'altra copia viene rimossa: {}

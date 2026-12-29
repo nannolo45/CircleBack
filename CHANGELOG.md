@@ -4,9 +4,18 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.54
+- The lists in Clean up have a Filter button (file type, size, date, drive) and a Sort button. The Sort button at the top, Ctrl+Shift+1 to 4 and Ctrl+F work there too, and you can click Folder to sort by folder
+
+## 0.17.53
+- Several jobs run at the same time now: while files are being copied, moved or deleted, you can select, delete, rename or copy others. Before, each job waited for the one before it
+- A job that needs the same files as one that is still running waits for it by itself, so nothing gets deleted halfway through a copy
+- Clean up: you can go on ticking and send off the next files while the first ones move to the Recycle Bin. One copy of each duplicate still always stays
+- When a job ends, it no longer moves your selection if you went on to something else, and its result shows at the bottom even while other jobs run
+- The question whether to delete for good no longer takes Enter for a yes when it comes up by itself, and "This file already exists" ignores keys you were still typing
+
 ## 0.17.51
 - Deleting on a drive without a Recycle Bin, such as a network drive, asks right away whether to delete for good. Before, it went through all files first and then started again from zero
-- The lists in Clean up have a Filter button (file type, size, date, drive) and a Sort button. The Sort button at the top, Ctrl+Shift+1 to 4 and Ctrl+F work there too, and you can click Folder to sort by folder
 
 ## 0.17.50
 - "Show in its folder" on the Clean up page opens the folder in a new tab, with the file selected. So does "Show" on a file you received with Nearby

@@ -10,6 +10,7 @@ mod backdrop;
 mod blur;
 mod volumes;
 mod batch;
+mod claims;
 mod cleanup;
 mod clipboard;
 mod copy;

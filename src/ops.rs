@@ -1,8 +1,9 @@
 //! File operations (copy, move, delete...) on a background thread, with
 //! progress, pause, cancel, conflict questions and undo.
 //!
-//! Jobs run one at a time in submission order. Each job shares a `Progress`
-//! with the UI; when a name already exists at the destination, the worker
+//! Jobs run side by side, each on its own thread. One that touches the same
+//! files as an earlier one (see `claims`) waits for it, and only a few big
+//! transfers run at once. Each job shares a `Progress` with the UI; when a name already exists at the destination, the worker
 //! stops and waits for the user's answer (Replace / Keep both / Skip, with
 //! "apply to all").
 
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::claims::{Claims, Collect};
 use crate::copy;
 use crate::elevate::{self, Cmd};
 use crate::fs;
@@ -89,6 +91,76 @@ impl Op {
             Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
             Op::Undo(u) => trf!("Undoing: {}", u.label),
         }
+    }
+
+    /// Moves a lot of data, so that many at once would only slow each other.
+    fn heavy(&self) -> bool {
+        matches!(self, Op::Copy { .. } | Op::Move { .. } | Op::Compress { .. } | Op::Extract { .. })
+    }
+
+    /// Everything this touches. Looks at the disk.
+    fn claims(&self) -> Claims {
+        let mut c = Collect::default();
+        match self {
+            Op::Copy { sources, dest_dir } | Op::Move { sources, dest_dir } => {
+                for s in sources {
+                    if matches!(self, Op::Move { .. }) {
+                        c.takes(s);
+                    }
+                    c.reads(s);
+                    if let Some(n) = s.file_name() {
+                        c.makes(&dest_dir.join(n));
+                    }
+                }
+            }
+            Op::Trash { paths } | Op::DeletePermanently { paths } => paths.iter().for_each(|p| c.takes(p)),
+            Op::Rename { from, to } => {
+                c.takes(from);
+                c.makes(to);
+            }
+            Op::RenameMany { pairs } => {
+                for (from, to) in pairs {
+                    c.takes(from);
+                    c.makes(to);
+                }
+            }
+            Op::NewFolder { path } | Op::NewFile { path } => c.makes(path),
+            Op::Compress { sources, dest } => {
+                sources.iter().for_each(|s| c.reads(s));
+                c.makes(dest);
+            }
+            Op::Extract { archive, parent, here } => {
+                c.reads(archive);
+                crate::archive::parts(archive).iter().for_each(|p| c.reads(p));
+                if *here {
+                    c.fills(parent);
+                } else {
+                    let stem = crate::archive::stem(archive);
+                    c.makes(&parent.join(if stem.is_empty() { tr!("Extracted").to_owned() } else { stem }));
+                }
+            }
+            Op::Organize { steps, .. } => {
+                for s in steps {
+                    c.takes(&s.src);
+                    if let (Some(to), Some(n)) = (&s.to, s.src.file_name()) {
+                        c.makes(&to.join(n));
+                    }
+                }
+            }
+            Op::Undo(u) => {
+                for s in &u.steps {
+                    match s {
+                        UndoStep::MoveBack { now, was } => {
+                            c.takes(now);
+                            c.makes(was);
+                        }
+                        UndoStep::Remove(p) | UndoStep::RemoveEmptyDir(p) => c.takes(p),
+                        UndoStep::Restore(p) => c.makes(p),
+                    }
+                }
+            }
+        }
+        c.done()
     }
 }
 
@@ -189,18 +261,106 @@ impl Job {
     }
 }
 
-/// Hands jobs to the worker, from any thread. The jobs show up in the
-/// operations panel at the next [`Ops::poll`].
+/// How many big transfers run at once. One that is paused or waits for an
+/// answer doesn't count.
+const MOST_HEAVY: usize = 3;
+
+/// A job that runs or waits.
+struct Slot {
+    id: u64,
+    heavy: bool,
+    ctrl: Arc<Ctrl>,
+    /// None: still being found out.
+    claims: Option<Arc<Claims>>,
+    /// Waits only for its turn among the big ones.
+    ready: bool,
+    running: bool,
+}
+
+#[derive(Default)]
+struct Queue {
+    /// Oldest first.
+    slots: Mutex<Vec<Slot>>,
+    cv: Condvar,
+}
+
+impl Queue {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Slot>> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Wait until `done` is true of the jobs; false when `ctrl` was cancelled.
+    /// Looks again now and then, as pausing and cancelling wake nobody here.
+    fn wait(&self, ctrl: &Ctrl, mut done: impl FnMut(&mut Vec<Slot>) -> bool) -> bool {
+        let mut slots = self.lock();
+        loop {
+            if ctrl.cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            if done(&mut slots) {
+                return true;
+            }
+            slots = self.cv.wait_timeout(slots, Duration::from_millis(100)).map(|r| r.0).unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+
+    /// Wait until job `id` may start. It only ever waits for earlier jobs, so
+    /// no two can wait for each other. False when it was cancelled.
+    fn turn(&self, id: u64, op: &Op, ctrl: &Ctrl) -> bool {
+        let mine = Arc::new(op.claims());
+        if let Some(s) = self.lock().iter_mut().find(|s| s.id == id) {
+            s.claims = Some(mine.clone());
+        }
+        self.cv.notify_all();
+        let mut before: Vec<(u64, Arc<Claims>)> = Vec::new();
+        let known = self.wait(ctrl, |slots| {
+            let earlier = || slots.iter().take_while(|s| s.id != id);
+            let all = earlier().all(|s| s.claims.is_some());
+            if all {
+                before = earlier().filter_map(|s| Some((s.id, s.claims.clone()?))).collect();
+            }
+            all
+        });
+        // Not under the lock: it can take a moment for very many files.
+        before.retain(|(_, c)| c.conflict(&mine));
+        known
+            && self.wait(ctrl, |slots| {
+                if slots.iter().any(|s| before.iter().any(|b| b.0 == s.id)) {
+                    return false;
+                }
+                let Some(k) = slots.iter().position(|s| s.id == id) else { return true };
+                slots[k].ready = true;
+                let idle = |c: &Ctrl| c.paused.load(Ordering::Relaxed) || c.progress.lock().is_ok_and(|p| p.conflict.is_some());
+                let ahead = slots[..k].iter().filter(|s| s.heavy && s.ready && !s.running).count();
+                let busy = slots.iter().filter(|s| s.heavy && s.running && !idle(&s.ctrl)).count();
+                if slots[k].heavy && busy + ahead >= MOST_HEAVY {
+                    return false;
+                }
+                slots[k].running = true;
+                true
+            })
+    }
+
+    fn leave(&self, id: u64) {
+        self.lock().retain(|s| s.id != id);
+        self.cv.notify_all();
+    }
+}
+
+/// Starts jobs, from any thread. The jobs show up in the operations panel at
+/// the next [`Ops::poll`].
 #[derive(Clone)]
 pub struct Submitter {
-    tx: Sender<(u64, Op, Arc<Ctrl>)>,
+    ctx: egui::Context,
+    queue: Arc<Queue>,
     jobs: Sender<Job>,
+    results: Sender<(u64, OpResult)>,
     next_id: Arc<AtomicU64>,
 }
 
 impl Submitter {
-    pub fn submit(&self, op: Op) {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+    /// Returns the number of the job.
+    pub fn submit(&self, op: Op) -> u64 {
         let ctrl = Arc::new(Ctrl {
             paused: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
@@ -209,8 +369,50 @@ impl Submitter {
             progress: Mutex::new(Progress::default()),
             last_repaint: AtomicU64::new(0),
         });
-        let _ = self.jobs.send(Job { id, title: op.describe(), ctrl: ctrl.clone() });
-        let _ = self.tx.send((id, op, ctrl));
+        let summary = op.describe();
+        let id = {
+            // Under the lock, so that the jobs stand in the order of their numbers.
+            let mut slots = self.queue.lock();
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            slots.push(Slot { id, heavy: op.heavy(), ctrl: ctrl.clone(), claims: None, ready: false, running: false });
+            let _ = self.jobs.send(Job { id, title: summary.clone(), ctrl: ctrl.clone() });
+            id
+        };
+        let me = self.clone();
+        let started = std::thread::Builder::new().name("file-ops".into()).spawn(move || {
+            let res = if me.queue.turn(id, &op, &ctrl) {
+                let mut w = Worker {
+                    ctrl: &ctrl,
+                    ctx: &me.ctx,
+                    admin: Admin::NotAsked,
+                    replaced_running: false,
+                };
+                if let Ok(mut p) = ctrl.progress.lock() {
+                    p.started = Some(Instant::now());
+                }
+                me.ctx.request_repaint();
+                w.run(op)
+            } else {
+                OpResult::plain(trf!("{}: cancelled", op.describe()), false)
+            };
+            me.finish(id, res);
+        });
+        if let Err(e) = started {
+            self.finish(id, OpResult::plain(trf!("{summary} failed: {}", e), true));
+        }
+        id
+    }
+
+    fn finish(&self, id: u64, r: OpResult) {
+        self.queue.leave(id);
+        let _ = self.results.send((id, r));
+        self.ctx.request_repaint();
+    }
+}
+
+impl OpResult {
+    fn plain(message: String, is_error: bool) -> Self {
+        Self { message, is_error, select: None, undo: None, no_trash: Vec::new(), auto: false }
     }
 }
 
@@ -220,52 +422,17 @@ pub struct Ops {
     rx: Receiver<(u64, OpResult)>,
     /// Running and waiting jobs, oldest first.
     pub jobs: Vec<Job>,
-    /// Short description of the running job (for the status bar).
-    pub running: Option<String>,
 }
 
 impl Ops {
     pub fn new(ctx: egui::Context) -> Self {
-        let (tx, op_rx) = unbounded::<(u64, Op, Arc<Ctrl>)>();
-        let (res_tx, rx) = unbounded::<(u64, OpResult)>();
-        std::thread::Builder::new()
-            .name("file-ops".into())
-            .spawn(move || {
-                for (id, op, ctrl) in op_rx {
-                    let res = if ctrl.cancel.load(Ordering::Relaxed) {
-                        OpResult {
-                            message: trf!("{}: cancelled", op.describe()),
-                            is_error: false,
-                            select: None,
-                            undo: None,
-                            no_trash: Vec::new(),
-                            auto: false,
-                        }
-                    } else {
-                        let mut w = Worker {
-                            ctrl: &ctrl,
-                            ctx: &ctx,
-                            admin: Admin::NotAsked,
-                            replaced_running: false,
-                        };
-                        if let Ok(mut p) = ctrl.progress.lock() {
-                            p.started = Some(Instant::now());
-                        }
-                        ctx.request_repaint();
-                        w.run(op)
-                    };
-                    let _ = res_tx.send((id, res));
-                    ctx.request_repaint();
-                }
-            })
-            .expect("spawn ops thread");
-        let (jobs_tx, submitted) = unbounded();
+        let (results, rx) = unbounded();
+        let (jobs, submitted) = unbounded();
         Self {
-            submitter: Submitter { tx, jobs: jobs_tx, next_id: Arc::new(AtomicU64::new(1)) },
+            submitter: Submitter { ctx, queue: Arc::default(), jobs, results, next_id: Arc::new(AtomicU64::new(1)) },
             submitted,
             rx,
             jobs: Vec::new(),
-            running: None,
         }
     }
 
@@ -273,23 +440,29 @@ impl Ops {
         self.submitter.clone()
     }
 
-    pub fn submit(&mut self, op: Op) {
-        self.submitter.submit(op);
+    pub fn submit(&mut self, op: Op) -> u64 {
+        let id = self.submitter.submit(op);
         self.take_submitted();
+        id
+    }
+
+    /// Whether this job runs or waits.
+    pub fn active(&self, id: u64) -> bool {
+        self.jobs.iter().any(|j| j.id == id)
     }
 
     fn take_submitted(&mut self) {
         self.jobs.extend(self.submitted.try_iter());
-        self.running = self.jobs.first().map(|j| j.title.clone());
     }
 
-    pub fn poll(&mut self) -> Vec<OpResult> {
+    /// The jobs that ended, by number.
+    pub fn poll(&mut self) -> Vec<(u64, OpResult)> {
         let mut out = Vec::new();
         while let Ok((id, r)) = self.rx.try_recv() {
             // A job is announced before it starts, so it is in the list by now.
             self.take_submitted();
             self.jobs.retain(|j| j.id != id);
-            out.push(r);
+            out.push((id, r));
         }
         self.take_submitted();
         out
@@ -330,12 +503,16 @@ impl Ops {
         }
     }
 
-    /// The first job waiting for a conflict answer.
-    pub fn pending_conflict(&self) -> Option<(u64, Conflict)> {
-        self.jobs
-            .iter()
-            .find_map(|j| j.progress().conflict.map(|c| (j.id, c)))
+    /// The questions of all jobs that wait for an answer.
+    pub fn conflicts(&self) -> impl Iterator<Item = (u64, Conflict)> + '_ {
+        self.jobs.iter().filter_map(|j| j.progress().conflict.map(|c| (j.id, c)))
     }
+}
+
+/// A number for the names of work files, as several jobs can be in one folder.
+fn serial() -> u64 {
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
 }
 
 const CANCELLED: &str = "cancelled";
@@ -531,6 +708,9 @@ impl<'a> Worker<'a> {
             let before = self.ctrl.progress.lock().map(|p| p.current.clone()).unwrap_or_default();
             self.update(|p| p.current = tr!("Waiting for administrator permission\u{2026}").into());
             self.ctx.request_repaint();
+            // One question at a time, also when several jobs are refused.
+            static ASKING: Mutex<()> = Mutex::new(());
+            let _one = ASKING.lock();
             self.admin = match elevate::Helper::start() {
                 Ok(h) => Admin::Granted(h),
                 Err(err) if elevate::is_declined(&err) => Admin::Refused(None),
@@ -565,7 +745,7 @@ impl<'a> Worker<'a> {
             p.current = fs::display_name(archive);
         });
         std::fs::create_dir_all(parent)?;
-        let work = fs::unique_dest(parent, &format!(".circleback-extract-{}", std::process::id()));
+        let work = fs::unique_dest(parent, &format!(".circleback-extract-{}-{}", std::process::id(), serial()));
         std::fs::create_dir(&work)?;
         let mut last = Instant::now();
         let r = crate::archive::extract(archive, &work, &mut |name, done| {
@@ -1445,9 +1625,8 @@ struct Part {
 
 /// A name in `dir` for something that isn't complete yet.
 fn work_name(dir: &Path) -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
     loop {
-        let p = dir.join(format!(".cb-copy-{}-{}.part", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let p = dir.join(format!(".cb-copy-{}-{}.part", std::process::id(), serial()));
         if std::fs::symlink_metadata(&p).is_err() {
             return p;
         }
@@ -1543,7 +1722,7 @@ fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
             return Err(trf!("{} already exists", to.display()));
         }
     }
-    let stamp = std::process::id();
+    let stamp = format!("{}-{}", std::process::id(), serial());
     let mut temps = Vec::new();
     for (k, (from, to)) in pairs.iter().enumerate() {
         if from == to {
@@ -1813,7 +1992,7 @@ impl Worker<'_> {
             p.total_items = items.len() as u64;
             p.total_bytes = total;
         });
-        let part = fs::unique_dest(parent, &format!(".circleback-zip-{}.part", std::process::id()));
+        let part = fs::unique_dest(parent, &format!(".circleback-zip-{}-{}.part", std::process::id(), serial()));
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
         let report = self.report();
         // The item that is being written, and the bytes of those before it.
@@ -2551,5 +2730,166 @@ mod trash_fallback {
         println!("message: {}", r.message);
         assert_eq!(r.no_trash, vec![p]);
         assert!(!r.is_error);
+    }
+}
+
+#[cfg(test)]
+mod side_by_side {
+    use super::*;
+
+    struct Run {
+        ops: Ops,
+        dir: PathBuf,
+        ended: Vec<(u64, OpResult)>,
+    }
+
+    impl Run {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cb-side-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for d in ["from", "to", "more"] {
+                std::fs::create_dir_all(dir.join(d)).unwrap();
+            }
+            Run { ops: Ops::new(egui::Context::default()), dir, ended: Vec::new() }
+        }
+
+        fn file(&self, p: &str, text: &str) -> PathBuf {
+            let p = self.dir.join(p);
+            std::fs::write(&p, text).unwrap();
+            p
+        }
+
+        /// A copy that stops half-way, at the question about a name that is taken.
+        fn stuck(&mut self, name: &str) -> u64 {
+            let src = self.file(&format!("from/{name}"), "new");
+            self.file(&format!("to/{name}"), "old");
+            let id = self.ops.submit(Op::Copy { sources: vec![src], dest_dir: self.dir.join("to") });
+            for _ in 0..1000 {
+                if self.ops.conflicts().any(|c| c.0 == id) {
+                    return id;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("no question");
+        }
+
+        fn is_over(&mut self, id: u64, within: Duration) -> bool {
+            let end = Instant::now() + within;
+            loop {
+                self.ended.extend(self.ops.poll());
+                if self.ended.iter().any(|e| e.0 == id) {
+                    return true;
+                }
+                if Instant::now() > end {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        #[track_caller]
+        fn ends_well(&mut self, id: u64) {
+            assert!(self.is_over(id, Duration::from_secs(20)), "still there");
+            let r = &self.ended.iter().find(|e| e.0 == id).unwrap().1;
+            assert!(!r.is_error, "{}", r.message);
+        }
+
+        #[track_caller]
+        fn waits(&mut self, id: u64) {
+            assert!(!self.is_over(id, Duration::from_millis(400)), "did not wait");
+        }
+    }
+
+    impl Drop for Run {
+        fn drop(&mut self) {
+            self.ops.cancel_all();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn other_files_can_go_while_a_copy_runs() {
+        let mut r = Run::new("free");
+        let copy = r.stuck("film.mkv");
+        let (a, b) = (r.file("to/a.txt", "a"), r.file("from/b.txt", "b"));
+        let one = r.ops.submit(Op::DeletePermanently { paths: vec![a.clone()] });
+        let two = r.ops.submit(Op::DeletePermanently { paths: vec![b.clone()] });
+        let new = r.ops.submit(Op::NewFolder { path: r.dir.join("to/new") });
+        for id in [one, two, new] {
+            r.ends_well(id);
+        }
+        assert!(!a.exists() && !b.exists() && r.dir.join("to/new").is_dir());
+        assert!(r.ops.active(copy));
+        r.ops.answer(copy, Choice::KeepBoth, false);
+        r.ends_well(copy);
+        assert_eq!(std::fs::read_to_string(r.dir.join("to/film - Copy.mkv")).unwrap(), "new");
+    }
+
+    #[test]
+    fn what_touches_the_same_files_waits_in_order() {
+        let mut r = Run::new("wait");
+        let copy = r.stuck("film.mkv");
+        // The original, the folder it goes to, and what waits for those.
+        let original = r.ops.submit(Op::DeletePermanently { paths: vec![r.dir.join("from/film.mkv")] });
+        let folder = r.ops.submit(Op::Rename { from: r.dir.join("to"), to: r.dir.join("done") });
+        let later = r.ops.submit(Op::NewFile { path: r.dir.join("done/x.txt") });
+        for id in [original, folder, later] {
+            r.waits(id);
+        }
+        assert!(r.dir.join("from/film.mkv").exists() && r.dir.join("to").exists());
+        // One that waits can be cancelled at once.
+        let cancelled = r.ops.submit(Op::DeletePermanently { paths: vec![r.dir.join("to")] });
+        r.ops.cancel(cancelled);
+        r.ends_well(cancelled);
+        r.ops.answer(copy, Choice::KeepBoth, false);
+        for id in [copy, original, folder, later] {
+            r.ends_well(id);
+        }
+        assert!(!r.dir.join("from/film.mkv").exists());
+        assert_eq!(std::fs::read_to_string(r.dir.join("done/film - Copy.mkv")).unwrap(), "new");
+        assert!(r.dir.join("done/x.txt").exists());
+    }
+
+    #[test]
+    fn questions_and_pauses_hold_up_no_other_copy() {
+        let mut r = Run::new("many");
+        let stuck: Vec<u64> = (0..MOST_HEAVY + 1).map(|i| r.stuck(&format!("{i}.bin"))).collect();
+        assert_eq!(r.ops.conflicts().count(), stuck.len());
+        let src = r.file("more/x.bin", "x");
+        let id = r.ops.submit(Op::Copy { sources: vec![src], dest_dir: r.dir.join("to") });
+        r.ends_well(id);
+    }
+
+    /// Many small jobs at once, all into and out of the same folders.
+    #[test]
+    fn nothing_is_lost_in_a_crowd() {
+        let mut r = Run::new("crowd");
+        let mut ids = Vec::new();
+        for i in 0..60 {
+            let p = r.file(&format!("from/{i}.txt"), &i.to_string());
+            let same = r.dir.join(format!("more/{i}"));
+            std::fs::create_dir(&same).unwrap();
+            std::fs::write(same.join("same.txt"), i.to_string()).unwrap();
+            ids.push(r.ops.submit(Op::Copy { sources: vec![p.clone()], dest_dir: r.dir.join("to") }));
+            ids.push(r.ops.submit(Op::Trash { paths: vec![p] }));
+            ids.push(r.ops.submit(Op::Compress { sources: vec![same], dest: r.dir.join("to/all.zip") }));
+        }
+        for id in ids {
+            r.ends_well(id);
+        }
+        for i in 0..60 {
+            assert_eq!(std::fs::read_to_string(r.dir.join(format!("to/{i}.txt"))).unwrap(), i.to_string());
+            assert!(!r.dir.join(format!("from/{i}.txt")).exists());
+        }
+        let names: Vec<_> = std::fs::read_dir(r.dir.join("to")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 120, "{names:?}");
+        // All of it comes back.
+        let undo: Vec<UndoEntry> = r.ended.drain(..).filter_map(|e| e.1.undo).filter(|u| matches!(u.steps[..], [UndoStep::Restore(_)])).collect();
+        assert_eq!(undo.len(), 60);
+        let ids: Vec<u64> = undo.into_iter().map(|u| r.ops.submit(Op::Undo(u))).collect();
+        for id in ids {
+            r.ends_well(id);
+        }
+        assert_eq!(std::fs::read_to_string(r.dir.join("from/59.txt")).unwrap(), "59");
     }
 }
