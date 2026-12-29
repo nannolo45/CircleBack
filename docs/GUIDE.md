@@ -227,6 +227,23 @@ cards appear and disappear by themselves.
 
 ![The Drives page](img/32-drives.png)
 
+**Health** on a card asks the disk how it is doing (also: right-click a drive > **Check
+disk health…**, here or in the sidebar, or type "health" after Ctrl+K). The answer is
+*Good*, *Keep an eye on it* or *Failing*, with the reasons and what to do, and what the
+disk knows about itself: its temperature, damaged spots, how much of its rated life is
+used, how long it has been running. CircleBack only reads this; nothing on the disk is
+changed.
+
+![Disk health](img/34-disk-health.png)
+
+- On Windows, some disks, mostly external ones, answer only to an administrator. The
+  window then offers **Check as administrator**.
+- USB sticks and memory cards usually don't tell their health, and network drives can't
+  be asked.
+- On Linux this needs the udisks2 service, which GNOME brings along.
+- "Good" means the disk reports no problems. A disk can still fail without warning, so
+  a backup is always a good idea.
+
 Double-click a card or press **Enter** to open the drive; the arrows move between
 cards, and typing filters them. Drop files on a card to put them on that drive. The
 layout buttons (Ctrl+1, 2, 3) show the drives as a plain list instead; **Ctrl+4**

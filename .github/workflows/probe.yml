@@ -1,0 +1,14 @@
+name: probe
+# Temporary: what keeps Windows from moving a folder. Removed again before merging.
+on:
+  push:
+    branches: [claude/project-thread-3frq0w]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test recycle::tests::probe_open_inside -- --exact --ignored --nocapture

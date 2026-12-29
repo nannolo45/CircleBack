@@ -433,4 +433,50 @@ mod tests {
         drop(_open);
         let _ = fs::remove_dir_all(&d);
     }
+
+    /// What keeps a folder from going.
+    #[test]
+    #[ignore]
+    fn probe_open_inside() {
+        use notify::Watcher;
+        let base = dir("inside");
+        let make = |n: &str| {
+            let p = base.join(n);
+            fs::create_dir_all(p.join("sub/deep")).unwrap();
+            fs::write(p.join("sub/a.txt"), "x").unwrap();
+            p
+        };
+        for how in ["free", "watch itself", "watch parent", "watch sub", "watch deep", "file open", "cwd"] {
+            let p = make(&format!("r-{how}"));
+            let q = make(&format!("n-{how}"));
+            let mut w = notify::recommended_watcher(|_| {}).unwrap();
+            let mut open = Vec::new();
+            let mut kids = Vec::new();
+            for d in [&p, &q] {
+                let t = match how {
+                    "watch itself" => Some(d.clone()),
+                    "watch parent" => Some(base.clone()),
+                    "watch sub" => Some(d.join("sub")),
+                    "watch deep" => Some(d.join("sub/deep")),
+                    _ => None,
+                };
+                if let Some(t) = t {
+                    let _ = w.watch(&t, notify::RecursiveMode::NonRecursive);
+                }
+                if how == "file open" {
+                    open.push(fs::File::open(d.join("sub/a.txt")).unwrap());
+                }
+                if how == "cwd" {
+                    kids.push(std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).current_dir(d.join("sub")).spawn().unwrap());
+                }
+            }
+            let r = recycle(std::slice::from_ref(&p));
+            let n = fs::rename(&q, base.join(format!("moved-{how}")));
+            println!("{how}: recycle {r:?} there={} bin={}; rename {n:?}", p.exists(), in_bin(&p));
+            drop(w);
+            for mut k in kids {
+                let _ = k.kill();
+            }
+        }
+    }
 }
