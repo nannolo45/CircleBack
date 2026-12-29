@@ -854,6 +854,8 @@ enum Action {
     PauseOp(u64, bool),
     CancelOp(u64),
     CancelAllOps,
+    /// Stop the comparison before a removal, or the Clean up scan (None).
+    CleanupStop(Option<u64>),
     AnswerConflict(u64, crate::ops::Choice, bool),
     /// Bring back a conflict question put off with "Later".
     ShowConflict,
@@ -3241,7 +3243,11 @@ impl App {
             }
             Action::PauseOp(id, p) => self.ops.set_paused(id, p),
             Action::CancelOp(id) => self.ops.cancel(id),
-            Action::CancelAllOps => self.ops.cancel_all(),
+            Action::CancelAllOps => {
+                self.ops.cancel_all();
+                self.cleanup_stop_checks();
+            }
+            Action::CleanupStop(id) => self.cleanup_stop_work(id),
             Action::AnswerConflict(id, c, all) => {
                 self.conflict_later.retain(|l| l.0 != id);
                 self.ops.answer(id, c, all);
@@ -7601,7 +7607,7 @@ impl App {
     }
 
     /// Copy/move progress with pause and cancel, and the conflict question.
-    fn ops_panel(&mut self, ui: &mut Ui) {
+    fn ops_panel(&mut self, ui: &mut Ui, work: Vec<cleanup_ui::Work>) {
         let pal = self.pal;
         let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
         let mut acts = Vec::new();
@@ -7622,6 +7628,35 @@ impl App {
                 }
             });
         });
+        for (k, w) in work.into_iter().enumerate() {
+            if k > 0 {
+                ui.add_space(2.0);
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.allocate_ui_with_layout(vec2(230.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(230.0);
+                    let t = w.title.clone();
+                    ui.add(egui::Label::new(small(w.title, pal.text)).truncate()).on_hover_text(t);
+                });
+                let text = w.part.map_or(tr!("Counting…").to_owned(), |p| format!("{:.0}%", p * 100.0));
+                let width = (ui.available_width() - 250.0).max(80.0);
+                labeled_bar(ui, &pal, w.part.unwrap_or(0.0), &text, width, pal.accent);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(a) = w.stop {
+                        let r = mini_button(ui, tr!("Stop"));
+                        regs.push((r.rect, a.clone()));
+                        if r.clicked() {
+                            acts.push(a);
+                        }
+                    }
+                    ui.label(small(w.info, pal.muted));
+                });
+            });
+            if !w.current.is_empty() {
+                ui.add(egui::Label::new(small(w.current, pal.muted)).truncate());
+            }
+        }
         // Those that run come before those that wait.
         let mut jobs: Vec<_> = self.ops.jobs.iter().map(|j| (j, j.progress())).collect();
         jobs.sort_by_key(|(_, p)| p.started.is_none());
@@ -12343,11 +12378,12 @@ impl eframe::App for App {
         } else {
             self.term_rect = None;
         }
-        if !self.ops.jobs.is_empty() {
+        let work = self.cleanup_work();
+        if !self.ops.jobs.is_empty() || !work.is_empty() {
             egui::Panel::bottom("ops")
                 .frame(bar(pal.chrome, 12, 6))
                 .show_separator_line(seps)
-                .show(ui, |ui| self.ops_panel(ui));
+                .show(ui, |ui| self.ops_panel(ui, work));
         }
         if self.nearby_panel_shown() {
             egui::Panel::bottom("nearby")

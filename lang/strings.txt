@@ -4865,10 +4865,18 @@ Not the same after all, so left alone: {}
 	de=Doch nicht gleich, daher nicht angetastet: {}
 	ru=Всё же не одинаковы и не тронуты: {}
 	it=In realtà non uguali, quindi lasciati stare: {}
-Comparing in full before removing: {}
-	de=Vollständiger Vergleich vor dem Entfernen: {}
-	ru=Полное сравнение перед удалением: {}
-	it=Confronto completo prima di rimuovere: {}
+Comparing before removing: {}
+	de=Vergleich vor dem Entfernen: {}
+	ru=Сравнение перед удалением: {}
+	it=Confronto prima di rimuovere: {}
+Deleting for good: {}
+	de=Endgültig löschen: {}
+	ru=Удаление навсегда: {}
+	it=Eliminazione definitiva: {}
+Clean up scan, step {step} of 3
+	de=Aufräumen: Suche, Schritt {step} von 3
+	ru=Очистка: сканирование, шаг {step} из 3
+	it=Pulizia: scansione, passo {step} di 3
 Files of 100 MB or more
 	de=Dateien ab 100 MB
 	ru=Файлы от 100 МБ
