@@ -1,6 +1,6 @@
 [package]
 name = "circleback"
-version = "0.17.58"
+version = "0.17.59"
 description = "A fast, lightweight file manager for Windows and Linux with Miller columns"
 edition = "2024"
 
@@ -71,6 +71,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_Security",
     "Win32_NetworkManagement_NetManagement",
+    "Win32_NetworkManagement_WNet",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",

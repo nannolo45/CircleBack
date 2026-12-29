@@ -4817,6 +4817,22 @@ Stopped, so nothing was removed. What was compared so far is remembered
 	de=Angehalten, es wurde nichts entfernt. Was schon verglichen wurde, bleibt gemerkt
 	ru=Остановлено, ничего не удалено. Уже сравнённое запомнено
 	it=Interrotto, non è stato rimosso nulla. Quanto già confrontato viene ricordato
+Left alone, because it is the file that stays, reached by another path: {}
+	de=Nicht angetastet, weil es die Datei ist, die bleibt, nur über einen anderen Pfad: {}
+	ru=Не тронуты, потому что это остающийся файл, но по другому пути: {}
+	it=Lasciati stare, perché sono il file che resta, raggiunto da un altro percorso: {}
+The log is on the clipboard: paste it where you need it
+	de=Das Protokoll ist in der Zwischenablage: Fügen Sie es ein, wo Sie es brauchen
+	ru=Журнал в буфере обмена: вставьте его куда нужно
+	it=Il registro è negli appunti: incollalo dove ti serve
+Copy log
+	de=Protokoll kopieren
+	ru=Копировать журнал
+	it=Copia registro
+What was found, how, and which copy stays, as text to paste somewhere
+	de=Was gefunden wurde, wie und welche Kopie bleibt, als Text zum Einfügen
+	ru=Что найдено, как и какая копия остаётся, в виде текста для вставки
+	it=Cosa è stato trovato, come e quale copia resta, come testo da incollare
 Not the same after all, so left alone: {}
 	de=Doch nicht gleich, daher nicht angetastet: {}
 	ru=Всё же не одинаковы и не тронуты: {}

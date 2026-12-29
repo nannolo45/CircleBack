@@ -286,6 +286,10 @@ order (a click on a column title does too). The search box takes the same words 
 everywhere: `rome type:image size:>10MB`. Ticked files that a filter hides are still
 moved; the line at the bottom says how many there are.
 
+**Copy log** puts a text on the clipboard that says what was found, how duplicates were
+matched and which copy stays, for a second opinion before you remove anything. It holds
+the names of your files, so mind where you paste it.
+
 In a list, **Up / Down** move, **Space** ticks, **Shift+arrows** tick several, **Ctrl+A**
 ticks all, **Enter** shows the file full screen, **Delete** moves the ticked ones, and
 **Esc** goes back. Right-click a file and choose **Show in its folder** to see it there
