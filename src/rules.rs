@@ -1092,7 +1092,7 @@ mod tests {
         let mut wait = |secs: u64| {
             let end = Instant::now() + Duration::from_secs(secs);
             while Instant::now() < end {
-                if let Some(r) = ops.poll().pop() {
+                if let Some((_, r)) = ops.poll().pop() {
                     return Some(r);
                 }
                 std::thread::sleep(Duration::from_millis(50));
