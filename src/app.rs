@@ -37,6 +37,7 @@ mod rules_ui;
 mod nearby_ui;
 mod search_list_ui;
 mod drives_ui;
+mod bin_ui;
 mod cleanup_ui;
 mod results_ui;
 use results_ui::{Picked, ResultCols, outermost, result_row, result_titles};
@@ -382,6 +383,12 @@ struct Persisted {
     buttons_left: bool,
     /// Double-click or Enter on a program runs it without asking.
     run_without_asking: bool,
+    /// CircleBack's own bin on drives without a Recycle Bin.
+    bin_off: bool,
+    /// Days until what is in there goes for good (0: never).
+    bin_days: u32,
+    /// Network folders without a drive letter that have such a bin.
+    bin_shares: Vec<PathBuf>,
     language: LangChoice,
     /// Searches open in a tab of their own.
     search_new_tab: bool,
@@ -428,6 +435,9 @@ impl Default for Persisted {
             custom_titlebar: true,
             buttons_left: false,
             run_without_asking: false,
+            bin_off: false,
+            bin_days: 0,
+            bin_shares: Vec::new(),
             language: LangChoice::System,
             search_new_tab: true,
             recent_dirs: Vec::new(),
@@ -627,6 +637,8 @@ enum Dialog {
     Extract(Box<extract_ui::ExtractDlg>),
     /// How the disk behind this drive is doing.
     Health(PathBuf),
+    /// What was deleted on drives without a Recycle Bin.
+    Bin,
     /// What the folder rules are about to do.
     SortByRules(Box<rules_ui::SortDlg>),
 }
@@ -894,6 +906,7 @@ enum Action {
     Cleanup(Option<PathBuf>),
     /// How the disk behind a drive is doing; without one, the drive in front.
     DiskHealth(Option<PathBuf>),
+    OpenBin,
     /// Go to a file's folder with it selected.
     ShowFile(PathBuf),
     NewTextFile(PathBuf),
@@ -1095,6 +1108,7 @@ pub struct App {
     counts: Counts,
     drives: Drives,
     health: crate::health::Health,
+    bins: bin_ui::Bins,
     /// MEGA, OneDrive, Dropbox, ... (found in the background at startup).
     cloud: std::sync::Arc<std::sync::Mutex<Vec<crate::places::Place>>>,
     /// The visual language in use, and the settings of every look.
@@ -1208,6 +1222,7 @@ enum SideTarget {
     Recent,
     Starred,
     Cleanup,
+    Bin,
 }
 
 /// Ctrl+K: every command, searchable.
@@ -1324,6 +1339,9 @@ struct General {
     custom_titlebar: bool,
     buttons_left: bool,
     ask_to_run: bool,
+    /// CircleBack's own bin on drives without one, and when it is emptied.
+    bin: bool,
+    bin_days: u32,
     language: LangChoice,
 }
 
@@ -1483,6 +1501,8 @@ impl App {
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
         crate::i18n::set(persisted.language.lang());
+        crate::drivebin::ON.store(!persisted.bin_off, std::sync::atomic::Ordering::Relaxed);
+        crate::drivebin::remember_shares(&persisted.bin_shares);
         let mut looks = Look::ALL.map(LookPrefs::defaults);
         // Settings from before looks existed belong to Classic.
         looks[0].mode = persisted.theme;
@@ -1610,6 +1630,7 @@ impl App {
             counts: Counts::new(ctx.clone()),
             drives: Drives::new(ctx.clone()),
             health: crate::health::Health::new(ctx.clone()),
+            bins: bin_ui::Bins::new(ctx.clone(), persisted.bin_days),
             cloud: {
                 let cell = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
                 let (c2, ctx2) = (cell.clone(), ctx.clone());
@@ -1906,7 +1927,7 @@ impl App {
                 UndoStep::MoveBack { now, was } => {
                     changes.insert(was.clone(), Some(now.clone()));
                 }
-                UndoStep::Restore(p) if gone(p) => {
+                UndoStep::Restore(p) | UndoStep::FromBin { was: p, .. } if gone(p) => {
                     changes.insert(p.clone(), None);
                 }
                 _ => {}
@@ -2531,6 +2552,7 @@ impl App {
             }
             Action::Cleanup(drive) => self.cleanup_open(drive),
             Action::DiskHealth(drive) => self.health_open(drive),
+            Action::OpenBin => self.bin_open(),
             Action::Nearby => self.nearby_open(Vec::new()),
             Action::CloseNearby => self.nearby_close(),
             Action::SendNearby => {
@@ -5886,6 +5908,15 @@ impl App {
                 if r.clicked() {
                     self.actions.push(Action::Cleanup(None));
                 }
+                let n = self.bins.count();
+                if n > 0 {
+                    let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Delete), tr!("CircleBack bin"), &n.to_string(), false)
+                        .on_hover_text(tr!("What you deleted on drives without a Recycle Bin"));
+                    self.side_register(&r, SideTarget::Bin, tr!("CircleBack bin"));
+                    if r.clicked() {
+                        self.actions.push(Action::OpenBin);
+                    }
+                }
 
                 if self.section(ui, tr!("Favorites"), tr!("Favorites")) {
                     let places: Vec<(String, PathBuf)> = self
@@ -6199,6 +6230,7 @@ impl App {
         add(tr!("Go to"), tr!("Drives: free space on all drives").into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
         add(tr!("Go to"), tr!("Clean up: duplicates, large files and more").into(), k(C::Cleanup), vec![Action::Cleanup(None)]);
         add(tr!("Go to"), tr!("Disk health: is this drive about to fail?").into(), String::new(), vec![Action::DiskHealth(None)]);
+        add(tr!("Go to"), tr!("CircleBack bin: deleted files on network drives and USB sticks").into(), String::new(), vec![Action::OpenBin]);
         add(tr!("Go to"), tr!("Back").into(), k(C::Back), vec![Action::Back]);
         add(tr!("Go to"), tr!("Forward").into(), k(C::Forward), vec![Action::Forward]);
         add(tr!("Go to"), tr!("Parent folder").into(), k(C::Up), vec![Action::Up]);
@@ -7168,6 +7200,7 @@ impl App {
                 SideTarget::Recent => self.apply(Action::ShowRecent),
                 SideTarget::Starred => self.apply(Action::ShowStarred),
                 SideTarget::Cleanup => self.apply(Action::Cleanup(None)),
+                SideTarget::Bin => self.apply(Action::OpenBin),
             }
         }
     }
@@ -8109,6 +8142,8 @@ impl App {
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
             ask_to_run: !self.run_without_asking,
+            bin: crate::drivebin::ON.load(std::sync::atomic::Ordering::Relaxed),
+            bin_days: self.bins.days,
             language: self.language,
         };
         let mut tb = self.toolbar.clone();
@@ -8381,6 +8416,8 @@ impl App {
         self.custom_titlebar = g.custom_titlebar;
         self.buttons_left = g.buttons_left;
         self.run_without_asking = !g.ask_to_run;
+        crate::drivebin::ON.store(g.bin, std::sync::atomic::Ordering::Relaxed);
+        self.bins.set_days(g.bin_days);
         if g.language != self.language {
             self.set_language(g.language);
         }
@@ -10733,6 +10770,7 @@ impl App {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
                 Dialog::SortByRules(d) => submit = rules_ui::sort_dialog(ui, d, &mut close, &mut act),
+                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut close),
                 Dialog::Health(root) => health_ui::health_dialog(ui, &self.pal, &mut self.health, root, &mut close),
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);
@@ -11575,6 +11613,8 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
         ui.checkbox(&mut g.ask_to_run, tr!("Ask before running a program (executable files, AppImages, scripts)"));
     }
 
+    bin_ui::settings(ui, pal, &mut g.bin, &mut g.bin_days);
+
     set_heading(ui, tr!("Window"));
     ui.checkbox(&mut g.custom_titlebar, tr!("Tabs in the title bar (CircleBack draws the window buttons)"));
     ui.add_enabled_ui(g.custom_titlebar, |ui| {
@@ -12162,6 +12202,7 @@ impl eframe::App for App {
         self.nearby_poll();
         self.cleanup_poll();
         self.health.poll();
+        self.bin_poll();
         if let Some(t) = self.search_restart {
             if t.elapsed() > std::time::Duration::from_millis(180) {
                 self.apply(Action::StartSearch);
@@ -12679,6 +12720,9 @@ impl eframe::App for App {
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
             run_without_asking: self.run_without_asking,
+            bin_off: !crate::drivebin::ON.load(std::sync::atomic::Ordering::Relaxed),
+            bin_days: self.bins.days,
+            bin_shares: crate::drivebin::shares(),
             language: self.language,
             search_new_tab: self.search_new_tab,
             collapsed: self.collapsed.iter().cloned().collect(),

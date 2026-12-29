@@ -4,6 +4,11 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.61
+- Network drives and USB sticks have no Recycle Bin, so deleting there was for good. CircleBack now keeps its own bin on such drives: Delete moves files there at once, and Ctrl+Z brings them back. This works for Clean up, folder rules and Replace too
+- Click CircleBack bin in the sidebar (it shows once something is in it) to put files back or delete them for good. They take up space on the drive until then
+- You can have the bin delete files by itself after 1 to 90 days, in its window or in Settings > General. This is off until you turn it on
+
 ## 0.17.59
 - Clean up: two network drives that lead to the same folder no longer make one file look like two copies. Before a copy is removed, CircleBack also makes sure that it isn't the file that stays
 - Clean up has a Copy log button: what was found, how it was matched and which copy stays, as text to paste somewhere

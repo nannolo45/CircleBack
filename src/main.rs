@@ -42,6 +42,7 @@ mod ops;
 mod places;
 #[cfg(not(windows))]
 mod props;
+mod drivebin;
 mod recycle;
 mod preview;
 mod quicklook;
