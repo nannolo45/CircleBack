@@ -477,7 +477,8 @@ in Terminal, Copy path and Properties.
 originals. Folders go in with everything they hold, and dates, permissions and (on
 Linux) links are kept. Nothing is overwritten: a name that is taken gets "- Copy".
 Progress, pause and cancel are in the operations panel (a cancelled zip leaves
-nothing behind), and **Ctrl+Z** removes the zip again.
+nothing behind), and **Ctrl+Z** removes the zip again. A file that can't be read, for
+example because another program has locked it, is left out, and CircleBack says which.
 
 **Extracting archives:** CircleBack opens .zip, .7z, .rar (RAR 1.5 to 7, .cbr comics
 too), .tar, .tar.gz/.tgz, .tar.xz,

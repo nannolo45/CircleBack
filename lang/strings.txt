@@ -5033,3 +5033,7 @@ The Recycle Bin can't take this: the drive has none, it is turned off, or it is 
 	de=Der Papierkorb kann das nicht aufnehmen: Das Laufwerk hat keinen, er ist ausgeschaltet oder zu klein.
 	ru=Корзина не может это принять: на диске её нет, она отключена или слишком мала.
 	it=Il Cestino non può accettarlo: l'unità non ne ha uno, è disattivato o è troppo piccolo.
+{summary}: the ZIP is incomplete, {n} could not be read: {}
+	de={summary}: Die ZIP-Datei ist unvollständig, {n} nicht lesbar: {}
+	ru={summary} — ZIP-файл неполный, не удалось прочитать ({n}): {}
+	it={summary}: lo ZIP è incompleto, {n} non leggibili: {}

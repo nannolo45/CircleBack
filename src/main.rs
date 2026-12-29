@@ -55,6 +55,7 @@ mod wl_drag;
 #[cfg(target_os = "linux")]
 mod wl_activate;
 mod thumbs;
+mod zipper;
 
 fn main() -> eframe::Result {
     // Until the settings are read, which may name another language.

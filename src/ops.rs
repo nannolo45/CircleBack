@@ -16,6 +16,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::copy;
 use crate::elevate::{self, Cmd};
 use crate::fs;
+use crate::zipper::{self, Item};
 
 pub enum Op {
     Copy {
@@ -675,6 +676,8 @@ impl<'a> Worker<'a> {
         let mut undo_label = summary.clone();
         let mut undoable = true;
         let mut no_trash: Vec<PathBuf> = Vec::new();
+        // What is missing in a new zip, and why.
+        let mut left_out: Vec<String> = Vec::new();
         match op {
             Op::Copy { sources, dest_dir } | Op::Move { sources, dest_dir }
                 if sources.is_empty() || dest_dir.as_os_str().is_empty() =>
@@ -796,10 +799,11 @@ impl<'a> Worker<'a> {
             Op::Compress { sources, dest } => {
                 undo_label = trf!("compress to {}", fs::display_name(&dest));
                 match self.compress(&sources, &dest) {
-                    Ok(made) => {
+                    Ok((made, skipped)) => {
                         undo_label = trf!("compress to {}", fs::display_name(&made));
                         steps.push(UndoStep::Remove(made.clone()));
                         select = Some(made);
+                        left_out = skipped;
                     }
                     Err(e) => errors.push(e.to_string()),
                 }
@@ -851,7 +855,17 @@ impl<'a> Worker<'a> {
                 auto: false,
             };
         }
-        if errors.is_empty() {
+        if errors.is_empty() && !left_out.is_empty() {
+            let n = left_out.len();
+            OpResult {
+                message: trf!("{summary}: the ZIP is incomplete, {n} could not be read: {}", list_errors(&left_out)),
+                is_error: true,
+                select,
+                undo,
+                no_trash,
+                auto: false,
+            }
+        } else if errors.is_empty() {
             OpResult {
                 message: if self.replaced_running {
                     trf!("{summary}: done. Restart CircleBack to use the new version")
@@ -1684,17 +1698,15 @@ fn same_ignoring_case(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-/// One thing to put in a zip: its path on disk and its name inside the zip.
-struct ZipItem {
-    path: PathBuf,
-    name: String,
-    meta: std::fs::Metadata,
-}
-
 /// Everything below `sources`, parents before their contents, each folder's
 /// entries sorted by name. Symbolic links are kept as links on Linux and left
-/// out on Windows (Explorer would follow them, possibly in a loop).
-fn zip_items(sources: &[PathBuf], mut check: impl FnMut(usize, u64) -> std::io::Result<()>) -> std::io::Result<Vec<ZipItem>> {
+/// out on Windows (Explorer would follow them, possibly in a loop). What can't
+/// be looked at goes to `skipped`.
+fn zip_items(
+    sources: &[PathBuf],
+    skipped: &mut Vec<String>,
+    mut check: impl FnMut(usize, u64) -> std::io::Result<()>,
+) -> std::io::Result<Vec<Item>> {
     let mut out = Vec::new();
     let mut bytes = 0u64;
     // Items picked in search results can come from different folders and have
@@ -1717,23 +1729,35 @@ fn zip_items(sources: &[PathBuf], mut check: impl FnMut(usize, u64) -> std::io::
         .collect();
     stack.reverse();
     while let Some((path, name)) = stack.pop() {
-        let meta = std::fs::symlink_metadata(&path)?;
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                skipped.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
         if meta.file_type().is_symlink() && cfg!(windows) {
             continue;
         }
         if meta.is_dir() {
-            let mut kids: Vec<(PathBuf, String)> = std::fs::read_dir(&path)?
-                .filter_map(|e| e.ok())
-                .map(|e| (e.path(), format!("{name}/{}", e.file_name().to_string_lossy())))
-                .collect();
-            kids.sort_by(|a, b| b.1.to_lowercase().cmp(&a.1.to_lowercase()));
-            stack.extend(kids);
+            let listed: std::io::Result<Vec<_>> = std::fs::read_dir(&path).and_then(|d| d.collect());
+            match listed {
+                Ok(kids) => {
+                    let mut kids: Vec<(PathBuf, String)> = kids
+                        .into_iter()
+                        .map(|e| (e.path(), format!("{name}/{}", e.file_name().to_string_lossy())))
+                        .collect();
+                    kids.sort_by(|a, b| b.1.to_lowercase().cmp(&a.1.to_lowercase()));
+                    stack.extend(kids);
+                }
+                Err(e) => skipped.push(format!("{name}: {e}")),
+            }
         } else if meta.is_file() {
             bytes += meta.len();
         } else if !meta.file_type().is_symlink() {
             continue; // sockets, devices, pipes
         }
-        out.push(ZipItem { path, name, meta });
+        out.push(Item { path, name, meta });
         if out.len() % 256 == 0 {
             check(out.len(), bytes)?;
         }
@@ -1741,36 +1765,22 @@ fn zip_items(sources: &[PathBuf], mut check: impl FnMut(usize, u64) -> std::io::
     Ok(out)
 }
 
-/// The zip timestamp (local time, 2-second steps) for a file time.
-fn zip_time(t: std::time::SystemTime) -> Option<zip::DateTime> {
-    let ts = jiff::Timestamp::try_from(t).ok()?;
-    let dt = jiff::tz::TimeZone::system().to_datetime(ts);
-    zip::DateTime::from_date_and_time(
-        dt.year().try_into().ok()?,
-        dt.month() as u8,
-        dt.day() as u8,
-        dt.hour() as u8,
-        dt.minute() as u8,
-        dt.second() as u8,
-    )
-    .ok()
-}
-
 impl Worker<'_> {
     /// Zip `sources` (each at the top level, folders with all they hold)
     /// into a hidden file next to `dest`, then give it its name, so a failed
     /// or cancelled job leaves nothing behind. Never replaces an existing
-    /// file: if `dest` was taken meanwhile, the zip gets a free name.
-    fn compress(&self, sources: &[PathBuf], dest: &Path) -> std::io::Result<PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
+    /// file: if `dest` was taken meanwhile, the zip gets a free name. Files
+    /// that can't be read are left out and returned, with the reason; if
+    /// nothing is left, there is no zip.
+    fn compress(&self, sources: &[PathBuf], dest: &Path) -> std::io::Result<(PathBuf, Vec<String>)> {
         let parent = dest.parent().ok_or_else(|| std::io::Error::other(tr!("no folder for the zip")))?;
         let name = fs::display_name(dest);
         self.update(|p| {
             p.scanning = true;
             p.current = name.clone();
         });
-        let items = zip_items(sources, |n, bytes| {
+        let mut skipped = Vec::new();
+        let items = zip_items(sources, &mut skipped, |n, bytes| {
             self.update(|p| {
                 p.total_items = n as u64;
                 p.total_bytes = bytes;
@@ -1784,60 +1794,42 @@ impl Worker<'_> {
             p.total_bytes = total;
         });
         let part = fs::unique_dest(parent, &format!(".circleback-zip-{}.part", std::process::id()));
-        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
-        let r = (|| {
-            let mut w = zip::ZipWriter::new(std::io::BufWriter::with_capacity(1 << 16, file));
-            let mut buf = vec![0u8; 256 * 1024];
-            let mut done = 0u64;
-            let mut last = Instant::now();
-            for (k, it) in items.iter().enumerate() {
-                self.checkpoint()?;
-                let mut opts = SimpleFileOptions::default()
-                    .compression_method(zip::CompressionMethod::Deflated)
-                    .large_file(it.meta.len() >= u32::MAX as u64);
-                if let Some(t) = it.meta.modified().ok().and_then(zip_time) {
-                    opts = opts.last_modified_time(t);
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    opts = opts.unix_permissions(it.meta.permissions().mode() & 0o7777);
-                }
-                if it.meta.file_type().is_symlink() {
-                    let target = std::fs::read_link(&it.path)?;
-                    w.add_symlink(it.name.clone(), target.to_string_lossy(), opts)?;
-                } else if it.meta.is_dir() {
-                    w.add_directory(format!("{}/", it.name), opts)?;
-                } else {
-                    w.start_file(it.name.clone(), opts)?;
-                    let mut f = std::fs::File::open(&it.path)?;
-                    loop {
-                        let n = std::io::Read::read(&mut f, &mut buf)?;
-                        if n == 0 {
-                            break;
-                        }
-                        w.write_all(&buf[..n])?;
-                        done += n as u64;
-                        if last.elapsed() >= Duration::from_millis(50) {
-                            last = Instant::now();
-                            self.checkpoint()?;
-                            let cur = it.name.rsplit('/').next().unwrap_or(&it.name).to_owned();
-                            self.update(|p| {
-                                p.done_bytes = done.min(total);
-                                p.done_items = k as u64;
-                                p.current = cur;
-                            });
-                        }
-                    }
-                }
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        let report = self.report();
+        // The item that is being written, and the bytes of those before it.
+        let (mut at, mut before) = (0, 0u64);
+        let mut last = None::<Instant>;
+        let size = |i: usize| if items[i].meta.is_file() { items[i].meta.len() } else { 0 };
+        let r = zipper::write(&mut file, &items, zipper::threads(), &|| report.checkpoint(), &mut |i, done| {
+            before += (at..i).map(size).sum::<u64>();
+            at = i;
+            if last.is_none_or(|t| t.elapsed() >= Duration::from_millis(50)) {
+                last = Some(Instant::now());
+                report.update(|p| {
+                    p.done_bytes = before + done.min(size(i));
+                    p.done_items = i as u64;
+                    p.current = items[i].name.rsplit('/').next().unwrap_or_default().to_owned();
+                });
             }
-            w.finish().map_err(std::io::Error::other)?.flush()?;
+        });
+        drop(file);
+        let r = r.and_then(|left_out| {
             self.update(|p| {
                 p.done_bytes = total;
                 p.done_items = items.len() as u64;
             });
-            Ok::<_, std::io::Error>(())
-        })();
+            let read = items.iter().filter(|i| !i.meta.is_dir()).count() - left_out.len();
+            for (n, (i, e)) in left_out.into_iter().enumerate() {
+                // Asking which program has a file takes a moment, and only the
+                // first few are shown.
+                let e = if n < 5 { explain_in_use(&items[i].path, e) } else { e };
+                skipped.push(format!("{}: {e}", items[i].name));
+            }
+            if read == 0 && !skipped.is_empty() {
+                return Err(std::io::Error::other(list_errors(&skipped)));
+            }
+            Ok(())
+        });
         if let Err(e) = r {
             let _ = std::fs::remove_file(&part);
             return Err(e);
@@ -1847,7 +1839,7 @@ impl Worker<'_> {
             let _ = std::fs::remove_file(&part);
             return Err(e);
         }
-        Ok(dest)
+        Ok((dest, skipped))
     }
 }
 
@@ -2369,7 +2361,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(d)).unwrap();
             std::fs::write(dir.join(d).join("cover.jpg"), d).unwrap();
         }
-        let items = zip_items(&[dir.join("a/cover.jpg"), dir.join("b/cover.jpg")], |_, _| Ok(())).unwrap();
+        let items = zip_items(&[dir.join("a/cover.jpg"), dir.join("b/cover.jpg")], &mut Vec::new(), |_, _| Ok(())).unwrap();
         assert_eq!(items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["cover.jpg", "cover (2).jpg"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2413,6 +2405,45 @@ mod tests {
         assert!(!r.is_error, "{}", r.message);
         assert!(!made.exists());
         assert!(dir.join("Archive.zip").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file that can't be read is named, and the rest is in the zip. With
+    /// nothing else there is no zip.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn zip_without_a_locked_file() {
+        let dir = std::env::temp_dir().join(format!("cb-zip-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/fine.txt"), "fine").unwrap();
+        #[cfg(windows)]
+        let (locked, hold) = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let p = dir.join("mem");
+            std::fs::write(&p, "held").unwrap();
+            let f = std::fs::File::options().read(true).write(true).share_mode(0).open(&p).unwrap();
+            (p, f)
+        };
+        // Opens, but its first page can't be read, not even by root.
+        #[cfg(target_os = "linux")]
+        let locked = PathBuf::from("/proc/self/mem");
+        let zip = dir.join("o.zip");
+        let r = run(Op::Compress { sources: vec![locked.clone(), dir.join("a")], dest: zip.clone() });
+        assert!(r.is_error && r.message.contains("mem: "), "{}", r.message);
+        assert_eq!(r.select.as_deref(), Some(zip.as_path()));
+        assert!(r.undo.is_some());
+        crate::archive::extract(&zip, &dir.join("out"), &mut |_, _| Ok(())).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("out/a/fine.txt")).unwrap(), "fine");
+        assert!(!dir.join("out/mem").exists());
+        std::fs::remove_file(&zip).unwrap();
+        let r = run(Op::Compress { sources: vec![locked], dest: zip.clone() });
+        assert!(r.is_error && r.undo.is_none(), "{}", r.message);
+        assert!(!zip.exists());
+        assert!(!std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+        // Windows can't delete the folder while the file is open.
+        #[cfg(windows)]
+        drop(hold);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
