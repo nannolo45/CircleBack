@@ -5581,3 +5581,51 @@ not read again, as nothing changed: {}
 	de=nicht noch einmal gelesen, weil unverändert: {}
 	ru=не читались заново, так как не изменились: {}
 	it=non riletti perché invariati: {}
+Click the one to keep, or press its number. The others are ticked.
+	de=Klicken Sie auf die Datei, die bleiben soll, oder drücken Sie ihre Nummer. Die anderen werden ausgewählt.
+	ru=Нажмите на файл, который оставить, или его номер на клавиатуре. Остальные будут отмечены.
+	it=Fai clic sul file da tenere o premi il suo numero. Gli altri vengono selezionati.
+The raw photo stays. Click the JPG to tick it.
+	de=Das RAW-Foto bleibt. Klicken Sie auf das JPG, um es auszuwählen.
+	ru=Снимок RAW останется. Нажмите на JPG, чтобы отметить его.
+	it=La foto RAW resta. Fai clic sul JPG per selezionarlo.
+Keep the one in {dir}
+	de=Die Datei in {dir} behalten
+	ru=Оставить файл из папки {dir}
+	it=Tieni quello in {dir}
+Decided for {n} files at once: look through them, then remove the ticked copies
+	de=Für {n} Dateien auf einmal entschieden: ansehen, dann die ausgewählten Kopien entfernen
+	ru=Выбрано сразу для нескольких файлов ({n}): просмотрите список и удалите отмеченные копии
+	it=Deciso per {n} file in una volta: controllali, poi rimuovi le copie selezionate
+Stays##card
+	de=Bleibt
+	ru=Останется
+	it=Resta
+Remove##card
+	de=Entfernen
+	ru=Удалить
+	it=Rimuovi
+Keep all here ({})
+	de=Alle hier behalten ({})
+	ru=Оставить все здесь ({})
+	it=Tieni tutti qui ({})
+In every set of this list with a file in this folder, that one stays and the others are ticked
+	de=Bei allen Dateien dieser Liste, die auch in diesem Ordner liegen, bleibt diese, und die anderen werden ausgewählt
+	ru=Для каждого файла этого списка, который есть и в этой папке, останется он, а остальные будут отмечены
+	it=Per ogni file di questo elenco presente anche in questa cartella resta quello, e gli altri vengono selezionati
+{n} {n|copy|copies}
+	de={n} {n|Kopie|Kopien}
+	ru={n} {n|копия|копии|копий}
+	it={n} {n|copia|copie}
+Duplicates side by side
+	de=Duplikate nebeneinander
+	ru=Дубликаты рядом друг с другом
+	it=Duplicati affiancati
+Shows all copies of a file next to each other, so you can decide which one stays. Press its number, then go on with the next.
+	de=Zeigt alle Kopien einer Datei nebeneinander, damit Sie entscheiden können, welche bleibt. Drücken Sie ihre Nummer, dann kommt die nächste.
+	ru=Показывает все копии файла рядом, чтобы вы решили, какая останется. Нажмите её номер и переходите к следующему файлу.
+	it=Mostra tutte le copie di un file affiancate, così decidi quale resta. Premi il suo numero e passa al file successivo.
+Click Clean up and open Duplicates. The files of a line are below the list: click the one to keep.
+	de=Klicken Sie auf Aufräumen und öffnen Sie Duplikate. Die Dateien einer Zeile stehen unter der Liste: Klicken Sie auf die, die bleiben soll.
+	ru=Нажмите «Очистка» и откройте «Дубликаты». Файлы строки показаны под списком: нажмите на тот, который оставить.
+	it=Fai clic su Pulizia e apri Duplicati. I file di una riga sono sotto l'elenco: fai clic su quello da tenere.

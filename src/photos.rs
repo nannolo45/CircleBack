@@ -173,7 +173,7 @@ pub fn shot(path: &Path) -> Option<Shot> {
 }
 
 /// The largest JPG in a raw file.
-fn picture_in(raw: &Path) -> Option<Vec<u8>> {
+pub fn picture_in(raw: &Path) -> Option<Vec<u8>> {
     let mut p = Pieces::open(raw)?;
     let mut found = match raf_picture(&mut p) {
         Some(x) => vec![x],

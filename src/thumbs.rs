@@ -58,6 +58,8 @@ pub fn kind(name: &str) -> Option<Kind> {
         Some(Kind::Image)
     } else if crate::quicklook::is_pdf(name) {
         Some(Kind::Pdf)
+    } else if matches!(preview::ext_of(name).as_str(), "raf" | "nef" | "arw" | "cr2" | "dng") {
+        Some(Kind::Raw)
     } else if cfg!(windows) && shell_kind(name) {
         Some(Kind::Shell)
     } else {
@@ -69,6 +71,8 @@ pub fn kind(name: &str) -> Option<Kind> {
 pub enum Kind {
     Image,
     Pdf,
+    /// Raw photos hold a JPG made by the camera.
+    Raw,
     Shell,
 }
 
@@ -77,8 +81,7 @@ fn shell_kind(name: &str) -> bool {
     matches!(
         preview::ext_of(name).as_str(),
         "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "m4v" | "mpg" | "mpeg" | "3gp" | "heic" | "heif"
-            | "avif" | "tif" | "tiff" | "svg" | "psd" | "docx" | "xlsx" | "pptx" | "dng" | "cr2" | "cr3" | "nef"
-            | "arw" | "raf" | "orf" | "rw2" | "mp3" | "flac" | "m4a"
+            | "avif" | "tif" | "tiff" | "svg" | "psd" | "docx" | "xlsx" | "pptx" | "cr3" | "orf" | "rw2" | "mp3" | "flac" | "m4a"
     )
 }
 
@@ -214,16 +217,23 @@ fn make(path: &Path, px: u32) -> Option<ColorImage> {
             let img = crate::quicklook::pdf_thumbnail(path, px as f32 * 0.75)?;
             Some(img)
         }
-        Kind::Shell => crate::shell::thumbnail(path, px).map(|i| {
-            ColorImage::from_rgba_unmultiplied([i.width, i.height], &i.rgba)
-        }),
+        Kind::Shell => shell_thumb(path, px),
+        // Windows can draw them too, and keeps what it drew.
+        Kind::Raw => shell_thumb(path, px).or_else(|| shrunk(image::ImageReader::new(std::io::Cursor::new(crate::photos::picture_in(path)?)), px)),
     }
 }
 
+fn shell_thumb(path: &Path, px: u32) -> Option<ColorImage> {
+    crate::shell::thumbnail(path, px).map(|i| ColorImage::from_rgba_unmultiplied([i.width, i.height], &i.rgba))
+}
+
 fn image_thumb(path: &Path, px: u32) -> Option<ColorImage> {
+    shrunk(image::ImageReader::open(path).ok()?, px)
+}
+
+fn shrunk(r: image::ImageReader<impl std::io::BufRead + std::io::Seek>, px: u32) -> Option<ColorImage> {
     use image::ImageDecoder;
-    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    let mut decoder = reader.into_decoder().ok()?;
+    let mut decoder = r.with_guessed_format().ok()?.into_decoder().ok()?;
     let orientation = decoder.orientation().ok();
     let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
     if img.width() > px || img.height() > px {
@@ -251,6 +261,16 @@ pub fn fit(rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_photos_show_the_picture_of_the_camera() {
+        use crate::photos::tests::{jpg, picture, raf};
+        let p = std::env::temp_dir().join(format!("cb-thumb-{}.raf", std::process::id()));
+        std::fs::write(&p, raf(&jpg(&picture(1200, 800), 90, "2026:01:02 03:04:05", "x"), 1000)).unwrap();
+        let t = make(&p, 128).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        assert!(t.width() == 128 && (84..=86).contains(&t.height()));
+    }
 
     #[test]
     fn makes_image_thumbnails() {
