@@ -3,6 +3,7 @@
 
 use super::results_ui::cell_text;
 use super::*;
+use crate::filter::Filter;
 use crate::cleanup::{self, Clock, Item, Kind, Places, Progress, Report, Step, Swept};
 use crate::info::DriveKind;
 use crate::search::ResultSort;
@@ -34,6 +35,9 @@ struct Review {
     cursor: usize,
     anchor: usize,
     reveal: bool,
+    /// Open the sort menu, or go to the search box, in the next frame.
+    open_sort: bool,
+    find: bool,
     page: usize,
     /// Items in the order shown, and what that was made for.
     rows: Vec<usize>,
@@ -42,7 +46,57 @@ struct Review {
 
 impl Review {
     fn new(kind: Kind) -> Self {
-        Self { kind, query: String::new(), sort: None, cursor: 0, anchor: 0, reveal: false, page: 10, rows: Vec::new(), rows_for: None }
+        Self { kind, query: String::new(), sort: None, cursor: 0, anchor: 0, reveal: false, open_sort: false, find: false, page: 10, rows: Vec::new(), rows_for: None }
+    }
+}
+
+impl Review {
+    fn order(&self) -> (ResultSort, bool) {
+        self.sort.unwrap_or((ResultSort::Size, false))
+    }
+
+    /// Once more the same turns it around.
+    fn sort_by(&mut self, by: ResultSort) {
+        let (now, up) = self.order();
+        self.sort = Some((by, if now == by { !up } else { by.natural_ascending() }));
+    }
+}
+
+/// What the Filter button offers: words for the search box.
+fn quick_filters() -> [(&'static str, &'static str); 9] {
+    [
+        (tr!("Images"), "type:image"),
+        (tr!("Videos"), "type:video"),
+        (tr!("Music"), "type:audio"),
+        (tr!("Documents"), "type:doc"),
+        (tr!("Archives"), "type:archive"),
+        (tr!("Programs"), "type:program"),
+        (tr!("Over 100 MB"), "size:>100MB"),
+        (tr!("Over 1 GB"), "size:>1GB"),
+        (tr!("This year"), "date:year"),
+    ]
+}
+
+/// Put `token` into a query in the place of what is `like` it, or take it out
+/// if it is there.
+fn pick_token(query: &str, token: &str, like: impl Fn(&str) -> bool) -> String {
+    let had = query.split_whitespace().any(|x| x.eq_ignore_ascii_case(token));
+    let mut words: Vec<&str> = query.split_whitespace().filter(|x| !like(x)).collect();
+    if !had {
+        words.push(token);
+    }
+    words.join(" ")
+}
+
+fn as_entry(i: &Item) -> Entry {
+    Entry {
+        name: i.name.clone(),
+        name_lower: i.name.to_lowercase(),
+        path: i.path.clone(),
+        is_dir: i.is_dir,
+        size: i.bytes,
+        modified: i.modified,
+        ..Entry::default()
     }
 }
 
@@ -186,6 +240,17 @@ impl App {
     pub(super) fn cleanup_gate(&mut self, a: &Action) -> bool {
         if !self.cleanup.open {
             return false;
+        }
+        match (a, &mut self.cleanup.review) {
+            (Action::SortPicker, Some(v)) => {
+                v.open_sort = true;
+                return true;
+            }
+            (Action::FocusSearch, Some(v)) => {
+                v.find = true;
+                return true;
+            }
+            _ => {}
         }
         match a {
             Action::Back => {
@@ -423,15 +488,7 @@ impl App {
         let v = self.cleanup.review.as_ref()?;
         let g = self.cleanup.report.as_ref()?.group(v.kind)?;
         let i = g.items.get(*v.rows.get(v.cursor)?)?;
-        Some(Entry {
-            name: i.name.clone(),
-            name_lower: i.name.to_lowercase(),
-            path: i.path.clone(),
-            is_dir: i.is_dir,
-            size: i.bytes,
-            modified: i.modified,
-            ..Entry::default()
-        })
+        Some(as_entry(i))
     }
 
     pub(super) fn cleanup_step(&mut self, step: isize) {
@@ -445,6 +502,11 @@ impl App {
     }
 
     /// Tick or untick the rows `from..=to` of the open group.
+    /// The order of the list that is showing.
+    pub(super) fn cleanup_sort(&self) -> Option<(ResultSort, bool)> {
+        self.cleanup.review.as_ref().filter(|_| self.cleanup.open).map(Review::order)
+    }
+
     fn cleanup_tick(&mut self, from: usize, to: usize, on: Option<bool>) {
         let c = &mut self.cleanup;
         let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
@@ -501,6 +563,19 @@ impl App {
                 | i.consume_key(Modifiers::NONE, Key::Backspace);
             all = keys.pressed(i, C::SelectAll);
             delete = keys.pressed(i, C::Delete);
+            if let Some(v) = &mut self.cleanup.review {
+                v.open_sort |= keys.pressed(i, C::SortMenu);
+                for (cmd, by) in [
+                    (C::SortName, ResultSort::Name),
+                    (C::SortDate, ResultSort::Modified),
+                    (C::SortType, ResultSort::Kind),
+                    (C::SortSize, ResultSort::Size),
+                ] {
+                    if keys.pressed(i, cmd) {
+                        v.sort_by(by);
+                    }
+                }
+            }
             enter = i.consume_key(Modifiers::NONE, Key::Enter);
             press = i.consume_key(Modifiers::NONE, Key::Space);
             for k in [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
@@ -951,16 +1026,16 @@ impl App {
         // The rows, when something about them changed.
         let key = (rev, v.query.trim().to_lowercase(), v.sort);
         if v.rows_for.as_ref() != Some(&key) {
-            let q = &key.1;
-            v.rows = (0..g.items.len())
-                .filter(|&k| q.is_empty() || g.items[k].path.to_string_lossy().to_lowercase().contains(q.as_str()) || g.items[k].name.to_lowercase().contains(q.as_str()))
-                .collect();
+            let f = Filter::parse(&key.1);
+            v.rows = (0..g.items.len()).filter(|&k| f.is_empty() || f.matches_path(&as_entry(&g.items[k]))).collect();
             if let Some((by, up)) = v.sort {
                 v.rows.sort_by(|&a, &b| {
                     let (a, b) = (&g.items[a], &g.items[b]);
                     let o = match by {
                         ResultSort::Size => a.bytes.cmp(&b.bytes),
                         ResultSort::Modified => a.modified.cmp(&b.modified),
+                        ResultSort::Folder => fs::by_folder(&a.path, &b.path),
+                        ResultSort::Kind => fs::kind_label(&as_entry(a)).cmp(&fs::kind_label(&as_entry(b))),
                         _ => fs::natural_cmp(&a.name.to_lowercase(), &b.name.to_lowercase()),
                     };
                     if up { o } else { o.reverse() }
@@ -970,6 +1045,7 @@ impl App {
             v.anchor = v.anchor.min(v.cursor);
             v.rows_for = Some(key);
         }
+        let shown = v.rows.iter().filter(|&&k| g.items[k].ticked).count();
         let (n, bytes) = g.items.iter().filter(|i| i.ticked).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
         let all = !v.rows.is_empty() && v.rows.iter().all(|&k| g.items[k].ticked);
 
@@ -985,8 +1061,53 @@ impl App {
         h.add_space(theme::SP_XS);
         h.horizontal(|ui| {
             ui.add_space(theme::SP_S);
-            let w = (ui.available_width() - 200.0).clamp(90.0, 320.0);
-            ui.add(egui::TextEdit::singleline(&mut v.query).hint_text(tr!("Find in this list")).desired_width(w).margin(vec2(8.0, 5.0)));
+            let w = (ui.available_width() - 400.0).clamp(90.0, 320.0);
+            let find = ui.add(egui::TextEdit::singleline(&mut v.query).hint_text(tr!("Find in this list")).desired_width(w).margin(vec2(8.0, 5.0)));
+            if std::mem::take(&mut v.find) {
+                find.request_focus();
+            }
+            let on = !crate::filter::chips(&v.query).is_empty();
+            let t = RichText::new(tr!("Filter")).color(if on { pal.accent } else { pal.text });
+            ui.menu_button(t, |ui| {
+                menu_look(ui);
+                let has = |q: &str, w: &str| q.split_whitespace().any(|x| x.eq_ignore_ascii_case(w));
+                for (label, word) in quick_filters() {
+                    if menu_pick(ui, &pal, label, has(&v.query, word)).clicked() {
+                        // One type, one size: two would leave nothing.
+                        let kind = &word[..=word.find(':').unwrap_or(0)];
+                        v.query = pick_token(&v.query, word, |x| x.to_lowercase().starts_with(kind));
+                    }
+                }
+                let drives: Vec<String> = self.cleanup.places.roots.iter().map(|d| d.display().to_string()).filter(|d| !d.contains(char::is_whitespace)).collect();
+                // The root of a Linux system is in every path.
+                if drives.len() > 1 {
+                    ui.separator();
+                    for d in drives.iter().filter(|d| *d != "/") {
+                        if menu_pick(ui, &pal, d, has(&v.query, d)).clicked() {
+                            v.query = pick_token(&v.query, d, |x| drives.iter().any(|d| d.eq_ignore_ascii_case(x)));
+                        }
+                    }
+                }
+                if !v.query.trim().is_empty() {
+                    ui.separator();
+                    if menu_pick(ui, &pal, tr!("Clear filter"), false).clicked() {
+                        v.query.clear();
+                    }
+                }
+            });
+            let (by, up) = v.order();
+            let sort = ui.menu_button(super::sort_text(by.label()), |ui| {
+                menu_look(ui);
+                for k in [ResultSort::Name, ResultSort::Folder, ResultSort::Kind, ResultSort::Modified, ResultSort::Size] {
+                    let t = if k == by { format!("{}: {}", k.label(), k.direction(up)) } else { k.label().to_owned() };
+                    if menu_pick(ui, &pal, &t, k == by).clicked() {
+                        v.sort_by(k);
+                    }
+                }
+            });
+            if std::mem::take(&mut v.open_sort) {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&sort.response));
+            }
             let t = if all { tr!("Select none") } else { tr!("Select all") };
             tick_all = ui.add(egui::Button::new(t).min_size(vec2(0.0, 26.0))).clicked();
         });
@@ -1004,7 +1125,12 @@ impl App {
             f.spinner();
         }
         f.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            let t = if n > 0 { trf!("{n} selected · {}", fs::format_size(bytes)) } else { tr!("Nothing selected").to_owned() };
+            let mut t = if n > 0 { trf!("{n} selected · {}", fs::format_size(bytes)) } else { tr!("Nothing selected").to_owned() };
+            // They go too: that must not come as a surprise.
+            if n > shown {
+                t.push_str(" · ");
+                t.push_str(&trf!("{} of them hidden by the filter", n - shown));
+            }
             ui.add(egui::Label::new(RichText::new(t).color(if n > 0 { pal.accent } else { pal.muted })).truncate());
         });
 
@@ -1013,11 +1139,8 @@ impl App {
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
         list.spacing_mut().item_spacing = Vec2::ZERO;
         let mut titles = list.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(body.min + vec2(TICK_W, 0.0), body.max)).layout(egui::Layout::top_down(egui::Align::Min)));
-        if let Some(by) = result_titles(&mut titles, &pal, &mut self.result_cols, Some(v.sort.unwrap_or((ResultSort::Size, false)))) {
-            v.sort = Some(match v.sort.or(Some((ResultSort::Size, false))) {
-                Some((now, up)) if now == by => (by, !up),
-                _ => (by, by.natural_ascending()),
-            });
+        if let Some(by) = result_titles(&mut titles, &pal, &mut self.result_cols, Some(v.order())) {
+            v.sort_by(by);
         }
         list.add_space(results_ui::TITLES_H);
         let cols = self.result_cols;
@@ -1142,4 +1265,21 @@ fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cur
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, i.ticked, &i.name));
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quick_filter_replaces_its_like() {
+        let ty = |x: &str| x.starts_with("type:");
+        assert_eq!(pick_token("rome type:image", "type:video", ty), "rome type:video");
+        assert_eq!(pick_token("rome type:video", "type:video", ty), "rome");
+        assert_eq!(pick_token("", "type:video", ty), "type:video");
+        // Each of them is a word that the filter knows.
+        for (_, w) in quick_filters() {
+            assert_eq!(crate::filter::chips(w).len(), 1, "{w}");
+        }
+    }
 }

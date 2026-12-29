@@ -86,7 +86,7 @@ pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, s
     let mut picked = None;
     let titles = [
         (tr!("Name"), Some(ResultSort::Name), left + NAME_X - PAD, name, false),
-        (tr!("Folder"), None, name, date, false),
+        (tr!("Folder"), Some(ResultSort::Folder), name, date, false),
         (tr!("Date"), Some(ResultSort::Modified), date, size, true),
         (tr!("Size"), Some(ResultSort::Size), size, right - PAD, true),
     ];

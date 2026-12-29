@@ -5020,9 +5020,12 @@ impl App {
     fn sort_button(&mut self, ui: &mut Ui, dir: &Path) {
         let pal = self.pal;
         let cur = self.sort_for(dir);
+        // A list of the Clean up page has an order of its own.
+        let (label, up, extra) = match self.cleanup_sort() {
+            Some((by, up)) => (sort_text(by.label()), up, 0),
+            None => (sort_label(cur.key), cur.ascending, cur.then.iter().flatten().count()),
+        };
         let width = self.sort_button_width(ui, dir);
-        let label = sort_label(cur.key);
-        let extra = cur.then.iter().flatten().count();
         let font = FontId::proportional(theme::TEXT_S);
         let tw = width - 32.0 - if extra > 0 { 18.0 } else { 0.0 };
         let (br, r) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
@@ -5037,7 +5040,7 @@ impl App {
             ui.painter().rect(br, 6.0, if hovered { pal.hover_solid() } else { pal.field }, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         }
         ui.painter().text(br.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, font, pal.text);
-        paint_arrow(ui.painter(), Rect::from_center_size(br.left_center() + vec2(tw + 18.0, 0.0), vec2(11.0, 13.0)), cur.ascending, pal.accent);
+        paint_arrow(ui.painter(), Rect::from_center_size(br.left_center() + vec2(tw + 18.0, 0.0), vec2(11.0, 13.0)), up, pal.accent);
         if extra > 0 {
             ui.painter().text(br.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("+{extra}"), FontId::proportional(theme::TEXT_XS), pal.muted);
         }
@@ -5051,8 +5054,10 @@ impl App {
     fn sort_button_width(&self, ui: &Ui, dir: &Path) -> f32 {
         let cur = self.sort_for(dir);
         let font = FontId::proportional(theme::TEXT_S);
-        let tw = ui.fonts_mut(|f| f.layout_no_wrap(sort_label(cur.key), font, self.pal.text).size().x);
-        tw + 32.0 + if cur.then.iter().flatten().count() > 0 { 18.0 } else { 0.0 }
+        let sorted = self.cleanup_sort();
+        let label = sorted.map_or_else(|| sort_label(cur.key), |(by, _)| sort_text(by.label()));
+        let tw = ui.fonts_mut(|f| f.layout_no_wrap(label, font, self.pal.text).size().x);
+        tw + 32.0 + if sorted.is_none() && cur.then.iter().flatten().count() > 0 { 18.0 } else { 0.0 }
     }
 
     fn more_menu(&mut self, ui: &mut Ui) {
@@ -11852,6 +11857,10 @@ fn sort_label(key: SortKey) -> String {
         SortKey::Kind => tr!("Type"),
         SortKey::Size => tr!("Size"),
     };
+    sort_text(name)
+}
+
+fn sort_text(name: &str) -> String {
     trf!("Sort: {name}")
 }
 

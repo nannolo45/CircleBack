@@ -5041,3 +5041,11 @@ The existing item goes to the Recycle Bin. Where there is none, as on network dr
 	de=Das vorhandene Element kommt in den Papierkorb. Wo es keinen gibt, etwa auf Netzlaufwerken, wird es gelöscht.
 	ru=Имеющийся элемент отправится в корзину. Там, где её нет, например на сетевых дисках, он будет удалён.
 	it=L'elemento esistente va nel Cestino. Dove non c'è, come nelle unità di rete, viene eliminato.
+Over 1 GB
+	de=Über 1 GB
+	ru=Больше 1 ГБ
+	it=Oltre 1 GB
+{} of them hidden by the filter
+	de=davon {} durch den Filter ausgeblendet
+	ru=из них скрыто фильтром: {}
+	it={} nascosti dal filtro
