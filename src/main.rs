@@ -19,6 +19,7 @@ mod default_fm;
 mod elevate;
 mod filter;
 mod fs;
+mod gap;
 mod git;
 #[cfg(target_os = "linux")]
 mod gnome_search;
