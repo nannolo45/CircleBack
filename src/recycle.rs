@@ -197,7 +197,9 @@ mod imp {
             let s = s.borrow();
             let there = p.symlink_metadata().is_ok();
             *o = match s.done {
-                _ if s.no_bin && there => Some(Err(no_bin())),
+                // One that can't be recycled makes Windows say so of others in the
+                // same operation: only believe it of an item on its own.
+                _ if s.no_bin && there => (paths.len() == 1).then(|| Err(no_bin())),
                 Some((r, _)) if r.is_err() && there => Some(Err(os_error(r.into()))),
                 Some((r, _)) if r.is_ok() && !there => Some(Ok(())),
                 _ => None,
@@ -243,72 +245,95 @@ mod tests {
         trash::os_limited::list().unwrap().iter().any(|i| i.name == p.file_name().unwrap())
     }
 
-    /// Only on the build machines: it changes the settings of the Recycle Bin.
+    fn answers(paths: &[PathBuf]) -> Vec<&'static str> {
+        recycle(paths)
+            .into_iter()
+            .map(|r| match r {
+                Ok(()) => "ok",
+                Err(e) if can_only_delete(&e) => "no bin",
+                Err(e) if e.raw_os_error() == Some(32) => "in use",
+                Err(_) => "error",
+            })
+            .collect()
+    }
+
+    /// Through the network name of the drive, as there is no Recycle Bin then.
+    /// Skipped where the user may not use it.
+    #[test]
+    fn nothing_is_deleted_for_good() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = dir("mixed");
+        let far = PathBuf::from(format!(r"\\localhost\{}", d.display().to_string().replacen(':', "$", 1)));
+        let write = |p: PathBuf| {
+            fs::write(&p, "x").unwrap();
+            p
+        };
+        let tag = std::process::id();
+        let a = write(d.join(format!("cb-a-{tag}.txt")));
+        let b = write(d.join(format!("cb-b-{tag}.txt")));
+        let held = d.join("held.txt");
+        let _open = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(&held).unwrap();
+        if fs::read_dir(&far).is_ok() {
+            let (f, sub) = (write(d.join("far.txt")), d.join("sub"));
+            fs::create_dir(&sub).unwrap();
+            write(sub.join("in.txt"));
+            let list = [a.clone(), far.join("far.txt"), held.clone(), far.join("sub"), b.clone()];
+            assert_eq!(answers(&list), ["ok", "no bin", "in use", "no bin", "ok"]);
+            assert!(f.exists() && sub.join("in.txt").exists());
+        } else {
+            assert_eq!(answers(&[a.clone(), held.clone(), b.clone()]), ["ok", "in use", "ok"]);
+        }
+        assert!(held.exists() && !a.exists() && !b.exists());
+        assert!(in_bin(&a) && in_bin(&b));
+        drop(_open);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Only on a build machine: it changes the settings of the Recycle Bin.
     #[test]
     #[ignore]
     fn probe() {
         let d = dir("probe");
-        let unc = PathBuf::from(format!(r"\\localhost\{}", d.display().to_string().replacen(':', "$", 1)));
-        println!("unc {} {:?}", unc.display(), fs::read_dir(&unc).map(|_| ()));
-        for crate_way in [true, false] {
-            let go = |p: &PathBuf| if crate_way { format!("{:?}", trash::delete(p)) } else { format!("{:?}", recycle(std::slice::from_ref(p))) };
-            let t = if crate_way { "crate" } else { "ours" };
-            let say = |what: &str, p: &PathBuf, r: String| {
-                println!("{t} {what}: {r} there={} bin={}", p.exists(), in_bin(p));
-            };
-            let p = d.join(format!("{t}-plain.txt"));
-            fs::write(&p, "x").unwrap();
-            let r = go(&p);
-            say("plain", &p, r);
-            let p = unc.join(format!("{t}-unc.txt"));
-            fs::write(&p, "x").unwrap();
-            let r = go(&p);
-            say("unc", &p, r);
-            let p = unc.join(format!("{t}-uncdir"));
-            fs::create_dir(&p).unwrap();
-            fs::write(p.join("in.txt"), "x").unwrap();
-            let r = go(&p);
-            say("uncdir", &p, r);
-            // Held open without sharing: refused.
-            let p = d.join(format!("{t}-held.txt"));
-            use std::os::windows::fs::OpenOptionsExt;
-            let f = fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&p).unwrap();
-            let r = go(&p);
-            say("held", &p, r);
-            drop(f);
-            let p = d.join(format!("{t}-readonly.txt"));
-            fs::write(&p, "x").unwrap();
-            let mut perm = fs::metadata(&p).unwrap().permissions();
-            perm.set_readonly(true);
-            fs::set_permissions(&p, perm).unwrap();
-            let r = go(&p);
-            say("readonly", &p, r);
-            // A mixed batch.
-            let ps: Vec<PathBuf> = (0..3).map(|k| if k == 1 { unc.join(format!("{t}-m1")) } else { d.join(format!("{t}-m{k}")) }).collect();
-            ps.iter().for_each(|p| fs::write(p, "x").unwrap());
-            let r = if crate_way { format!("{:?}", trash::delete_all(&ps)) } else { format!("{:?}", recycle(&ps)) };
-            println!("{t} mixed: {r} {:?}", ps.iter().map(|p| (p.exists(), in_bin(p))).collect::<Vec<_>>());
-        }
-        // A small Recycle Bin, then none.
         let ps = |s: &str| {
             let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", s]).output().unwrap();
-            println!("ps {} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            println!("ps {} {}", String::from_utf8_lossy(&o.stdout).trim(), String::from_utf8_lossy(&o.stderr));
         };
         for (what, set) in [("toobig", "MaxCapacity -Value 10; Set-ItemProperty $k NukeOnDelete 0"), ("off", "NukeOnDelete -Value 1")] {
             ps(&format!(
-                "$g=(Get-Volume -DriveLetter C).UniqueId -replace '.*(\\{{.*\\}}).*','$1'; $k=\"HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\$g\"; New-Item $k -Force | Out-Null; Set-ItemProperty $k {set}; Get-ItemProperty $k | Out-String"
+                "$g=(Get-Volume -DriveLetter C).UniqueId -replace '.*(\\{{.*\\}}).*','$1'; $k=\"HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\$g\"; New-Item $k -Force | Out-Null; Set-ItemProperty $k {set}; (Get-ItemProperty $k).MaxCapacity"
             ));
-            for t in ["crate", "ours"] {
+            for t in ["ours", "crate"] {
                 let p = d.join(format!("{t}-{what}.bin"));
+                let small = d.join(format!("{t}-{what}-small.txt"));
                 fs::write(&p, vec![1u8; 60 << 20]).unwrap();
+                fs::write(&small, "x").unwrap();
                 // A process of its own reads the settings afresh.
-                let o = std::process::Command::new(std::env::current_exe().unwrap())
+                let mut c = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["recycle::tests::one", "--exact", "--ignored", "--nocapture"])
                     .env("CB_RECYCLE", &p)
+                    .env("CB_RECYCLE_2", &small)
                     .env("CB_RECYCLE_WAY", t)
-                    .output()
+                    .spawn()
                     .unwrap();
-                println!("{t} {what}: there={} bin={} {}", p.exists(), in_bin(&p), String::from_utf8_lossy(&o.stdout));
+                let mut ended = false;
+                for _ in 0..20 {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    ended = c.try_wait().unwrap().is_some();
+                    if ended {
+                        break;
+                    }
+                }
+                if !ended {
+                    ps(&format!("Get-Process -Id {} | Select-Object -ExpandProperty MainWindowTitle", c.id()));
+                    let _ = c.kill();
+                }
+                println!(
+                    "{t} {what}: ended={ended} there={} bin={}; small there={} bin={}",
+                    p.exists(),
+                    in_bin(&p),
+                    small.exists(),
+                    in_bin(&small)
+                );
             }
         }
     }
@@ -316,11 +341,11 @@ mod tests {
     #[test]
     #[ignore]
     fn one() {
-        let p = PathBuf::from(std::env::var_os("CB_RECYCLE").unwrap());
+        let l = ["CB_RECYCLE", "CB_RECYCLE_2"].map(|v| PathBuf::from(std::env::var_os(v).unwrap()));
         if std::env::var("CB_RECYCLE_WAY").unwrap() == "crate" {
-            println!("{:?}", trash::delete(&p));
+            println!("{:?}", trash::delete_all(&l));
         } else {
-            println!("{:?}", recycle(&[p]));
+            println!("{:?}", recycle(&l));
         }
     }
 }
