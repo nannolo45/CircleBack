@@ -20,8 +20,7 @@ impl std::fmt::Display for NoBin {
 
 impl std::error::Error for NoBin {}
 
-#[cfg(windows)]
-fn no_bin() -> io::Error {
+pub fn no_bin() -> io::Error {
     io::Error::other(NoBin)
 }
 
@@ -41,7 +40,7 @@ pub fn one(p: &Path) -> io::Result<()> {
 
 /// The drive `p` is on, and whether that is a network drive.
 #[cfg(windows)]
-fn drive_of(p: &Path) -> (String, bool) {
+pub fn drive_of(p: &Path) -> (String, bool) {
     use std::path::{Component, Prefix};
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     const REMOTE: u32 = 4;
@@ -59,7 +58,7 @@ fn drive_of(p: &Path) -> (String, bool) {
 }
 
 #[cfg(not(windows))]
-fn drive_of(p: &Path) -> (String, bool) {
+pub fn drive_of(p: &Path) -> (String, bool) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -136,23 +135,45 @@ impl Parts {
 }
 
 /// One answer for each of `paths`, in their order.
-#[cfg(not(windows))]
 pub fn recycle(paths: &[PathBuf]) -> Vec<io::Result<()>> {
-    if trash::delete_all(paths).is_ok() {
-        return paths.iter().map(|_| Ok(())).collect();
+    #[cfg(test)]
+    if paths.iter().any(|p| crate::drivebin::test_drive(p).is_some()) {
+        return paths.iter().map(|_| Err(no_bin())).collect();
     }
-    // One can sink the whole batch, with some of it done.
-    paths
-        .iter()
-        .map(|p| match trash::delete(p) {
-            Err(_) if p.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(()),
-            r => r.map_err(crate::elevate::trash_error),
-        })
-        .collect()
+    imp::recycle(paths)
 }
 
-#[cfg(windows)]
-pub use imp::recycle;
+/// To the Recycle Bin, or to CircleBack's own bin on a drive without one: then
+/// the answer is where it is now.
+pub fn one_or_kept(p: &Path) -> io::Result<Option<PathBuf>> {
+    match one(p) {
+        Ok(()) => Ok(None),
+        Err(e) if can_only_delete(&e) && p.symlink_metadata().is_ok() => match crate::drivebin::root_for(p) {
+            Some(root) => crate::drivebin::put(&root, &[p.to_path_buf()]).pop().unwrap_or(Err(e)).map(Some),
+            None => Err(e),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+
+    pub fn recycle(paths: &[PathBuf]) -> Vec<io::Result<()>> {
+        if trash::delete_all(paths).is_ok() {
+            return paths.iter().map(|_| Ok(())).collect();
+        }
+        // One can sink the whole batch, with some of it done.
+        paths
+            .iter()
+            .map(|p| match trash::delete(p) {
+                Err(_) if p.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(()),
+                r => r.map_err(crate::elevate::trash_error),
+            })
+            .collect()
+    }
+}
 
 #[cfg(windows)]
 mod imp {

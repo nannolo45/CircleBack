@@ -445,7 +445,7 @@ fn skip_dir(p: &Path) -> bool {
             return false;
         }
         let s = p.to_string_lossy().to_lowercase();
-        s.ends_with(r":\$recycle.bin") || s.ends_with(r":\system volume information")
+        s.ends_with(r":\$recycle.bin") || s.ends_with(r":\.circleback-bin") || s.ends_with(r":\system volume information")
     } else {
         ["/proc", "/sys", "/dev", "/run", "/tmp", "/var/lib", "/snap"]
             .iter()
