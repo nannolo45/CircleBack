@@ -24,6 +24,7 @@ pub(super) enum Spot {
     Drives,
     DriveHealth,
     Cleanup,
+    Bin,
     CleanupFolders,
     Nearby,
     Settings,
@@ -45,6 +46,7 @@ impl Spot {
             Spot::Drives => "drives",
             Spot::DriveHealth => "drive-health",
             Spot::Cleanup => "cleanup",
+            Spot::Bin => "bin",
             Spot::CleanupFolders => "cleanup-folders",
             Spot::Nearby => "nearby",
             Spot::Settings => "settings",
@@ -58,6 +60,7 @@ impl Spot {
             Spot::Drives => (tr!("In the sidebar"), tr!("Drives")),
             Spot::DriveHealth => (tr!("On a drive's card"), tr!("Health")),
             Spot::Cleanup => (tr!("In the sidebar"), tr!("Clean up")),
+            Spot::Bin => (tr!("In the sidebar"), tr!("CircleBack bin")),
             Spot::CleanupFolders => (tr!("Above the lists in Clean up"), tr!("Group by folder")),
             Spot::Nearby => (tr!("At the bottom of the sidebar"), tr!("Nearby")),
             Spot::Settings => (tr!("At the bottom of the sidebar"), tr!("Settings")),
@@ -69,6 +72,7 @@ impl Spot {
         match self {
             Spot::Drives => Some(Glyph::Drive),
             Spot::Cleanup => Some(Glyph::Broom),
+            Spot::Bin => Some(Glyph::Delete),
             Spot::Nearby => Some(Glyph::Send),
             Spot::Settings => Some(Glyph::Gear),
             Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab => None,
@@ -90,6 +94,7 @@ impl Spot {
             Action::Navigate(p) if fs::is_drives(p) => Some(Spot::Drives),
             Action::DiskHealth(_) => Some(Spot::DriveHealth),
             Action::Cleanup(_) => Some(Spot::Cleanup),
+            Action::OpenBin => Some(Spot::Bin),
             Action::Nearby | Action::SendNearby => Some(Spot::Nearby),
             Action::OpenSettingsAt(SettingsPage::Rules) => Some(Spot::RulesTab),
             _ => None,
@@ -122,13 +127,22 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
-            since: "0.17.63",
+            since: "0.17.64",
             icon: Glyph::Split,
             title: tr!("Duplicates side by side"),
             why: tr!("Shows all copies of a file next to each other, so you can decide which one stays. Press its number, then go on with the next."),
             steps: vec![Step { spot: Spot::Cleanup, say: tr!("Click Clean up and open Duplicates. The files of a line are below the list: click the one to keep."), go: None }],
             menu: None,
             key: Some(keymap::Command::Cleanup),
+        },
+        Tip {
+            since: "0.17.62",
+            icon: Glyph::Delete,
+            title: tr!("CircleBack bin"),
+            why: tr!("Network drives and USB sticks have no Recycle Bin. What you delete there now goes to this bin instead of being gone at once."),
+            steps: vec![Step { spot: Spot::Bin, say: tr!("Click CircleBack bin to put files back or delete them for good. There you can also have old ones deleted by themselves."), go: None }],
+            menu: None,
+            key: None,
         },
         Tip {
             since: "0.17.61",
@@ -290,7 +304,7 @@ impl News {
         self.win.is_some()
     }
 
-    fn aim(&self) -> Option<Spot> {
+    pub(super) fn aim(&self) -> Option<Spot> {
         let c = self.coach.as_ref()?;
         Some(tips().get(c.tip)?.steps.get(c.step)?.spot)
     }
@@ -393,10 +407,10 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
     let main = if sidebar_left { body.with_min_x(side.right()) } else { body.with_max_x(side.left()) };
     p.rect_filled(side, 0.0, pal.text.gamma_multiply(0.05));
     let row = |y: f32| Rect::from_min_size(egui::pos2(side.left() + 3.0, y), vec2(side_w - 6.0, 11.0));
-    // Home, Recent, Starred, Drives, Clean up; Nearby and Settings below.
-    let top = |k: usize| row(side.top() + 3.0 + 11.5 * k as f32);
+    // Home, Recent, Starred, Drives, Clean up, the bin; Nearby and Settings below.
+    let top = |k: usize| row(side.top() + 3.0 + 10.4 * k as f32);
     let low = |k: usize| row(side.bottom() - 25.0 + 11.5 * k as f32);
-    for q in [top(0), top(1), top(2), top(3), top(4), low(0), low(1)] {
+    for q in [top(0), top(1), top(2), top(3), top(4), top(5), low(0), low(1)] {
         p.circle_filled(q.left_center() + vec2(6.0, 0.0), 2.0, soft);
         line(q.left() + 12.0, q.center().y, 22.0, soft);
     }
@@ -458,6 +472,7 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
         let q = match s.spot {
             Spot::Drives => top(3),
             Spot::Cleanup => top(4),
+            Spot::Bin => top(5),
             Spot::CleanupFolders => Rect::from_min_size(main.right_top() + vec2(-40.0, 4.0), vec2(34.0, 11.0)),
             Spot::Nearby => low(0),
             Spot::Settings => low(1),

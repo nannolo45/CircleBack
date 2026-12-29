@@ -427,7 +427,7 @@ fn background<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Se
         .map(|_| rx)
 }
 
-fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Color32) {
+pub(super) fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Color32) {
     let r = Rect::from_center_size(c, Vec2::splat(15.0));
     let round = pal.r.min(4.0);
     if on {
@@ -438,7 +438,7 @@ fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Colo
     }
 }
 
-fn line(p: &egui::Painter, at: egui::Pos2, w: f32, text: &str, font: FontId, color: Color32) -> Rect {
+pub(super) fn line(p: &egui::Painter, at: egui::Pos2, w: f32, text: &str, font: FontId, color: Color32) -> Rect {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(20.0));
     let g = p.layout_job(job);
@@ -2079,7 +2079,7 @@ fn compare_card(ui: &mut Ui, pal: &Palette, w: f32, c: &Card, thumb: Option<(egu
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.rect_filled(rect, pal.r + 2.0, if resp.hovered() { pal.hover } else if c.stays { pal.tint(0.12) } else { pal.chrome });
     p.rect_stroke(rect, pal.r + 2.0, edge, egui::StrokeKind::Inside);
-    let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(if w < 250.0 { 64.0 } else { 96.0 }, 96.0));
+    let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(if w < 250.0 { 54.0 } else { 96.0 }, 96.0));
     let dim = if goes { 0.45 } else { 1.0 };
     match thumb {
         Some((id, size)) => {
@@ -2114,7 +2114,7 @@ fn compare_card(ui: &mut Ui, pal: &Palette, w: f32, c: &Card, thumb: Option<(egu
         let r = Rect::from_min_size(egui::pos2(x, rect.bottom() - 27.0), vec2(room, 20.0));
         let t = RichText::new(trf!("Keep all here ({})", c.alike)).size(theme::TEXT_S);
         let mut b = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        b.spacing_mut().button_padding.y = 0.0;
+        b.spacing_mut().button_padding = vec2(5.0, 0.0);
         let b = b.add(egui::Button::new(t).truncate());
         if b.on_hover_text(tr!("In every set of this list with a file in this folder, that one stays and the others are ticked")).clicked() {
             pick = Some(Pick::Folder);

@@ -67,6 +67,14 @@ pub enum Op {
         steps: Vec<crate::rules::Step>,
         auto: bool,
     },
+    /// Put things in CircleBack's own bin back where they were.
+    PutBack {
+        items: Vec<crate::drivebin::Kept>,
+    },
+    /// Delete things in CircleBack's own bin for good.
+    EmptyBin {
+        paths: Vec<PathBuf>,
+    },
     /// Reverse an earlier operation.
     Undo(UndoEntry),
 }
@@ -90,6 +98,8 @@ impl Op {
             Op::Compress { sources, .. } => trf!("Compressing {}", n(sources.len())),
             Op::Extract { archive, .. } => trf!("Extracting {}", crate::archive::whole_name(archive)),
             Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
+            Op::PutBack { items } => trf!("Putting back {}", n(items.len())),
+            Op::EmptyBin { paths } => trf!("Deleting {} from the CircleBack bin", n(paths.len())),
             Op::Undo(u) => trf!("Undoing: {}", u.label),
         }
     }
@@ -114,7 +124,7 @@ impl Op {
                     }
                 }
             }
-            Op::Trash { paths } | Op::DeletePermanently { paths } => paths.iter().for_each(|p| c.takes(p)),
+            Op::Trash { paths } | Op::DeletePermanently { paths } | Op::EmptyBin { paths } => paths.iter().for_each(|p| c.takes(p)),
             Op::Rename { from, to } => {
                 c.takes(from);
                 c.makes(to);
@@ -148,10 +158,16 @@ impl Op {
                     }
                 }
             }
+            Op::PutBack { items } => {
+                for k in items {
+                    c.takes(&k.path);
+                    c.makes(&k.home());
+                }
+            }
             Op::Undo(u) => {
                 for s in &u.steps {
                     match s {
-                        UndoStep::MoveBack { now, was } => {
+                        UndoStep::MoveBack { now, was } | UndoStep::FromBin { now, was } => {
                             c.takes(now);
                             c.makes(was);
                         }
@@ -174,6 +190,8 @@ pub enum UndoStep {
     Remove(PathBuf),
     /// Something at this path went to the Recycle Bin: bring it back.
     Restore(PathBuf),
+    /// Something at `was` went to CircleBack's own bin: bring it back.
+    FromBin { now: PathBuf, was: PathBuf },
     /// A folder was made to hold what was moved: remove it if it is empty
     /// again at the end.
     RemoveEmptyDir(PathBuf),
@@ -865,6 +883,8 @@ impl<'a> Worker<'a> {
         let mut undo_label = summary.clone();
         let mut undoable = true;
         let mut no_trash: Vec<PathBuf> = Vec::new();
+        // How many of the deleted went to CircleBack's own bin.
+        let mut in_bin = 0;
         // What is missing in a new zip, and why.
         let mut left_out: Vec<String> = Vec::new();
         match op {
@@ -896,22 +916,27 @@ impl<'a> Worker<'a> {
                     let (here, missing): (Vec<PathBuf>, Vec<PathBuf>) = chunk.iter().cloned().partition(|p| p.symlink_metadata().is_ok());
                     let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
                     stayed.extend(missing.iter().map(|p| (fs::display_name(p), gone())));
-                    let refused_before = no_trash.len();
+                    let mut refused: Vec<PathBuf> = Vec::new();
                     for (p, r) in here.iter().zip(crate::recycle::recycle(&here)) {
                         match r.or_else(|e| self.guarded(Cmd::Trash(p), || Err(e))) {
                             Ok(()) => steps.push(UndoStep::Restore(p.clone())),
                             Err(e) if crate::recycle::can_only_delete(&e) && !is_sharing(&e) && p.symlink_metadata().is_ok() => {
-                                no_trash.push(p.clone())
+                                refused.push(p.clone())
                             }
                             Err(e) => stayed.push((fs::display_name(p), e)),
                         }
                     }
-                    self.update(|p| p.done_items += chunk.len() as u64);
-                    if !here.is_empty() && no_trash.len() - refused_before == here.len() {
-                        // No use in trying the rest one by one: ask about it now.
-                        let rest = parts.none_taken(here.len());
-                        self.update(|p| p.total_items -= rest.len() as u64);
-                        no_trash.extend(rest);
+                    self.update(|p| p.done_items += (chunk.len() - refused.len()) as u64);
+                    if !here.is_empty() && refused.len() == here.len() {
+                        // No use in trying the rest one by one.
+                        refused.extend(parts.none_taken(here.len()));
+                    }
+                    let before = steps.len();
+                    let r = self.to_bin(refused, &mut steps, &mut stayed, &mut no_trash);
+                    in_bin += steps.len() - before;
+                    if r.is_err() {
+                        errors.push(CANCELLED.into());
+                        break;
                     }
                 }
                 if let [(name, e)] = &stayed[..]
@@ -942,6 +967,51 @@ impl<'a> Worker<'a> {
                         errors.push(format!("{}: {e}", p.display()));
                     }
                     self.update(|pr| pr.done_items += 1);
+                }
+            }
+            Op::EmptyBin { paths } => {
+                undoable = false;
+                self.update(|p| p.total_items = paths.len() as u64);
+                let mut stayed = Vec::new();
+                for p in &paths {
+                    if self.checkpoint().is_err() {
+                        errors.push(CANCELLED.into());
+                        break;
+                    }
+                    self.update(|pr| pr.current = fs::display_name(p));
+                    if let Err(e) = crate::drivebin::purge(p) {
+                        stayed.push((fs::display_name(p), explain_in_use(p, e)));
+                    }
+                    self.update(|pr| pr.done_items += 1);
+                }
+                if !stayed.is_empty() {
+                    errors.push(by_reason(&stayed));
+                }
+            }
+            Op::PutBack { items } => {
+                undoable = false;
+                self.update(|p| p.total_items = items.len() as u64);
+                let mut stayed = Vec::new();
+                for k in &items {
+                    if self.checkpoint().is_err() {
+                        errors.push(CANCELLED.into());
+                        break;
+                    }
+                    self.update(|p| p.current = k.name.clone());
+                    // Never in the place of something that is there now.
+                    let home = k.home();
+                    let to = match (home.parent(), home.file_name()) {
+                        (Some(d), Some(n)) => fs::unique_dest(d, &n.to_string_lossy()),
+                        _ => home,
+                    };
+                    match crate::drivebin::take_out(&k.path, &to) {
+                        Ok(()) => select = Some(to),
+                        Err(e) => stayed.push((k.name.clone(), explain_in_use(&k.path, e))),
+                    }
+                    self.update(|p| p.done_items += 1);
+                }
+                if !stayed.is_empty() {
+                    errors.push(by_reason(&stayed));
                 }
             }
             Op::Rename { from, to } => {
@@ -1066,6 +1136,10 @@ impl<'a> Worker<'a> {
             OpResult {
                 message: if self.replaced_running {
                     trf!("{summary}: done. Restart CircleBack to use the new version")
+                } else if in_bin > 0 && in_bin == moved {
+                    trf!("Moved to the CircleBack bin: {}", count(in_bin))
+                } else if in_bin > 0 {
+                    trf!("{summary}: done. In the CircleBack bin: {}", count(in_bin))
                 } else {
                     trf!("{summary}: done")
                 },
@@ -1100,6 +1174,51 @@ impl<'a> Worker<'a> {
         }
     }
 
+    /// What the Recycle Bin refused goes to CircleBack's own bin, if the drive
+    /// can have one; the rest to `no_trash`. Err: cancelled.
+    fn to_bin(
+        &mut self,
+        paths: Vec<PathBuf>,
+        steps: &mut Vec<UndoStep>,
+        stayed: &mut Vec<(String, std::io::Error)>,
+        no_trash: &mut Vec<PathBuf>,
+    ) -> std::io::Result<()> {
+        const PART: usize = 50;
+        let mut drives: Vec<(Option<PathBuf>, Vec<PathBuf>)> = Vec::new();
+        for p in paths {
+            let root = crate::drivebin::root_for(&p);
+            match drives.iter_mut().find(|d| d.0 == root) {
+                Some(d) => d.1.push(p),
+                None => drives.push((root, vec![p])),
+            }
+        }
+        for (root, items) in drives {
+            let Some(root) = root else {
+                no_trash.extend(items);
+                continue;
+            };
+            let mut parts = items.chunks(PART);
+            while let Some(part) = parts.next() {
+                self.checkpoint()?;
+                self.update(|p| p.current = fs::display_name(&part[0]));
+                let refused = no_trash.len();
+                for (p, r) in part.iter().zip(crate::drivebin::put(&root, part)) {
+                    match r {
+                        Ok(now) => steps.push(UndoStep::FromBin { now, was: p.clone() }),
+                        Err(e) if crate::recycle::can_only_delete(&e) && !is_sharing(&e) && p.symlink_metadata().is_ok() => no_trash.push(p.clone()),
+                        Err(e) => stayed.push((fs::display_name(p), explain_in_use(p, e))),
+                    }
+                }
+                self.update(|p| p.done_items += part.len() as u64);
+                if no_trash.len() - refused == PART {
+                    // No bin can be made here: ask about the rest now.
+                    no_trash.extend(parts.by_ref().flatten().cloned());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Carry out what the folder rules decided. Never asks, never replaces a
     /// file, never deletes for good; files that changed since are left alone.
     fn organize(&mut self, steps: Vec<crate::rules::Step>, auto: bool) -> OpResult {
@@ -1124,8 +1243,8 @@ impl<'a> Worker<'a> {
                 continue;
             }
             let r = match &s.to {
-                None => crate::recycle::one(&s.src).map(|()| {
-                    undo.push(UndoStep::Restore(s.src.clone()));
+                None => crate::recycle::one_or_kept(&s.src).map(|kept| {
+                    undo.push(deleted(s.src.clone(), kept));
                     self.update(|p| p.done_items += 1);
                 }),
                 Some(dir) => self.organize_move(s, dir, &mut undo),
@@ -1311,9 +1430,10 @@ impl<'a> Worker<'a> {
             steps.push(UndoStep::MoveBack { now: aside, was: dst.clone() });
             self.replaced_running = true;
         } else {
-            let mut r = self.guarded(Cmd::Trash(dst), || crate::recycle::one(dst));
+            let mut now = None;
+            let mut r = self.guarded(Cmd::Trash(dst), || crate::recycle::one_or_kept(dst).map(|k| now = k));
             let mut kept = true;
-            // A network drive has no Recycle Bin. The new one is all there, and
+            // No bin of any kind on this drive. The new one is all there, and
             // the user said Replace.
             if cfg!(windows) && r.as_ref().is_err_and(crate::recycle::can_only_delete) {
                 kept = false;
@@ -1324,7 +1444,7 @@ impl<'a> Worker<'a> {
                 return false;
             }
             if kept {
-                steps.push(UndoStep::Restore(dst.clone()));
+                steps.push(deleted(dst.clone(), now));
             }
         }
         let r = self.guarded(Cmd::Rename(&item.target, dst), || std::fs::rename(&item.target, dst));
@@ -1712,7 +1832,16 @@ fn count(n: usize) -> String {
     crate::i18n::items(n)
 }
 
-fn remove_any(p: &Path) -> std::io::Result<()> {
+/// How to bring back what was at `p`: `kept` is its place in CircleBack's own
+/// bin, None if it is in the Recycle Bin.
+fn deleted(p: PathBuf, kept: Option<PathBuf>) -> UndoStep {
+    match kept {
+        Some(now) => UndoStep::FromBin { now, was: p },
+        None => UndoStep::Restore(p),
+    }
+}
+
+pub fn remove_any(p: &Path) -> std::io::Result<()> {
     let m = std::fs::symlink_metadata(p)?;
     if m.file_type().is_symlink() {
         copy::remove_link(p)
@@ -1790,7 +1919,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
     let replaced: std::collections::HashSet<&PathBuf> = steps
         .iter()
         .filter_map(|s| match s {
-            UndoStep::Restore(p) => Some(p),
+            UndoStep::Restore(p) | UndoStep::FromBin { was: p, .. } => Some(p),
             _ => None,
         })
         .collect();
@@ -1805,7 +1934,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
             UndoStep::Remove(p) => {
                 tick(self, fs::display_name(p));
                 if p.exists() {
-                    if let Err(e) = self.guarded(Cmd::Trash(p), || crate::recycle::one(p))
+                    if let Err(e) = self.guarded(Cmd::Trash(p), || crate::recycle::one_or_kept(p).map(drop))
                         // An empty folder needs no Recycle Bin.
                         && std::fs::remove_dir(p).is_err()
                     {
@@ -1814,7 +1943,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
                 }
             }
             UndoStep::Restore(p) => restores.push(p.clone()),
-            UndoStep::MoveBack { .. } | UndoStep::RemoveEmptyDir(_) => {}
+            UndoStep::MoveBack { .. } | UndoStep::FromBin { .. } | UndoStep::RemoveEmptyDir(_) => {}
         }
     }
     if !moves.is_empty() {
@@ -1830,6 +1959,14 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
                 if let Err(e) = self.move_one(now, was) {
                     errors.push(format!("{}: {e}", was.display()));
                 }
+            }
+        }
+    }
+    for s in steps.iter().rev() {
+        if let UndoStep::FromBin { now, was } = s {
+            tick(self, fs::display_name(was));
+            if let Err(e) = crate::drivebin::take_out(now, was) {
+                errors.push(format!("{}: {}", fs::display_name(was), explain_in_use(now, e)));
             }
         }
     }
@@ -2702,23 +2839,96 @@ mod trash_fallback {
     /// Through the network name of the drive; skipped where that is off limits.
     #[cfg(windows)]
     #[test]
-    fn files_on_a_network_drive_are_all_asked_about() {
+    fn files_on_a_network_drive_go_to_our_bin() {
         let d = std::env::temp_dir().canonicalize().unwrap().join(format!("cb-far-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let far = d.display().to_string().trim_start_matches(r"\\?\").replacen(':', "$", 1);
         let far = PathBuf::from(format!(r"\\localhost\{far}"));
         if std::fs::read_dir(&far).is_ok() {
-            let paths: Vec<PathBuf> = (0..40).map(|k| far.join(format!("{k}.txt"))).collect();
+            let paths: Vec<PathBuf> = (0..120).map(|k| far.join(format!("{k}.txt"))).collect();
             paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
-            let mut r = tests::run(Op::Trash { paths: paths.clone() });
-            r.no_trash.sort();
-            let mut want = paths.clone();
-            want.sort();
-            assert_eq!(r.no_trash, want);
-            assert!(!r.is_error && r.undo.is_none());
+            let r = tests::run(Op::Trash { paths: paths.clone() });
+            assert!(!r.is_error && r.no_trash.is_empty(), "{}", r.message);
+            assert!(paths.iter().all(|p| !p.exists()));
+            let root = crate::drivebin::root_for(&far).unwrap();
+            let kept = crate::drivebin::list(&root).unwrap();
+            assert!(paths.iter().all(|p| kept.iter().any(|k| k.from.as_ref() == Some(p))));
+            assert!(crate::fs::entry_listed(&root.join(crate::drivebin::DIR)).unwrap().hidden);
+            assert!(crate::drivebin::shares().contains(&root));
+            let r = tests::run(Op::Undo(r.undo.unwrap()));
+            assert!(!r.is_error, "{}", r.message);
             assert!(paths.iter().all(|p| p.exists()));
+            // Read-only files, alone and in a folder, can be deleted from it.
+            let sub = far.join("sub");
+            std::fs::create_dir(&sub).unwrap();
+            for p in [&paths[0], &sub.join("ro.txt")] {
+                std::fs::write(p, "x").unwrap();
+                let mut m = p.metadata().unwrap().permissions();
+                m.set_readonly(true);
+                std::fs::set_permissions(p, m).unwrap();
+            }
+            let r = tests::run(Op::Trash { paths: vec![paths[0].clone(), sub] });
+            assert!(!r.is_error, "{}", r.message);
+            let bin = |r: &OpResult| r.undo.iter().flat_map(|u| &u.steps).filter_map(|s| match s { UndoStep::FromBin { now, .. } => Some(now.clone()), _ => None }).collect::<Vec<_>>();
+            let paths = bin(&r);
+            assert_eq!(paths.len(), 2);
+            let r = tests::run(Op::EmptyBin { paths: paths.clone() });
+            assert!(!r.is_error && paths.iter().all(|p| !p.exists()), "{}", r.message);
+            let _ = std::fs::remove_dir(root.join(crate::drivebin::DIR));
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A folder that stands for a drive without a Recycle Bin.
+    fn no_bin_drive(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cb-ops-bin-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        crate::drivebin::DRIVE.with(|x| *x.borrow_mut() = Some(d.clone()));
+        d
+    }
+
+    #[test]
+    fn a_drive_without_a_recycle_bin_uses_ours() {
+        let d = no_bin_drive("all");
+        let paths: Vec<PathBuf> = (0..130).map(|k| d.join(format!("{k}.txt"))).collect();
+        paths.iter().for_each(|p| std::fs::write(p, p.to_str().unwrap()).unwrap());
+        let r = tests::run(Op::Trash { paths: paths.clone() });
+        assert!(!r.is_error && r.no_trash.is_empty(), "{}", r.message);
+        assert_eq!(r.message, "Moved to the CircleBack bin: 130 items");
+        let kept = crate::drivebin::list(&d).unwrap();
+        assert!(kept.len() == 130 && paths.iter().all(|p| !p.exists()));
+        // One is put back although its name is taken by now, one deleted.
+        let at = |p: &PathBuf| kept.iter().find(|k| k.from.as_ref() == Some(p)).unwrap().clone();
+        std::fs::write(&paths[0], "new").unwrap();
+        let back = tests::run(Op::PutBack { items: vec![at(&paths[0])] });
+        assert!(!back.is_error && std::fs::read_to_string(&paths[0]).unwrap() == "new", "{}", back.message);
+        assert_eq!(std::fs::read_to_string(back.select.unwrap()).unwrap(), paths[0].to_str().unwrap());
+        assert!(!tests::run(Op::EmptyBin { paths: vec![at(&paths[1]).path] }).is_error);
+        // Undo brings back the others and says which it can't.
+        let u = tests::run(Op::Undo(r.undo.unwrap()));
+        assert!(u.is_error && u.message.contains("1.txt"), "{}", u.message);
+        assert!(paths[2..].iter().all(|p| std::fs::read_to_string(p).unwrap() == p.to_str().unwrap()));
+        assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), "new");
+        assert!(crate::drivebin::list(&d).unwrap().is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn without_our_bin_all_are_asked_about() {
+        let d = no_bin_drive("none");
+        // A file in its place: the bin can't be made.
+        std::fs::write(d.join(crate::drivebin::DIR), "").unwrap();
+        let paths: Vec<PathBuf> = (0..130).map(|k| d.join(format!("{k}.txt"))).collect();
+        paths.iter().for_each(|p| std::fs::write(p, "x").unwrap());
+        let mut r = tests::run(Op::Trash { paths: paths.clone() });
+        r.no_trash.sort();
+        let mut want = paths.clone();
+        want.sort();
+        assert_eq!(r.no_trash, want);
+        assert!(!r.is_error && r.undo.is_none() && paths.iter().all(|p| p.exists()));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
