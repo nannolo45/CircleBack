@@ -929,9 +929,11 @@ impl App {
             self.cleanup_stop_at(ui, r.rect, Stop::Scan);
             if running.is_none() && self.cleanup.report.is_some() {
                 let r = ui.add(egui::Button::new(tr!("Copy log")).min_size(vec2(0.0, 30.0)));
+                let rect = r.rect;
                 if r.on_hover_text(tr!("What was found, how, and which copy stays, as text to paste somewhere")).clicked() {
                     *pressed = Some(Stop::Log);
                 }
+                self.cleanup_stop_at(ui, rect, Stop::Log);
             }
             let note = |t: String| egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).truncate();
             if let Some((st, left, fraction, _)) = &running {
