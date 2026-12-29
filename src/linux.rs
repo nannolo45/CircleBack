@@ -209,6 +209,28 @@ pub fn is_removable_mount(p: &Path) -> bool {
         || (s.starts_with("/media/") && p.components().count() >= 3)
 }
 
+/// The block device ("nvme0n1p3", "dm-0") of the filesystem holding `p`.
+pub fn device_of(p: &Path) -> Option<String> {
+    let text = fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let source = mount_source(&text, p)?;
+    // "/dev/mapper/…" and "/dev/disk/…" are links to the device itself.
+    let dev = fs::canonicalize(source).ok().filter(|d| d.starts_with("/dev"))?;
+    Some(dev.file_name()?.to_string_lossy().into_owned())
+}
+
+/// What is mounted where `p` is: the deepest mount, and the last one there.
+fn mount_source(mountinfo: &str, p: &Path) -> Option<String> {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let at = PathBuf::from(unescape_mount(left.split(' ').nth(4)?));
+            p.starts_with(&at).then(|| (at.components().count(), right.split(' ').nth(1).map(unescape_mount)))
+        })
+        .max_by_key(|m| m.0)?
+        .1
+}
+
 /// Free and total bytes of the filesystem holding `p`.
 pub fn disk_space(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
@@ -1063,6 +1085,18 @@ mod tests {
     fn uri_roundtrip() {
         let p = PathBuf::from("/home/tom/My Files/ünï%.txt");
         assert_eq!(uri_to_path(&file_uri(&p)).unwrap(), p);
+    }
+
+    #[test]
+    fn the_deepest_mount_holds_a_path() {
+        let info = "22 1 0:35 /root / rw shared:1 - btrfs /dev/mapper/luks-1 rw\n\
+                    40 22 0:35 /home /home rw shared:2 - btrfs /dev/mapper/luks-1 rw\n\
+                    90 22 8:17 / /run/media/tom/My\\040Disk rw - exfat /dev/sdb1 rw\n";
+        let at = |p: &str| mount_source(info, Path::new(p));
+        assert_eq!(at("/run/media/tom/My Disk/a").as_deref(), Some("/dev/sdb1"));
+        assert_eq!(at("/run/media/tom/My Disk").as_deref(), Some("/dev/sdb1"));
+        assert_eq!(at("/usr").as_deref(), Some("/dev/mapper/luks-1"));
+        assert_eq!(mount_source("", Path::new("/")), None);
     }
 
     #[test]

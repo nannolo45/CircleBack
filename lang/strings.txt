@@ -5041,3 +5041,179 @@ The existing item goes to the Recycle Bin. Where there is none, as on network dr
 	de=Das vorhandene Element kommt in den Papierkorb. Wo es keinen gibt, etwa auf Netzlaufwerken, wird es gelöscht.
 	ru=Имеющийся элемент отправится в корзину. Там, где её нет, например на сетевых дисках, он будет удалён.
 	it=L'elemento esistente va nel Cestino. Dove non c'è, come nelle unità di rete, viene eliminato.
+Not known##health
+	de=Nicht bekannt
+	ru=Неизвестно
+	it=Non noto
+Good##health
+	de=Gut
+	ru=Хорошее
+	it=Buono
+Keep an eye on it
+	de=Im Auge behalten
+	ru=Требует внимания
+	it=Da tenere d'occhio
+Failing
+	de=Droht auszufallen
+	ru=Скоро откажет
+	it=Sta per guastarsi
+The disk reports no problems. Any disk can still fail without warning, so keep a backup.
+	de=Die Festplatte meldet keine Probleme. Trotzdem kann jede ohne Vorwarnung ausfallen, also behalte eine Sicherungskopie.
+	ru=Диск не сообщает о проблемах. Но любой диск может отказать без предупреждения, поэтому храните резервную копию.
+	it=Il disco non segnala problemi. Qualsiasi disco può comunque guastarsi senza preavviso, quindi tieni un backup.
+The disk still works, but something needs attention. Make sure you have a backup, and check again from time to time.
+	de=Die Festplatte funktioniert noch, aber etwas braucht Aufmerksamkeit. Sorge für eine Sicherungskopie und prüfe ab und zu erneut.
+	ru=Диск ещё работает, но кое-что требует внимания. Убедитесь, что есть резервная копия, и время от времени проверяйте снова.
+	it=Il disco funziona ancora, ma qualcosa richiede attenzione. Assicurati di avere un backup e ricontrolla di tanto in tanto.
+This disk may stop working soon. Copy your important files to another disk now, then replace it.
+	de=Diese Festplatte könnte bald ausfallen. Kopiere deine wichtigen Dateien jetzt auf eine andere und ersetze sie dann.
+	ru=Этот диск может скоро выйти из строя. Скопируйте важные файлы на другой диск сейчас, а затем замените его.
+	it=Questo disco potrebbe smettere presto di funzionare. Copia subito i file importanti su un altro disco, poi sostituiscilo.
+The disk itself expects to fail soon
+	de=Die Festplatte rechnet selbst mit einem baldigen Ausfall
+	ru=Диск сам сообщает, что скоро откажет
+	it=Il disco stesso prevede di guastarsi presto
+The disk says it has become unreliable
+	de=Die Festplatte meldet, dass sie unzuverlässig geworden ist
+	ru=Диск сообщает, что стал ненадёжным
+	it=Il disco segnala di essere diventato inaffidabile
+The disk has locked itself: files can be read, but no longer written
+	de=Die Festplatte hat sich gesperrt: Dateien lassen sich lesen, aber nicht mehr schreiben
+	ru=Диск заблокировал себя: файлы можно читать, но уже нельзя записывать
+	it=Il disco si è bloccato: i file si possono leggere, ma non più scrivere
+The spare memory that replaces worn-out parts is nearly used up
+	de=Der Reservespeicher, der verschlissene Teile ersetzt, ist fast aufgebraucht
+	ru=Резервная память, заменяющая изношенные участки, почти закончилась
+	it=La memoria di riserva che sostituisce le parti usurate è quasi esaurita
+Damaged spots found: {n}
+	de=Beschädigte Stellen gefunden: {n}
+	ru=Найдено повреждённых участков: {n}
+	it=Punti danneggiati trovati: {n}
+Stored data that could not be read back: {n} times
+	de=Gespeicherte Daten nicht mehr lesbar: {n}-mal
+	ru=Не удалось прочитать сохранённые данные: {n} {n|раз|раза|раз}
+	it=Dati salvati che non è stato possibile rileggere: {n} {n|volta|volte}
+The disk has been written to more than it was built for
+	de=Auf die Festplatte wurde mehr geschrieben, als sie ausgelegt ist
+	ru=На диск записано больше, чем он рассчитан
+	it=Sul disco è stato scritto più di quanto previsto dal produttore
+Its protection against power cuts no longer works
+	de=Ihr Schutz bei Stromausfall funktioniert nicht mehr
+	ru=Его защита от отключения питания больше не работает
+	it=La sua protezione dalle interruzioni di corrente non funziona più
+The disk is too hot. Check that air gets to it
+	de=Die Festplatte ist zu heiß. Prüfe, ob sie genug Luft bekommt
+	ru=Диск слишком горячий. Проверьте, что к нему поступает воздух
+	it=Il disco è troppo caldo. Controlla che riceva aria
+Hard disk
+	de=Festplatte (HDD)
+	ru=Жёсткий диск
+	it=Disco rigido
+Hard disk (USB)
+	de=Festplatte (HDD, USB)
+	ru=Жёсткий диск (USB)
+	it=Disco rigido (USB)
+SSD
+	de=SSD
+	ru=SSD
+	it=SSD
+SSD (USB)
+	de=SSD (USB)
+	ru=SSD (USB)
+	it=SSD (USB)
+Disk##device
+	de=Datenträger
+	ru=Диск
+	it=Disco
+USB disk
+	de=USB-Datenträger
+	ru=USB-диск
+	it=Disco USB
+Rated life used
+	de=Lebensdauer verbraucht
+	ru=Израсходованный ресурс
+	it=Durata prevista consumata
+Damaged spots
+	de=Beschädigte Stellen
+	ru=Повреждённые участки
+	it=Punti danneggiati
+Read errors
+	de=Lesefehler
+	ru=Ошибки чтения
+	it=Errori di lettura
+Temperature
+	de=Temperatur
+	ru=Температура
+	it=Temperatura
+Time switched on
+	de=Betriebszeit
+	ru=Время работы
+	it=Tempo di accensione
+{h} hours
+	de={h} {h|Stunde|Stunden}
+	ru={h} {h|час|часа|часов}
+	it={h} {h|ora|ore}
+{days} days
+	de={days} {days|Tag|Tage}
+	ru={days} {days|день|дня|дней}
+	it={days} {days|giorno|giorni}
+Times switched on
+	de=Einschaltvorgänge
+	ru=Число включений
+	it=Numero di accensioni
+Written so far
+	de=Bisher geschrieben
+	ru=Записано всего
+	it=Scritti finora
+Windows shows this disk's health only to an administrator.
+	de=Windows zeigt den Zustand dieser Festplatte nur einem Administrator.
+	ru=Windows показывает состояние этого диска только администратору.
+	it=Windows mostra lo stato di questo disco solo a un amministratore.
+This disk doesn't tell how it is doing. That is normal for USB sticks, memory cards and some external disks.
+	de=Dieser Datenträger meldet seinen Zustand nicht. Das ist bei USB-Sticks, Speicherkarten und manchen externen Festplatten normal.
+	ru=Этот диск не сообщает о своём состоянии. Это нормально для USB-флешек, карт памяти и некоторых внешних дисков.
+	it=Questo disco non comunica il suo stato. È normale per chiavette USB, schede di memoria e alcuni dischi esterni.
+CircleBack can't tell which disk this drive is on. That is normal for network drives, virtual drives and disk images.
+	de=CircleBack kann nicht erkennen, auf welcher Festplatte dieses Laufwerk liegt. Das ist bei Netzlaufwerken, virtuellen Laufwerken und Datenträgerabbildern normal.
+	ru=CircleBack не может определить, на каком физическом диске это находится. Это нормально для сетевых и виртуальных дисков и образов.
+	it=CircleBack non riesce a capire su quale disco si trova questa unità. È normale per unità di rete, unità virtuali e immagini disco.
+The system service that reads disk health (udisks2) isn't running.
+	de=Der Systemdienst, der den Festplattenzustand liest (udisks2), läuft nicht.
+	ru=Системная служба, которая читает состояние диска (udisks2), не запущена.
+	it=Il servizio di sistema che legge lo stato dei dischi (udisks2) non è in esecuzione.
+Could not check as administrator: {e}
+	de=Prüfung als Administrator nicht möglich: {e}
+	ru=Не удалось проверить от имени администратора: {e}
+	it=Impossibile controllare come amministratore: {e}
+Disk health: {}
+	de=Festplattenzustand: {}
+	ru=Состояние диска: {}
+	it=Stato del disco: {}
+Asking the disk. If it is asleep, this takes a few seconds.
+	de=Die Festplatte wird gefragt. Falls sie schläft, dauert das ein paar Sekunden.
+	ru=Опрашиваем диск. Если он спит, это займёт несколько секунд.
+	it=Interrogazione del disco. Se è in standby, ci vuole qualche secondo.
+Check as administrator
+	de=Als Administrator prüfen
+	ru=Проверить от имени администратора
+	it=Controlla come amministratore
+Check again
+	de=Erneut prüfen
+	ru=Проверить снова
+	it=Controlla di nuovo
+Health
+	de=Zustand
+	ru=Состояние
+	it=Stato
+Ask the disk how it is doing
+	de=Die Festplatte nach ihrem Zustand fragen
+	ru=Узнать у диска его состояние
+	it=Chiedi al disco come sta
+Disk health: is this drive about to fail?
+	de=Festplattenzustand: Droht dieses Laufwerk auszufallen?
+	ru=Состояние диска: не откажет ли он скоро?
+	it=Stato del disco: questa unità sta per guastarsi?
+Check disk health…
+	de=Festplattenzustand prüfen…
+	ru=Проверить состояние диска…
+	it=Controlla lo stato del disco…
