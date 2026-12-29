@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::clipboard;
 use crate::filter::{self, Filter};
 use crate::fs::{self, Entry};
+use crate::gap::Gap;
 use crate::icons::Icons;
 use crate::info::{Counts, Drives};
 use crate::keymap::{self, Keymap};
@@ -478,6 +479,8 @@ struct Column {
     marked: HashSet<PathBuf>,
     /// Start of a Shift range.
     anchor: Option<PathBuf>,
+    /// Where the arrow keys go on while nothing is selected after a delete.
+    gap: Option<Gap>,
     filter: String,
     cache: Option<ViewCache>,
     /// Bring the selection into view on the next frame.
@@ -503,6 +506,7 @@ impl Column {
             sel_hint: None,
             marked: HashSet::new(),
             anchor: None,
+            gap: None,
             filter: String::new(),
             cache: None,
             scroll_to_sel: true,
@@ -513,6 +517,21 @@ impl Column {
             vis_name_w: None,
             force_offset: None,
         }
+    }
+}
+
+impl Column {
+    /// Where the arrow keys go on after a delete, as a place in `view`.
+    fn gap_pos(&self, view: &ColView) -> Option<usize> {
+        self.gap.as_ref().filter(|_| self.selected.is_none())?.pos(|p| view.find(p))
+    }
+
+    /// Where a move by `step` lands, from `cur` or from where items were
+    /// deleted. `view` must not be empty.
+    fn step(&self, view: &ColView, step: isize, cur: Option<usize>) -> usize {
+        let gap = self.gap.as_ref().filter(|_| cur.is_none() && self.selected.is_none());
+        gap.and_then(|g| g.step(step, view.len(), |p| view.find(p)))
+            .unwrap_or_else(|| step_pos(step, cur, view.len()))
     }
 }
 
@@ -551,6 +570,9 @@ impl ColView {
     }
     fn get(&self, pos: usize) -> &Entry {
         &self.entries[self.indices[pos]]
+    }
+    fn find(&self, p: &Path) -> Option<usize> {
+        (0..self.len()).find(|&k| self.get(k).path == p)
     }
 }
 
@@ -1923,6 +1945,7 @@ impl App {
             c.selected = Some(path.clone());
         }
         c.anchor = Some(path);
+        c.gap = None;
         self.columns.truncate(col + 1);
         self.collapse_single_mark(col);
     }
@@ -2023,6 +2046,7 @@ impl App {
         let is_dir = is_dir && !self.columns[col].overview;
         let c = &mut self.columns[col];
         c.anchor = Some(path.clone());
+        c.gap = None;
         if !c.marked.is_empty() {
             c.marked.clear();
             c.selected = None;
@@ -2293,7 +2317,7 @@ impl App {
         if view.len() == 0 {
             return;
         }
-        let pos = step_pos(step, view.sel_pos, view.len()).min(view.len() - 1);
+        let pos = self.columns[a].step(&view, step, view.sel_pos);
         let e = view.get(pos);
         let (p, is_dir) = (e.path.clone(), e.is_dir);
         let marked = std::mem::take(&mut self.columns[a].marked);
@@ -2302,7 +2326,7 @@ impl App {
         self.columns[a].marked = marked;
     }
 
-    fn move_selection(&mut self, f: impl FnOnce(Option<usize>, usize) -> usize) {
+    fn move_selection(&mut self, step: isize) {
         let a = self.active;
         let Some(view) = self.column_view(a) else {
             return;
@@ -2315,7 +2339,7 @@ impl App {
             let open = open_child(&self.columns, a)?;
             (0..view.len()).find(|&k| view.get(k).path == open)
         });
-        let pos = f(from, view.len()).min(view.len() - 1);
+        let pos = self.columns[a].step(&view, step, from);
         let e = view.get(pos);
         self.select(a, e.path.clone(), e.is_dir);
     }
@@ -2410,6 +2434,7 @@ impl App {
                     c.selected = None;
                     c.marked.clear();
                     c.anchor = None;
+                    c.gap = None;
                     c.sel_hint = None;
                     if self.view == ViewMode::Columns {
                         close_past_child(&mut self.columns, col);
@@ -2982,7 +3007,7 @@ impl App {
                 if permanent {
                     self.dialog = Some(Dialog::ConfirmDelete { paths, no_trash: false });
                 } else {
-                    self.select_after_delete(&paths);
+                    self.deselect_deleted(&paths);
                     self.ops.submit(Op::Trash { paths });
                 }
             }
@@ -3090,8 +3115,9 @@ impl App {
             Action::SortByRules => self.sort_by_rules(),
             Action::UndoAutoSort => self.undo_auto_sort(),
             Action::MarkCursor { advance } if self.search.is_some() => {
-                if let Some(s) = self.search.as_mut() {
-                    s.toggle_mark(s.sel);
+                // Right after a delete the cursor is on nothing.
+                if let Some((s, k)) = self.search.as_mut().and_then(|s| s.cursor().map(|k| (s, k))) {
+                    s.toggle_mark(k);
                     if advance {
                         s.step_cursor(1);
                     }
@@ -3357,33 +3383,33 @@ impl App {
         }
     }
 
-    /// After deleting items, put the cursor on the nearest item that survives.
-    fn select_after_delete(&mut self, deleted: &[PathBuf]) {
-        // Results move their own cursor once the items are gone.
-        if self.search.is_some() {
+    /// Items are being deleted: nothing is selected any more, so that a second
+    /// Delete can't take an item nobody picked. The arrow keys go on from where
+    /// the deleted items were.
+    fn deselect_deleted(&mut self, deleted: &[PathBuf]) {
+        let set: HashSet<&Path> = deleted.iter().map(PathBuf::as_path).collect();
+        let gone = |p: &Path| p.ancestors().any(|a| set.contains(a));
+        if let Some(s) = self.search.as_mut() {
+            s.deselect_deleted(gone);
             return;
         }
         let a = self.active;
-        let Some(view) = self.column_view(a) else {
+        let c = &self.columns[a];
+        // Whoever went on to select something else keeps that.
+        if !c.selected.iter().chain(&c.marked).any(|p| gone(p)) {
             return;
-        };
-        let gone: HashSet<&PathBuf> = deleted.iter().collect();
-        let Some(pos) = (0..view.len()).find(|&k| gone.contains(&view.get(k).path)) else {
-            return;
-        };
-        let next = (pos..view.len())
-            .find(|&k| !gone.contains(&view.get(k).path))
-            .or_else(|| (0..pos).rev().find(|&k| !gone.contains(&view.get(k).path)));
-        match next {
-            Some(n) => {
-                let e = view.get(n);
-                self.select(a, e.path.clone(), e.is_dir);
-            }
-            None => {
-                self.columns[a].selected = None;
-                self.columns.truncate(a + 1);
-            }
         }
+        let gap = self
+            .column_view(a)
+            .and_then(|v| Gap::around((0..v.len()).map(|k| v.get(k).path.as_path()), gone));
+        let c = &mut self.columns[a];
+        c.selected = None;
+        c.marked.clear();
+        c.anchor = None;
+        c.sel_hint = None;
+        c.gap = gap;
+        self.columns.truncate(a + 1);
+        self.scroll_columns_to_active = true;
     }
 
     fn capture_view(&self, name: String, with_folder: bool) -> SavedView {
@@ -4590,7 +4616,7 @@ impl App {
         let row_start = !grid
             || self
                 .column_view(self.active)
-                .and_then(|v| v.sel_pos)
+                .and_then(|v| v.sel_pos.or_else(|| self.columns[self.active].gap_pos(&v)))
                 .is_none_or(|p| p % gcols as usize == 0);
         let mut acts = Vec::new();
         let mut right_only = false;
@@ -4679,8 +4705,7 @@ impl App {
             let a = self.active;
             if let Some(view) = self.column_view(a) {
                 if view.len() > 0 {
-                    let len = view.len();
-                    let to = step_pos(m, view.sel_pos, len);
+                    let to = self.columns[a].step(&view, m, view.sel_pos);
                     let p = view.get(to).path.clone();
                     self.range_to(a, p);
                 }
@@ -4690,7 +4715,7 @@ impl App {
             if self.selection_mode {
                 self.move_cursor(m);
             } else {
-                self.move_selection(|cur, len| step_pos(m, cur, len));
+                self.move_selection(m);
             }
         }
         for a in acts {
@@ -8000,7 +8025,7 @@ impl App {
             } else if let Some(s) = self.search.as_mut() {
                 s.step(step);
             } else {
-                self.move_selection(|cur, len| step_pos(step, cur, len));
+                self.move_selection(step);
             }
         }
     }
@@ -8381,6 +8406,11 @@ impl App {
             self.preview_entry(ui, e, false);
             return;
         }
+        // Right after a delete, not what is selected in the folder behind.
+        if self.search.as_ref().is_some_and(|s| s.cursor().is_none()) {
+            nothing_selected(ui, &pal);
+            return;
+        }
         let Some(view) = self.column_view(a) else {
             return;
         };
@@ -8401,10 +8431,7 @@ impl App {
         }
         let entry = view.sel_pos.map(|p| view.get(p).clone());
         let Some(e) = entry else {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new(tr!("Nothing selected")).color(pal.muted));
-            });
+            nothing_selected(ui, &pal);
             return;
         };
         let at_drives = fs::is_drives(&self.columns[a].dir);
@@ -8734,7 +8761,7 @@ impl App {
                 sa = sa.vertical_scroll_offset(top + ROW_H - s.last_view_h);
             }
         }
-        let sel = s.sel;
+        let sel = s.cursor();
         let n = s.rows.len();
         let mut clicked: Option<(usize, bool)> = None;
         let out = sa.show_rows(&mut body_ui, ROW_H, n, |ui, range| {
@@ -8758,10 +8785,10 @@ impl App {
                         );
                     }
                     crate::search::Row::Item(i) => {
-                        let outline = k == sel && !s.is_marked(*i) && (selection_mode || s.marked_count() > 0);
+                        let outline = Some(k) == sel && !s.is_marked(*i) && (selection_mode || s.marked_count() > 0);
                         let picked = if outline {
                             Picked::CursorOnly
-                        } else if s.is_marked(*i) || k == sel {
+                        } else if s.is_marked(*i) || Some(k) == sel {
                             Picked::Yes
                         } else {
                             Picked::No
@@ -8867,10 +8894,10 @@ impl App {
                 s.set_order(s.sort, s.ascending, g);
             }
             if i.consume_key(Modifiers::COMMAND, Key::Enter) {
-                acts.push(Action::OpenResult(s.sel));
+                acts.extend(s.cursor().map(Action::OpenResult));
             }
             if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::ArrowRight) {
-                acts.push(Action::RevealResult(s.sel));
+                acts.extend(s.cursor().map(Action::RevealResult));
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
                 acts.push(if selection_mode { Action::ToggleSelectionMode } else { Action::CloseSearch });
@@ -9341,6 +9368,7 @@ impl App {
         } else if c.marked.is_empty() {
             c.selected = None;
             c.anchor = None;
+            c.gap = None;
         }
         if self.view == ViewMode::Columns && self.columns[col].marked.is_empty() {
             // Nothing touched yet: the same as a click on blank space.
@@ -10767,7 +10795,7 @@ impl App {
         if let Some(op) = submit {
             if let Op::DeletePermanently { paths } = &op {
                 let paths = paths.clone();
-                self.select_after_delete(&paths);
+                self.deselect_deleted(&paths);
                 self.deleted.extend(paths);
             }
             self.ops.submit(op);
@@ -11772,6 +11800,13 @@ fn multi_summary(ui: &mut Ui, count: usize, files: usize, bytes: u64) {
                 .weak(),
             );
         }
+    });
+}
+
+fn nothing_selected(ui: &mut Ui, pal: &Palette) {
+    ui.add_space(40.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(tr!("Nothing selected")).color(pal.muted));
     });
 }
 

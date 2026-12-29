@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::gap::Gap;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::filter::Filter;
@@ -124,6 +125,8 @@ pub struct Search {
     marked: HashSet<usize>,
     /// Where a Shift selection starts (index into `results`).
     anchor: Option<usize>,
+    /// After a delete: nothing is selected, `sel` only keeps the place.
+    gap: Option<Gap>,
     pub scroll_to_sel: bool,
     pub last_offset: f32,
     pub last_view_h: f32,
@@ -183,6 +186,7 @@ impl Search {
             dirty: false,
             last_build: Instant::now(),
             moved: false,
+            gap: None,
             done: false,
             started: Instant::now(),
             elapsed: Duration::ZERO,
@@ -218,6 +222,7 @@ impl Search {
             dirty: true,
             last_build: Instant::now(),
             moved: false,
+            gap: None,
             done: true,
             started: Instant::now(),
             elapsed: Duration::ZERO,
@@ -287,7 +292,7 @@ impl Search {
     pub fn rebuild(&mut self) {
         self.dirty = false;
         self.last_build = Instant::now();
-        let keep = self.selected().map(|e| e.path.clone());
+        let keep = self.entry_at(self.sel).map(|e| e.path.clone());
         let mut idx: Vec<usize> = (0..self.results.len()).collect();
         let (res, ranks) = (&self.results, &self.ranks);
         let by_name = |a: usize, b: usize| fs::natural_cmp(&res[a].name_lower, &res[b].name_lower);
@@ -361,9 +366,12 @@ impl Search {
         if items.is_empty() {
             return;
         }
-        let cur = items.iter().position(|&r| r >= self.sel).unwrap_or(0) as isize;
-        let next = cur.saturating_add(step).clamp(0, items.len() as isize - 1);
-        self.pick(items[next as usize]);
+        let find = |p: &Path| items.iter().position(|&r| self.entry_at(r).is_some_and(|e| e.path == p));
+        let next = self.gap.as_ref().and_then(|g| g.step(step, items.len(), find)).unwrap_or_else(|| {
+            let cur = items.iter().position(|&r| r >= self.sel).unwrap_or(0) as isize;
+            cur.saturating_add(step).clamp(0, items.len() as isize - 1) as usize
+        });
+        self.pick(items[next]);
         self.scroll_to_sel = true;
     }
 
@@ -371,10 +379,10 @@ impl Search {
     /// selection started up to it (Shift+arrows).
     pub fn step_range(&mut self, step: isize) {
         let (marked, anchor) = (std::mem::take(&mut self.marked), self.anchor);
-        let from = self.item_at(self.sel);
+        let from = self.item_at(self.sel).filter(|_| self.gap.is_none());
         self.step(step);
         self.marked = marked;
-        self.anchor = anchor.or(from);
+        self.anchor = anchor.or(from).or(self.item_at(self.sel));
         self.range_to(self.sel);
     }
 
@@ -397,6 +405,7 @@ impl Search {
     pub fn pick(&mut self, row: usize) {
         self.sel = row;
         self.moved = true;
+        self.gap = None;
         self.marked.clear();
         self.anchor = self.item_at(row);
     }
@@ -406,7 +415,7 @@ impl Search {
         let Some(k) = self.item_at(row) else { return };
         // The first result is under the cursor before anything was picked;
         // it only counts once the user has moved there.
-        if self.marked.is_empty() && self.moved {
+        if self.marked.is_empty() && self.moved && self.gap.is_none() {
             self.marked.extend(self.item_at(self.sel));
         }
         if !self.marked.remove(&k) {
@@ -414,6 +423,7 @@ impl Search {
         }
         self.sel = row;
         self.moved = true;
+        self.gap = None;
         self.anchor = Some(k);
         self.collapse_single_mark();
     }
@@ -426,7 +436,8 @@ impl Search {
         let from = self
             .anchor
             .and_then(|a| self.rows.iter().position(|r| matches!(r, Row::Item(k) if *k == a)))
-            .unwrap_or(self.sel);
+            .unwrap_or(if self.gap.is_some() { row } else { self.sel });
+        self.gap = None;
         self.anchor = self.item_at(from);
         self.marked = (from.min(row)..=from.max(row)).filter_map(|r| self.item_at(r)).collect();
         self.sel = row;
@@ -435,6 +446,7 @@ impl Search {
     }
 
     pub fn select_all(&mut self) {
+        self.gap = None;
         self.marked = (0..self.results.len()).collect();
         self.moved = true;
         self.collapse_single_mark();
@@ -449,9 +461,10 @@ impl Search {
         }
         if !add {
             self.marked.clear();
-        } else if self.marked.is_empty() && self.moved {
+        } else if self.marked.is_empty() && self.moved && self.gap.is_none() {
             self.marked.extend(self.item_at(self.sel));
         }
+        self.gap = None;
         self.marked.extend(&hits);
         self.moved = true;
         self.collapse_single_mark();
@@ -459,9 +472,10 @@ impl Search {
     }
 
     pub fn invert_selection(&mut self) {
-        if self.marked.is_empty() {
+        if self.marked.is_empty() && self.gap.is_none() {
             self.marked.extend(self.item_at(self.sel));
         }
+        self.gap = None;
         self.marked = (0..self.results.len()).filter(|k| !self.marked.contains(k)).collect();
         self.moved = true;
         self.collapse_single_mark();
@@ -567,8 +581,34 @@ impl Search {
         self.scanned.load(Relaxed)
     }
 
+    /// The result under the cursor. None right after a delete.
     pub fn selected(&self) -> Option<&Entry> {
-        self.entry_at(self.sel)
+        self.entry_at(self.cursor()?)
+    }
+
+    /// The row the cursor is on. None right after a delete.
+    pub fn cursor(&self) -> Option<usize> {
+        self.gap.is_none().then_some(self.sel)
+    }
+
+    /// These items are being deleted: when one of them (or something inside)
+    /// is selected, nothing is any more, and the arrow keys go on from there.
+    pub fn deselect_deleted(&mut self, gone: impl Fn(&Path) -> bool) {
+        if !self.selection().iter().any(|e| gone(&e.path)) {
+            return;
+        }
+        let shown = (0..self.rows.len()).filter_map(|r| self.entry_at(r)).map(|e| e.path.as_path());
+        let Some(gap) = Gap::around(shown, gone) else { return };
+        if let Some(row) = gap
+            .neighbor()
+            .and_then(|p| (0..self.rows.len()).find(|&r| self.entry_at(r).is_some_and(|e| e.path == p)))
+        {
+            self.sel = row;
+        }
+        self.moved = true;
+        self.marked.clear();
+        self.anchor = None;
+        self.gap = Some(gap);
     }
 
     /// Number of results (not counting headers).
@@ -1055,6 +1095,28 @@ mod tests {
         s.invert_selection();
         assert_eq!(picked(&s), ["a.txt"]);
         assert_eq!(s.select_where(false, |e| e.name.ends_with(".txt")), 4);
+
+        // Deleting deselects; the arrow keys go on from the same spot, before
+        // and after the results are really gone.
+        for k in 0..8 {
+            let (listed, range) = (k & 1 == 0, k & 2 == 0);
+            let (step, to) = if k & 4 == 0 { (1, "c.txt") } else { (-1, "a.txt") };
+            let mut s = list();
+            s.pick(1);
+            s.deselect_deleted(|p| p == paths[1]);
+            assert!(picked(&s).is_empty() && s.selected().is_none());
+            if !listed {
+                s.update_paths(&HashMap::from([(paths[1].clone(), None)]));
+                assert!(picked(&s).is_empty() && s.count() == 4);
+            }
+            if range { s.step_range(step) } else { s.step(step) }
+            assert_eq!(picked(&s), [to]);
+        }
+        // Deleting something else leaves the selection alone.
+        let mut s = list();
+        s.pick(1);
+        s.deselect_deleted(|p| p == paths[0]);
+        assert_eq!(picked(&s), ["b.txt"]);
 
         // Deleted, renamed and moved with their folder.
         let mut s = list();

@@ -4,6 +4,9 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.56
+- Deleting a file or folder no longer selects the next one, so pressing Delete again can't remove something you didn't pick. The arrow keys go on from the same spot. This also works in search results
+
 ## 0.17.53
 - Several jobs run at the same time now: while files are being copied, moved or deleted, you can select, delete, rename or copy others. Before, each job waited for the one before it
 - A job that needs the same files as one that is still running waits for it by itself, so nothing gets deleted halfway through a copy

@@ -552,7 +552,8 @@ to skip the question. Scripts can also be opened as a document from that prompt.
   shifts.
 - **Delete** sends to the Recycle Bin (the Trash on Linux). On a drive that has no
   Trash, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
-  asking.
+  asking. Afterwards nothing is selected, so pressing Delete again removes nothing more;
+  the arrow keys go on from the same spot.
 - Copies and moves run in the background in the operations panel (below).
 
 ### How copying works
