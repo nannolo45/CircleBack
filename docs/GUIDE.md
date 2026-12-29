@@ -587,8 +587,9 @@ to skip the question. Scripts can also be opened as a document from that prompt.
   for files dragged in from other apps. After something opens, move the mouse a
   little before the next folder opens, so nothing opens by itself when the view
   shifts.
-- **Delete** sends to the Recycle Bin (the Trash on Linux). On a drive that has no
-  Trash, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
+- **Delete** sends to the Recycle Bin (the Trash on Linux). On network drives
+  and USB sticks, which have none, it moves to the [CircleBack bin](#the-circleback-bin) on that drive. Where
+  neither works, CircleBack asks whether to delete permanently instead; **Shift+Delete** deletes permanently after
   asking. Afterwards nothing is selected, so pressing Delete again removes nothing more;
   the arrow keys go on from the same spot.
 - Copies and moves run in the background in the operations panel (below).
@@ -609,6 +610,30 @@ nearly instant, because both copies share their space until one of them changes.
   what is missing. When you move to another drive, an original is deleted only after
   everything in it has arrived.
 - If the disk is full, the job stops and unfinished items are removed.
+
+### The CircleBack bin
+
+Windows has no Recycle Bin on network drives and USB sticks: what you delete there is gone.
+CircleBack makes a bin of its own on such a drive the first time you delete something, and
+moves deleted files into it. That is quick, because they stay on the same drive, and it
+also covers Clean up, folder rules and files you replace.
+
+**CircleBack bin** in the sidebar shows what is in there, from all drives; it is
+there when you have such a drive (or type "bin" after Ctrl+K). Tick files with the mouse or with the
+arrows and **Space**, then **Put back** or **Delete for good**.
+
+![The CircleBack bin](img/35-bin.png)
+
+- Files in the bin still take up space on the drive until they are deleted from it.
+- **Delete for good by itself** removes files that have been in the bin for 1 to 90 days.
+  It is off at first. CircleBack does this while it is running, for the first time 10
+  minutes after you change the setting. It is also in **Settings (F1) → General**, where
+  you can turn the bin off.
+- The bin is a hidden folder named `.CircleBack-Bin` at the top of the drive. Others who can
+  open that drive can see what is in it, and on a shared drive your setting also deletes
+  what others put there with CircleBack.
+- If you may not create a folder at the top of the drive, CircleBack asks whether to delete
+  for good, as it does on built-in disks whose Recycle Bin is turned off.
 
 ### Undo (Ctrl+Z)
 
@@ -640,7 +665,7 @@ with the same size and date are pointed out as probably the same file):
 
 | Key | Choice |
 |---|---|
-| R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back; on Windows drives without a Recycle Bin, such as network drives, it is deleted) |
+| R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back; on drives without one it goes to the CircleBack bin; if that isn't possible, it is deleted) |
 | K | **Keep both** (the new one becomes "name - Copy") |
 | S | **Skip** |
 | A | Tick **Apply to all**, for every other clash in this job |

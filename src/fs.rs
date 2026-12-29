@@ -436,7 +436,7 @@ pub fn remote_drives() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn drives_where(want: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+pub fn drives_where(want: impl Fn(u32) -> bool) -> Vec<PathBuf> {
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     let mask = logical_drives();
     (0..26u8)

@@ -5293,6 +5293,130 @@ Check disk health…
 	de=Festplattenzustand prüfen…
 	ru=Проверить состояние диска…
 	it=Controlla lo stato del disco…
+Putting back {}
+	de={} {|wird|werden} zurückgelegt
+	ru=Возвращаем {}
+	it=Ripristino di {}
+Deleting {} from the CircleBack bin
+	de=Löschen aus dem CircleBack-Papierkorb: {}
+	ru=Удаление из корзины CircleBack: {}
+	it=Eliminazione dal cestino di CircleBack: {}
+Moved to the CircleBack bin: {}
+	de=In den CircleBack-Papierkorb verschoben: {}
+	ru=Перемещено в корзину CircleBack: {}
+	it=Spostati nel cestino di CircleBack: {}
+{summary}: done. In the CircleBack bin: {}
+	de={summary}: fertig. Im CircleBack-Papierkorb: {}
+	ru={summary}: готово. В корзине CircleBack: {}
+	it={summary}: fatto. Nel cestino di CircleBack: {}
+it is no longer in the CircleBack bin
+	de=es ist nicht mehr im CircleBack-Papierkorb
+	ru=этого больше нет в корзине CircleBack
+	it=non è più nel cestino di CircleBack
+Never##empty bin
+	de=Nie
+	ru=Никогда
+	it=Mai
+After 1 day
+	de=Nach 1 Tag
+	ru=Через 1 день
+	it=Dopo 1 giorno
+After {n} days
+	de=Nach {n} {n|Tag|Tagen}
+	ru=Через {n} {n|день|дня|дней}
+	it=Dopo {n} {n|giorno|giorni}
+CircleBack bin
+	de=CircleBack-Papierkorb
+	ru=Корзина CircleBack
+	it=Cestino di CircleBack
+On drives without a Recycle Bin, move deleted files to a CircleBack bin on that drive
+	de=Auf Laufwerken ohne Papierkorb gelöschte Dateien in einen CircleBack-Papierkorb auf dem Laufwerk verschieben
+	ru=На дисках без корзины перемещать удалённые файлы в корзину CircleBack на том же диске
+	it=Sulle unità senza Cestino, sposta i file eliminati in un cestino di CircleBack sulla stessa unità
+Delete them from there for good:
+	de=Dort endgültig löschen:
+	ru=Удалять оттуда навсегда:
+	it=Eliminali da lì definitivamente:
+For network drives and USB sticks. The space is free again only once files are deleted from the bin. With a time chosen, CircleBack looks for old files while it is running, for the first time 10 minutes after you change this.
+	de=Für Netzlaufwerke und USB-Sticks. Der Platz wird erst wieder frei, wenn Dateien aus dem Papierkorb gelöscht werden. Ist eine Zeit gewählt, sucht CircleBack nach alten Dateien, solange es läuft, zum ersten Mal 10 Minuten nach der Änderung.
+	ru=Для сетевых дисков и USB-накопителей. Место освободится только после удаления файлов из корзины. Если выбран срок, CircleBack ищет старые файлы, пока он запущен, в первый раз через 10 минут после изменения.
+	it=Per unità di rete e chiavette USB. Lo spazio si libera solo quando i file vengono eliminati dal cestino. Se scegli un tempo, CircleBack cerca i file vecchi mentre è aperto, la prima volta 10 minuti dopo la modifica.
+What you deleted on drives without a Recycle Bin, such as network drives and USB sticks. It still takes up space there until it is deleted for good.
+	de=Was Sie auf Laufwerken ohne Papierkorb gelöscht haben, etwa Netzlaufwerken und USB-Sticks. Es belegt dort noch Platz, bis es endgültig gelöscht wird.
+	ru=То, что вы удалили на дисках без корзины, например на сетевых дисках и USB-накопителях. Оно занимает там место, пока не будет удалено навсегда.
+	it=Ciò che hai eliminato sulle unità senza Cestino, come unità di rete e chiavette USB. Occupa ancora spazio finché non viene eliminato definitivamente.
+Find by name or folder
+	de=Nach Name oder Ordner suchen
+	ru=Найти по имени или папке
+	it=Cerca per nome o cartella
+Delete for good by itself:
+	de=Automatisch endgültig löschen:
+	ru=Автоматически удалять навсегда:
+	it=Elimina definitivamente da solo:
+{} can't be reached right now
+	de={} ist gerade nicht erreichbar
+	ru={}: сейчас нет доступа
+	it={} non è raggiungibile in questo momento
+Put back
+	de=Zurücklegen
+	ru=Вернуть
+	it=Ripristina
+Move the ticked files back to where they were
+	de=Die angehakten Dateien dorthin zurücklegen, wo sie waren
+	ru=Вернуть отмеченные файлы туда, где они были
+	it=Riporta i file spuntati dove erano
+Delete for good
+	de=Endgültig löschen
+	ru=Удалить навсегда
+	it=Elimina definitivamente
+Empty the bin
+	de=Papierkorb leeren
+	ru=Очистить корзину
+	it=Svuota il cestino
+Delete {} for good? Click again
+	de={} endgültig löschen? Noch einmal klicken
+	ru=Удалить навсегда ({})? Нажмите ещё раз
+	it=Eliminare definitivamente {}? Fai di nuovo clic
+Ticked: {}
+	de=Angehakt: {}
+	ru=Отмечено: {}
+	it=Spuntati: {}
+Was in
+	de=War in
+	ru=Где было
+	it=Era in
+Deleted##date
+	de=Gelöscht
+	ru=Удалено
+	it=Eliminato
+Tick all
+	de=Alle anhaken
+	ru=Отметить все
+	it=Spunta tutti
+Nothing found
+	de=Nichts gefunden
+	ru=Ничего не найдено
+	it=Nessun risultato
+The bin is empty
+	de=Der Papierkorb ist leer
+	ru=Корзина пуста
+	it=Il cestino è vuoto
+Looking through the drives…
+	de=Laufwerke werden durchsucht…
+	ru=Просматриваем диски…
+	it=Ricerca nelle unità…
+Not known##place
+	de=Nicht bekannt
+	ru=Неизвестно
+	it=Non noto
+What you deleted on drives without a Recycle Bin
+	de=Was Sie auf Laufwerken ohne Papierkorb gelöscht haben
+	ru=То, что вы удалили на дисках без корзины
+	it=Ciò che hai eliminato sulle unità senza Cestino
+CircleBack bin: deleted files on network drives and USB sticks
+	de=CircleBack-Papierkorb: gelöschte Dateien auf Netzlaufwerken und USB-Sticks
+	ru=Корзина CircleBack: удалённые файлы на сетевых дисках и USB-накопителях
+	it=Cestino di CircleBack: file eliminati su unità di rete e chiavette USB
 In the sidebar
 	de=In der Seitenleiste
 	ru=На боковой панели
@@ -5417,6 +5541,14 @@ See what's new and where it is
 	de=Neuerungen ansehen und wo sie sind
 	ru=Посмотреть новое и где оно находится
 	it=Guarda le novità e dove si trovano
+Network drives and USB sticks have no Recycle Bin. What you delete there now goes to this bin instead of being gone at once.
+	de=Netzlaufwerke und USB-Sticks haben keinen Papierkorb. Was Sie dort löschen, kommt jetzt in diesen Papierkorb, statt sofort weg zu sein.
+	ru=На сетевых дисках и USB-накопителях нет корзины. Теперь удалённое там попадает в эту корзину, а не исчезает сразу.
+	it=Le unità di rete e le chiavette USB non hanno un Cestino. Ciò che elimini lì ora va in questo cestino invece di sparire subito.
+Click CircleBack bin to put files back or delete them for good. There you can also have old ones deleted by themselves.
+	de=Klicken Sie auf CircleBack-Papierkorb, um Dateien zurückzulegen oder endgültig zu löschen. Dort können Sie alte auch automatisch löschen lassen.
+	ru=Нажмите «Корзина CircleBack», чтобы вернуть файлы или удалить их навсегда. Там же можно включить автоматическое удаление старых.
+	it=Fai clic su Cestino di CircleBack per ripristinare i file o eliminarli definitivamente. Lì puoi anche far eliminare da soli quelli vecchi.
 Above the lists in Clean up
 	de=Über den Listen in Aufräumen
 	ru=Над списками в разделе «Очистка»

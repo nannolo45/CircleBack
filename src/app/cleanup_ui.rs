@@ -362,7 +362,7 @@ fn background<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Se
         .map(|_| rx)
 }
 
-fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Color32) {
+pub(super) fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Color32) {
     let r = Rect::from_center_size(c, Vec2::splat(15.0));
     let round = pal.r.min(4.0);
     if on {
@@ -373,7 +373,7 @@ fn tick_box(p: &egui::Painter, pal: &Palette, c: egui::Pos2, on: bool, ink: Colo
     }
 }
 
-fn line(p: &egui::Painter, at: egui::Pos2, w: f32, text: &str, font: FontId, color: Color32) -> Rect {
+pub(super) fn line(p: &egui::Painter, at: egui::Pos2, w: f32, text: &str, font: FontId, color: Color32) -> Rect {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(20.0));
     let g = p.layout_job(job);

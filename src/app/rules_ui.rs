@@ -84,7 +84,7 @@ impl App {
             .steps
             .iter()
             .filter_map(|s| match s {
-                UndoStep::MoveBack { was: p, .. } | UndoStep::Restore(p) => Some(p.clone()),
+                UndoStep::MoveBack { was: p, .. } | UndoStep::FromBin { was: p, .. } | UndoStep::Restore(p) => Some(p.clone()),
                 _ => None,
             })
             .collect();
