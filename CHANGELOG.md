@@ -2,7 +2,15 @@
 
 Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
-New versions go at the top, under a "## x.y.z" heading.
+New versions go at the top, under a "## x.y.z" heading. An item that starts
+with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
+which shows people where it is and what it is for.
+
+## 0.17.60
+- After an update, What's new shows each new feature as a card: what it is for, a small picture of where it is, the menu or button that opens it, and its key
+- Show me on a card points at the real button in the window, one step at a time. You can click it right there
+- Features you haven't used yet have a New mark in the sidebar, on buttons and in the right-click menu. It goes away once you use them, or after two weeks
+- You can open What's new again at any time from the ⋯ menu, or in Settings under Help and guide
 
 ## 0.17.59
 - Clean up: two network drives that lead to the same folder no longer make one file look like two copies. Before a copy is removed, CircleBack also makes sure that it isn't the file that stays
