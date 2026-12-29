@@ -7,6 +7,8 @@ with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
 ## 0.17.63
+- Duplicates in Clean up are one line per file, however many copies there are. Below the list you see all of them side by side, with picture, folder and date: click the one to keep, or press its number, and the others are ticked. Keep all here decides for every file that is also in that folder
+- Raw photos show their picture as a thumbnail (Fujifilm, Nikon, Sony, Canon CR2 and DNG), also where Windows has none
 - Clean up remembers what it read of each file: the next scan reads only new and changed files, and a stopped scan goes on where it was. Copies are still compared in full before they are removed
 - Clean up shows its last lists again after you close or update CircleBack, with your ticks and the time of the scan
 

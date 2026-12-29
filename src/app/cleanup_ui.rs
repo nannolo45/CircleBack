@@ -17,6 +17,8 @@ const ARMED_FOR: Duration = Duration::from_secs(5);
 const CARD_H: f32 = 104.0;
 /// Room for the tick box in front of a row.
 const TICK_W: f32 = 26.0;
+/// The files of one set next to each other, under the list.
+const COMPARE_H: f32 = 158.0;
 
 /// Something the keyboard can stand on, on the first page.
 #[derive(Clone, PartialEq, Debug)]
@@ -28,6 +30,8 @@ enum Stop {
     Clean,
     Card(Kind),
 }
+
+type RowsFor = (u64, String, Vec<(ResultSort, bool)>, Option<usize>);
 
 struct Review {
     kind: Kind,
@@ -48,9 +52,16 @@ struct Review {
     items: Vec<usize>,
     rows: Vec<Row>,
     folders: Vec<Folder>,
+    /// Duplicates that aren't grouped by folder: the copies of each file that
+    /// stays, as far as they pass the filter.
+    sets: Vec<Vec<usize>>,
+    /// For the files next to each other: how many of the sets have one in the
+    /// same folder. And what that was worked out for.
+    alike: Vec<usize>,
+    alike_for: Option<(RowsFor, usize)>,
     /// What that was made for. The last is how often a folder was opened or
     /// closed, or None when the list isn't grouped.
-    rows_for: Option<(u64, String, Vec<(ResultSort, bool)>, Option<usize>)>,
+    rows_for: Option<RowsFor>,
     folds: usize,
 }
 
@@ -60,6 +71,8 @@ enum Row {
     Folder(usize),
     /// An index into the items of the group.
     Item(usize),
+    /// An index into the sets of copies.
+    Set(usize),
 }
 
 /// The items of a list that lie in one folder.
@@ -73,7 +86,7 @@ struct Folder {
 
 impl Review {
     fn new(kind: Kind) -> Self {
-        Self { kind, query: String::new(), sort: Vec::new(), unfolded: HashSet::new(), cursor: 0, anchor: 0, reveal: false, open_sort: false, find: false, page: 10, items: Vec::new(), rows: Vec::new(), folders: Vec::new(), rows_for: None, folds: 0 }
+        Self { kind, query: String::new(), sort: Vec::new(), unfolded: HashSet::new(), cursor: 0, anchor: 0, reveal: false, open_sort: false, find: false, page: 10, items: Vec::new(), rows: Vec::new(), folders: Vec::new(), sets: Vec::new(), alike: Vec::new(), alike_for: None, rows_for: None, folds: 0 }
     }
 }
 
@@ -124,6 +137,7 @@ impl Review {
         match self.rows.get(row) {
             Some(Row::Folder(k)) => &self.folders[*k].items,
             Some(Row::Item(k)) => std::slice::from_ref(k),
+            Some(Row::Set(k)) => &self.sets[*k],
             None => &[],
         }
     }
@@ -137,6 +151,27 @@ impl Review {
             sort_items(all, &mut self.items, &levels);
         }
         self.folders.clear();
+        self.sets.clear();
+        if !grouped && self.kind == Kind::Duplicates {
+            let mut at: HashMap<&Path, usize> = HashMap::new();
+            // Each set as one file: the one that stays, with what the copies take.
+            let mut stand: Vec<Item> = Vec::new();
+            for &k in &self.items {
+                let i = &all[k];
+                let Some(keep) = &i.keep else { continue };
+                let n = *at.entry(&keep.path).or_insert_with(|| {
+                    self.sets.push(Vec::new());
+                    stand.push(Item { bytes: 0, ..stays(i) });
+                    stand.len() - 1
+                });
+                self.sets[n].push(k);
+                stand[n].bytes += i.bytes;
+            }
+            let mut order: Vec<usize> = (0..stand.len()).collect();
+            sort_items(&stand, &mut order, &levels);
+            self.rows = order.into_iter().map(Row::Set).collect();
+            return;
+        }
         if !grouped {
             self.rows = self.items.iter().map(|&k| Row::Item(k)).collect();
             return;
@@ -183,6 +218,36 @@ impl Review {
 }
 
 const LEVELS: usize = 3;
+
+/// The file that stays, for a copy of it (or the copy, if none does).
+fn stays(i: &Item) -> Item {
+    let Some(k) = &i.keep else { return i.clone() };
+    let name = k.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Item { path: k.path.clone(), name, bytes: k.raw.unwrap_or(i.bytes), modified: k.modified, ticked: false, keep: None, ..i.clone() }
+}
+
+/// All the files of the set that `one` is in: the file that stays (None) and
+/// its copies. In an order that a choice doesn't change.
+fn set_of(items: &[Item], one: usize) -> Vec<(Option<usize>, Item)> {
+    let Some(keep) = items.get(one).and_then(|i| i.keep.as_ref()) else { return Vec::new() };
+    let same = |i: &Item| i.keep.as_ref().is_some_and(|k| k.path == keep.path);
+    let mut v: Vec<(Option<usize>, Item)> = items.iter().enumerate().filter(|(_, i)| same(i)).map(|(k, i)| (Some(k), i.clone())).collect();
+    v.push((None, stays(&items[one])));
+    v.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+    v
+}
+
+/// The folder of `p` without what it shares with that of `other`.
+fn folder_from<'a>(p: &'a Path, other: &Path) -> &'a Path {
+    let dir = p.parent().unwrap_or(p);
+    let shared = dir.components().zip(other.parent().unwrap_or(other).components()).take_while(|(a, b)| a == b).count();
+    let rest: &Path = {
+        let mut c = dir.components();
+        c.by_ref().take(shared).for_each(drop);
+        c.as_path()
+    };
+    if rest.as_os_str().is_empty() { dir } else { rest }
+}
 
 fn sort_items(all: &[Item], items: &mut [usize], levels: &[(ResultSort, bool)]) {
     let day = super::day_of();
@@ -805,9 +870,11 @@ impl App {
     pub(super) fn cleanup_entry(&self) -> Option<Entry> {
         let v = self.cleanup.review.as_ref()?;
         let g = self.cleanup.report.as_ref()?.group(v.kind)?;
-        let Some(Row::Item(k)) = v.rows.get(v.cursor) else { return None };
-        let i = g.items.get(*k)?;
-        Some(as_entry(i))
+        match v.rows.get(v.cursor)? {
+            Row::Item(k) => g.items.get(*k).map(as_entry),
+            Row::Set(k) => g.items.get(*v.sets.get(*k)?.first()?).map(|i| as_entry(&stays(i))),
+            Row::Folder(_) => None,
+        }
     }
 
     /// Open the folder the cursor is on, or close it or the one around it.
@@ -865,6 +932,41 @@ impl App {
         c.unsaved = Some(Instant::now());
     }
 
+    /// These files stay, and the other copies in their sets are ticked.
+    fn cleanup_stay(&mut self, paths: HashSet<PathBuf>) -> usize {
+        let c = &mut self.cleanup;
+        let paths = paths.into_iter().filter(|p| !c.going.contains(p)).collect();
+        let n = c.report.as_mut().map_or(0, |r| r.stay(&paths));
+        c.changed();
+        // The lines stay where they are: jumping away on a choice would lose the place.
+        if let Some(v) = &mut c.review
+            && !v.sets.is_empty()
+            && let Some(f) = &mut v.rows_for
+        {
+            f.0 = c.rev;
+        }
+        n
+    }
+
+    /// The number of a file was pressed: that one stays.
+    fn cleanup_choose(&mut self, n: usize) {
+        let c = &self.cleanup;
+        let (Some(r), Some(v)) = (&c.report, &c.review) else { return };
+        if v.kind != Kind::Duplicates {
+            return;
+        }
+        let Some(g) = r.group(v.kind) else { return };
+        let one = match v.rows.get(v.cursor) {
+            Some(Row::Folder(_)) | None => return,
+            Some(_) => v.at(v.cursor)[0],
+        };
+        let Some((_, i)) = set_of(&g.items, one).into_iter().nth(n) else { return };
+        let on = matches!(v.rows[v.cursor], Row::Set(_));
+        if self.cleanup_stay(HashSet::from([i.path])) > 0 && on {
+            self.cleanup_step(1);
+        }
+    }
+
     fn cleanup_press(&mut self, s: Stop) {
         self.cleanup.at = Some(s.clone());
         match s {
@@ -900,6 +1002,7 @@ impl App {
         let keys = self.keymap.clone();
         let mut acts = Vec::new();
         let mut moves: Vec<(Key, bool)> = Vec::new();
+        let mut number = None;
         let (mut press, mut enter, mut esc, mut all, mut delete) = (false, false, false, false, false);
         ctx.input_mut(|i| {
             use keymap::Command as C;
@@ -932,6 +1035,11 @@ impl App {
                 }
                 if i.consume_key(Modifiers::NONE, k) {
                     moves.push((k, false));
+                }
+            }
+            for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() {
+                if i.consume_key(Modifiers::NONE, k) {
+                    number = Some(n);
                 }
             }
             // Nothing typed here is meant for the files behind the page.
@@ -971,6 +1079,9 @@ impl App {
                     let to = self.cleanup.review.as_ref().map_or(0, |v| v.cursor);
                     self.cleanup_tick(from, to, Some(true));
                 }
+            }
+            if let Some(n) = number {
+                self.cleanup_choose(n);
             }
             let at = self.cleanup.review.as_ref().map_or(0, |v| v.cursor);
             if press {
@@ -1564,8 +1675,78 @@ impl App {
             ui.add(egui::Label::new(RichText::new(t).color(if n > 0 { pal.accent } else { pal.muted })).truncate());
         });
 
+        // The files of the line the cursor is on, next to each other.
+        let mut body = Rect::from_min_max(head.left_bottom(), foot.right_top());
+        let mut chosen: Option<HashSet<PathBuf>> = None;
+        let mut tick_one: Option<usize> = None;
+        let mut acts = Vec::new();
+        let one = match v.rows.get(v.cursor) {
+            Some(Row::Folder(_)) | None => None,
+            Some(_) => v.at(v.cursor).first().copied(),
+        };
+        if v.kind.compared() && body.height() > COMPARE_H + 170.0 {
+            let panel = body.with_min_y(body.bottom() - COMPARE_H);
+            body.set_bottom(panel.top());
+            ui.painter().rect_filled(panel, 0.0, pal.text.gamma_multiply(0.03));
+            ui.painter().hline(panel.x_range(), panel.top(), Stroke::new(1.0, pal.divider));
+            let set = one.map(|k| set_of(&g.items, k)).unwrap_or_default();
+            let now = v.rows_for.clone().map(|f| (f, v.cursor));
+            if v.alike_for != now {
+                let listed: HashSet<&Path> = v.items.iter().filter_map(|&k| g.items[k].keep.as_ref()).map(|k| k.path.as_path()).collect();
+                v.alike = set
+                    .iter()
+                    .map(|(_, f)| {
+                        let dir = f.path.parent();
+                        let there = g.items.iter().filter_map(|i| i.keep.as_ref().map(|k| (i, k.path.as_path())));
+                        there.filter(|(i, k)| listed.contains(k) && (k.parent() == dir || i.path.parent() == dir)).map(|(_, k)| k).collect::<HashSet<_>>().len()
+                    })
+                    .collect();
+                v.alike_for = now;
+            }
+            let mut p = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink2(vec2(theme::SP_M, theme::SP_XS))).layout(egui::Layout::top_down(egui::Align::Min)));
+            let hint = if v.kind == Kind::Duplicates { tr!("Click the one to keep, or press its number. The others are ticked.") } else { tr!("The raw photo stays. Click the JPG to tick it.") };
+            p.add(egui::Label::new(RichText::new(if set.is_empty() { "" } else { hint }).size(theme::TEXT_S).color(pal.muted)).truncate());
+            let w = ((p.available_width() - theme::SP_S * (set.len().max(1) - 1) as f32) / set.len().max(1) as f32).clamp(230.0, 420.0);
+            egui::ScrollArea::horizontal().id_salt("cleanup_compare").auto_shrink([false, false]).show(&mut p, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SP_S;
+                    let other = |n: usize| &set[if n == 0 { 1 } else { 0 }].1;
+                    for (n, (at, f)) in set.iter().enumerate() {
+                        let thumb = self.thumbs.get(&as_entry(f), 96.0 * ui.pixels_per_point());
+                        let away = going.contains(&f.path);
+                        let c = Card { n, file: f, other: other(n), stays: at.is_none(), fixed: v.kind != Kind::Duplicates, alike: v.alike.get(n).copied().unwrap_or(0) };
+                        ui.push_id(&f.path, |ui| {
+                            let r = ui.add_enabled_ui(!away, |ui| compare_card(ui, &pal, w, &c, thumb)).inner;
+                            match r.1 {
+                                Some(Pick::This) if c.fixed => tick_one = *at,
+                                Some(Pick::This) => chosen = Some(HashSet::from([f.path.clone()])),
+                                Some(Pick::Tick) => tick_one = *at,
+                                Some(Pick::Folder) => {
+                                    let dir = f.path.parent();
+                                    let listed: HashSet<&Path> = v.items.iter().filter_map(|&k| g.items[k].keep.as_ref()).map(|k| k.path.as_path()).collect();
+                                    let sets = g.items.iter().filter_map(|i| i.keep.as_ref().map(|k| (i, k.path.as_path()))).filter(|(_, k)| listed.contains(k));
+                                    chosen = Some(sets.flat_map(|(i, k)| [i.path.as_path(), k]).filter(|p| p.parent() == dir).map(Path::to_path_buf).collect());
+                                }
+                                None => {}
+                            }
+                            r.0.context_menu(|ui| {
+                                menu_look(ui);
+                                if ui.button(tr!("Show in its folder")).clicked() {
+                                    acts.push(Action::ShowFile(f.path.clone()));
+                                    ui.close();
+                                }
+                                if ui.button(tr!("Copy path")).clicked() {
+                                    acts.push(Action::CopyPath(f.path.clone()));
+                                    ui.close();
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+        }
+
         // The list.
-        let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
         list.spacing_mut().item_spacing = Vec2::ZERO;
         let mut titles = list.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(body.min + vec2(TICK_W, 0.0), body.max)).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -1595,12 +1776,56 @@ impl App {
         let mut keep: Option<PathBuf> = None;
         let mut keep_these: Option<HashSet<PathBuf>> = None;
         let mut fold = None;
-        let mut acts = Vec::new();
         let items = &g.items;
         let out = area.show_rows(&mut list, row_h, v.rows.len(), |ui, range| {
             for row in range {
                 let i = match v.rows[row] {
                     Row::Item(k) => &items[k],
+                    Row::Set(k) => {
+                        let set = &v.sets[k];
+                        let copies: Vec<&Item> = set.iter().map(|&k| &items[k]).collect();
+                        let leaving = copies.iter().all(|i| going.contains(&i.path));
+                        let opacity = ui.opacity();
+                        if leaving {
+                            ui.multiply_opacity(0.45);
+                        }
+                        let keep = stays(copies[0]);
+                        let resp = set_row(ui, &pal, &cols, &keep, &copies, row_h, row == v.cursor);
+                        ui.set_opacity(opacity);
+                        if resp.clicked() {
+                            // The box ticks, the rest of the line shows the files below.
+                            let on_box = resp.interact_pointer_pos().is_some_and(|p| p.x < resp.rect.left() + TICK_W + 8.0);
+                            if ui.input(|x| x.modifiers.shift) {
+                                ticks = Some((v.anchor, row, Some(true)));
+                            } else if on_box {
+                                ticks = Some((row, row, None));
+                            }
+                            (v.cursor, v.anchor) = (row, row);
+                        }
+                        if resp.secondary_clicked() {
+                            (v.cursor, v.anchor) = (row, row);
+                        }
+                        resp.context_menu(|ui| {
+                            menu_look(ui);
+                            if ui.add(egui::Button::new(tr!("Full-screen preview")).shortcut_text(tr!("Enter"))).clicked() {
+                                acts.push(Action::QuickLook);
+                                ui.close();
+                            }
+                            if ui.button(tr!("Show the copy that stays")).clicked() {
+                                acts.push(Action::ShowFile(keep.path.clone()));
+                                ui.close();
+                            }
+                            ui.separator();
+                            for i in &copies {
+                                let dir = folder_from(&i.path, &keep.path).display();
+                                if ui.add_enabled(!leaving, egui::Button::new(trf!("Keep the one in {dir}"))).clicked() {
+                                    chosen = Some(HashSet::from([i.path.clone()]));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        continue;
+                    }
                     Row::Folder(k) => {
                         let f = &v.folders[k];
                         let ticked = f.items.iter().filter(|&&k| items[k].ticked).count();
@@ -1696,6 +1921,7 @@ impl App {
             v.fold(k);
         }
         let last = v.rows.len().saturating_sub(1);
+        let kind = v.kind;
         self.cleanup.review = Some(v);
         self.actions.extend(acts);
         if let Some((a, b, on)) = ticks {
@@ -1703,6 +1929,19 @@ impl App {
         }
         if tick_all {
             self.cleanup_tick(0, last, Some(!all));
+        }
+        if let Some(p) = chosen {
+            let n = self.cleanup_stay(p);
+            if n > 1 {
+                self.status = Some((trf!("Decided for {n} files at once: look through them, then remove the ticked copies"), false));
+            }
+        }
+        if let Some(k) = tick_one {
+            let c = &mut self.cleanup;
+            if let Some(i) = c.report.as_mut().and_then(|r| r.group_mut(kind)).and_then(|g| g.items.get_mut(k)).filter(|i| !c.going.contains(&i.path)) {
+                i.ticked = !i.ticked;
+                c.unsaved = Some(Instant::now());
+            }
         }
         if let Some(p) = keep
             && let Some(r) = &mut self.cleanup.report
@@ -1812,6 +2051,119 @@ fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cur
     resp
 }
 
+/// One file of a set, for the files next to each other.
+struct Card<'a> {
+    n: usize,
+    file: &'a Item,
+    /// Another one of the set, to show in what the folders differ.
+    other: &'a Item,
+    stays: bool,
+    /// Which one stays can't be changed.
+    fixed: bool,
+    /// How many sets have a file in the same folder.
+    alike: usize,
+}
+
+enum Pick {
+    This,
+    Tick,
+    /// The ones in this folder, in all the sets.
+    Folder,
+}
+
+fn compare_card(ui: &mut Ui, pal: &Palette, w: f32, c: &Card, thumb: Option<(egui::TextureId, Vec2)>) -> (egui::Response, Option<Pick>) {
+    let mut pick = None;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 112.0), Sense::click());
+    let goes = !c.stays && c.file.ticked;
+    let edge = if c.stays { Stroke::new(1.5, pal.accent) } else { Stroke::new(1.0, pal.border) };
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    p.rect_filled(rect, pal.r + 2.0, if resp.hovered() { pal.hover } else if c.stays { pal.tint(0.12) } else { pal.chrome });
+    p.rect_stroke(rect, pal.r + 2.0, edge, egui::StrokeKind::Inside);
+    let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(96.0));
+    let dim = if goes { 0.45 } else { 1.0 };
+    match thumb {
+        Some((id, size)) => {
+            p.image(id, crate::thumbs::fit(pic, size), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(dim));
+        }
+        None => paint_icon(&p, Rect::from_center_size(pic.center(), Vec2::splat(44.0)), file_kind(&c.file.name), false),
+    }
+    let x = pic.right() + theme::SP_S;
+    let room = rect.right() - theme::SP_S - x;
+    let ink = pal.text.gamma_multiply(if goes { 0.6 } else { 1.0 });
+    let name = if c.fixed { c.file.name.clone() } else { format!("{}  {}", c.n + 1, c.file.name) };
+    line(&p, egui::pos2(x, rect.top() + 7.0), room, &name, FontId::proportional(theme::TEXT_M), ink);
+    let dir = folder_from(&c.file.path, &c.other.path).display().to_string();
+    line(&p, egui::pos2(x, rect.top() + 27.0), room, &dir, FontId::proportional(theme::TEXT_S), ink);
+    let about = format!("{} · {}", fs::format_time(c.file.modified), fs::format_size(c.file.bytes));
+    line(&p, egui::pos2(x, rect.top() + 44.0), room, &about, FontId::proportional(theme::TEXT_S), pal.muted);
+    let at = egui::pos2(x, rect.top() + 63.0);
+    if c.stays {
+        line(&p, at, room, tr!("Stays##card"), FontId::proportional(theme::TEXT_M), pal.accent);
+    } else {
+        let hit = Rect::from_min_size(at - vec2(2.0, 2.0), vec2(room.min(110.0), 20.0));
+        let b = ui.interact(hit, ui.scope_id().with("tick"), Sense::click());
+        tick_box(&p, pal, at + vec2(7.5, 8.0), goes, pal.accent);
+        line(&p, at + vec2(21.0, 0.0), room - 21.0, tr!("Remove##card"), FontId::proportional(theme::TEXT_M), pal.text);
+        b.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, goes, &c.file.name));
+        if b.clicked() {
+            pick = Some(Pick::Tick);
+        }
+    }
+    if !c.fixed && c.alike > 1 {
+        let r = Rect::from_min_size(egui::pos2(x, rect.bottom() - 27.0), vec2(room, 20.0));
+        let t = RichText::new(trf!("Keep all here ({})", c.alike)).size(theme::TEXT_S);
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        b.spacing_mut().button_padding.y = 0.0;
+        let b = b.add(egui::Button::new(t).truncate());
+        if b.on_hover_text(tr!("In every set of this list with a file in this folder, that one stays and the others are ticked")).clicked() {
+            pick = Some(Pick::Folder);
+        }
+    }
+    let label = if c.stays { trf!("Stays: {}", c.file.path.display()) } else { c.file.path.display().to_string() };
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, c.stays, &label));
+    if resp.clicked() && pick.is_none() {
+        pick = Some(Pick::This);
+    }
+    (resp.on_hover_text(c.file.path.display().to_string()), pick)
+}
+
+/// A file with its copies, on one line of the list.
+fn set_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, keep: &Item, copies: &[&Item], h: f32, cursor: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let row = rect.shrink2(vec2(6.0, 1.0));
+    let ticked = copies.iter().filter(|i| i.ticked).count();
+    let all = ticked == copies.len();
+    if ticked > 0 {
+        ui.painter().rect_filled(row, pal.r, pal.tint(0.14));
+    } else if resp.hovered() {
+        ui.painter().rect_filled(row, pal.r, pal.hover);
+    }
+    if cursor {
+        ui.painter().rect_stroke(row, pal.r, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+    }
+    let at = rect.left_center() + vec2(20.0, 0.0);
+    tick_box(ui.painter(), pal, at, all, pal.accent);
+    if ticked > 0 && !all {
+        ui.painter().rect_filled(Rect::from_center_size(at, Vec2::splat(7.0)), 1.5, pal.accent);
+    }
+    let left = rect.left() + TICK_W;
+    paint_icon(ui.painter(), Rect::from_center_size(egui::pos2(left + 24.0, rect.top() + 12.0), Vec2::splat(15.0)), file_kind(&keep.name), false);
+    let [name, date, size] = cols.edges(left, rect.right());
+    let cell = |l: f32, r: f32, y: f32| Rect::from_min_size(egui::pos2(l, rect.top() + y), vec2((r - l).max(0.0), 24.0));
+    let dir = |p: &Path| p.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    cell_text(ui, cell(left + 32.0, name, 0.0), &keep.name, theme::TEXT_M, pal.text, false);
+    cell_text(ui, cell(name, date, 0.0), &dir(&keep.path), theme::TEXT_S, pal.muted, false);
+    cell_text(ui, cell(date, size, 0.0), &fs::format_short_time(keep.modified), theme::TEXT_S, pal.muted, true);
+    let bytes = copies.iter().map(|i| i.bytes).sum();
+    cell_text(ui, cell(size, rect.right() - 8.0, 0.0), &fs::format_size(bytes), theme::TEXT_S, pal.text, true);
+    let folders: Vec<String> = copies.iter().map(|i| folder_from(&i.path, &keep.path).display().to_string()).collect();
+    let n = copies.len();
+    let n = trf!("{n} {n|copy|copies}");
+    cell_text(ui, cell(left + 32.0, date, 18.0), &format!("{n}: {}", folders.join("  ·  ")), theme::TEXT_S, pal.muted, false);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, all, &keep.name));
+    resp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1865,6 +2217,25 @@ mod tests {
         assert_eq!(v.levels().len(), 3);
         v.sort_by(ResultSort::Size);
         assert_eq!(v.levels().iter().filter(|l| l.0 == ResultSort::Size).count(), 1);
+    }
+
+    #[test]
+    fn each_set_of_copies_is_one_line() {
+        let all = [item("/n/1", 5, 1, Some("/x/1")), item("/n/2", 6, 1, Some("/x/2")), item("/m/1", 5, 1, Some("/x/1"))];
+        let mut v = Review::new(Kind::Duplicates);
+        v.arrange(&all, false);
+        // What the copies take together counts.
+        assert_eq!(v.rows, [Row::Set(0), Row::Set(1)]);
+        assert_eq!((v.at(0), v.at(1)), (&[0, 2][..], &[1][..]));
+        v.sort_by(ResultSort::Name);
+        v.sort_by(ResultSort::Name);
+        v.arrange(&all, false);
+        assert_eq!((v.at(0), v.at(1)), (&[1][..], &[0, 2][..]));
+        let set: Vec<_> = set_of(&all, 2).into_iter().map(|(k, i)| (k, i.path.display().to_string())).collect();
+        assert_eq!(set, [(Some(2), "/m/1".to_owned()), (Some(0), "/n/1".to_owned()), (None, "/x/1".to_owned())]);
+        let f = |a: &str, b: &str| folder_from(Path::new(a), Path::new(b)).display().to_string();
+        assert_eq!(f("/foto/new/820/1.raf", "/foto/2026/1.raf"), "new/820");
+        assert_eq!(f("/foto/2026/1.raf", "/foto/2026/2.raf"), "/foto/2026");
     }
 
     #[test]

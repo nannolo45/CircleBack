@@ -278,7 +278,7 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 
 | Card | What is in it |
 |---|---|
-| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. The scan compares the size and parts of each file. When you remove copies, they are first compared with the one that stays from start to end, and what differs is left alone. That can take a while on a network drive: the line at the bottom shows how long, and **Stop** ends it with nothing removed. One copy always stays, and each row says which; right-click and choose **Keep this one instead** to swap. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
+| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. The scan compares the size and parts of each file. When you remove copies, they are first compared with the one that stays from start to end, and what differs is left alone. That can take a while on a network drive: the line at the bottom shows how long, and **Stop** ends it with nothing removed. One copy always stays. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
 | Large files | 100 MB or more. Files of programs, games and projects are marked as such |
 | Old downloads | In Downloads for more than 90 days |
 | Installers | Setup files and packages |
@@ -296,6 +296,13 @@ moved; the line at the bottom says how many there are.
 stay. Click the box to tick everything in it, or the line to open it (**Left / Right** on
 the keyboard). For duplicates, right-click a folder and choose **Keep the ones in this
 folder instead** to swap which copies stay.
+
+**Duplicates** has one line per file, however many copies there are; the size is what they
+take together. Below the list, all files of the line are side by side. Click the one to keep
+or press its number: it stays, the others are ticked, and with the number you go on to the
+next line. **Remove** on a file ticks just that one. **Keep all here** decides for every
+file in the list that is also in that folder; the number says how many. Nothing is removed
+until you press **Delete** or the button.
 
 **Copy log** puts a text on the clipboard that says what was found, how duplicates were
 matched and which copy stays, for a second opinion before you remove anything. It holds

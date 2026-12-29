@@ -274,6 +274,35 @@ impl Report {
         }
     }
 
+    /// The user decided: in each set of copies with one of `paths` that one
+    /// stays, and the others are ticked. Returns how many sets that were.
+    pub fn stay(&mut self, paths: &HashSet<PathBuf>) -> usize {
+        let Some(g) = self.group_mut(Kind::Duplicates) else { return 0 };
+        // The file that stays now, and the one that is to stay. Where several of
+        // a set are among `paths`, rather no change, then the first.
+        let mut to: HashMap<PathBuf, Kept> = HashMap::new();
+        for i in &g.items {
+            let Some(k) = &i.keep else { continue };
+            if paths.contains(&k.path) {
+                to.insert(k.path.clone(), k.clone());
+            } else if paths.contains(&i.path) {
+                to.entry(k.path.clone()).or_insert_with(|| Kept { path: i.path.clone(), raw: None, modified: i.modified });
+            }
+        }
+        for i in &mut g.items {
+            let Some(old) = i.keep.clone() else { continue };
+            let Some(new) = to.get(&old.path) else { continue };
+            if i.path == new.path {
+                i.name = file_name(&old.path);
+                (i.path, i.modified) = (old.path, old.modified);
+            }
+            i.keep = Some(new.clone());
+            // Two in the chosen folder: which of them goes was not asked.
+            i.ticked = !paths.contains(&i.path);
+        }
+        to.len()
+    }
+
     /// Of a set of copies, keep the one at `path` instead.
     pub fn keep_instead(&mut self, path: &Path) {
         let Some(g) = self.group_mut(Kind::Duplicates) else { return };
@@ -2032,6 +2061,42 @@ mod tests {
         now.sort();
         assert_eq!(now, want);
         assert_eq!(look(&t, g.items.clone()).len(), 7);
+    }
+
+    #[test]
+    fn the_chosen_one_stays_and_the_others_go() {
+        let t = Tree::new("choose");
+        for p in ["a/1.bin", "b/1.bin", "c/1.bin"] {
+            t.file(p, 1, BIG);
+        }
+        for p in ["a/2.bin", "b/2.bin", "b/2 more.bin"] {
+            t.file(p, 2, BIG);
+        }
+        t.file("a/3.bin", 3, BIG);
+        t.file("c/3.bin", 3, BIG);
+        let mut r = run(&t.places(), 0);
+        let set = |r: &Report, stem: &str| -> (PathBuf, Vec<(PathBuf, bool)>) {
+            let items: Vec<&Item> = r.group(Kind::Duplicates).unwrap().items.iter().filter(|i| i.name.starts_with(stem)).collect();
+            let keep = items[0].keep.as_ref().unwrap().path.clone();
+            assert!(items.iter().all(|i| i.keep.as_ref().unwrap().path == keep && i.path != keep), "one stays, and is not listed");
+            let mut v: Vec<_> = items.iter().map(|i| (i.path.clone(), i.ticked)).collect();
+            v.sort();
+            (keep, v)
+        };
+        for want in ["c", "a", "b", "b"] {
+            assert_eq!(r.stay(&HashSet::from([t.at(want).join("1.bin")])), 1);
+            let (keep, others) = set(&r, "1");
+            assert_eq!(keep, t.at(want).join("1.bin"));
+            assert_eq!(others, ["a", "b", "c"].iter().filter(|d| **d != want).map(|d| (t.at(d).join("1.bin"), true)).collect::<Vec<_>>());
+        }
+        // A folder, in all the sets that have a file there.
+        let there = ["1.bin", "2.bin", "2 more.bin"].map(|n| t.at("b").join(n));
+        assert_eq!(r.stay(&there.iter().cloned().collect()), 2);
+        let (keep, others) = set(&r, "2");
+        assert_eq!(keep.parent(), Some(t.at("b").as_path()));
+        assert_eq!(others.iter().map(|x| (x.0.parent().unwrap() == t.at("a"), x.1)).collect::<Vec<_>>(), [(true, true), (false, false)]);
+        let gone = look(&t, r.group(Kind::Duplicates).unwrap().items.iter().filter(|i| i.ticked).cloned().collect());
+        assert!(gone.iter().all(|i| !there.contains(&i.path)) && gone.len() >= 3);
     }
 
     #[test]

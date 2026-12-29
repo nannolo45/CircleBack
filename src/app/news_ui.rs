@@ -122,6 +122,15 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
+            since: "0.17.63",
+            icon: Glyph::Split,
+            title: tr!("Duplicates side by side"),
+            why: tr!("Shows all copies of a file next to each other, so you can decide which one stays. Press its number, then go on with the next."),
+            steps: vec![Step { spot: Spot::Cleanup, say: tr!("Click Clean up and open Duplicates. The files of a line are below the list: click the one to keep."), go: None }],
+            menu: None,
+            key: Some(keymap::Command::Cleanup),
+        },
+        Tip {
             since: "0.17.61",
             icon: Glyph::Columns,
             title: tr!("Clean up folder by folder"),
