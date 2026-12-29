@@ -289,7 +289,7 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 
 | Card | What is in it |
 |---|---|
-| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. The scan compares the size and parts of each file. When you remove copies, they are first compared with the one that stays from start to end, and what differs is left alone. That can take a while on a network drive: the line at the bottom shows how long, and **Stop** ends it with nothing removed. One copy always stays. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
+| Duplicates | Files of 256 KB or more with the same contents, whatever they are called. The scan compares the size and parts of each file. When you remove copies, they are first compared with the one that stays from start to end, and what differs is left alone. That can take a while on a network drive: the panel at the bottom of the window shows how long, wherever you are in CircleBack, and **Stop** ends it with nothing removed. One copy always stays. Only copies in Downloads, on the desktop or right next to the original are ticked for you: a copy elsewhere may be your backup |
 | Large files | 100 MB or more. Files of programs, games and projects are marked as such |
 | Old downloads | In Downloads for more than 90 days |
 | Installers | Setup files and packages |

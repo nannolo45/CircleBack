@@ -326,7 +326,19 @@ struct Scan {
     rx: Receiver<Report>,
 }
 
+/// Something that runs, as the panel with the file operations shows it.
+pub(super) struct Work {
+    pub title: String,
+    /// How far it is, once that can be said.
+    pub part: Option<f32>,
+    pub info: String,
+    pub current: String,
+    pub stop: Option<Action>,
+}
+
 struct Check {
+    id: u64,
+    since: Instant,
     kind: Kind,
     items: Vec<Item>,
     progress: Arc<Progress>,
@@ -370,6 +382,8 @@ pub(super) struct Page {
     swept: Option<Swept>,
     /// Items of a group, looked at again before they go.
     checking: Vec<Check>,
+    /// The number for the next one.
+    next_check: u64,
     /// What was read in full for that.
     known: Arc<Known>,
     /// Sent to the Recycle Bin by this job, and gone from their place.
@@ -641,6 +655,9 @@ impl App {
             c.removed.clear();
             // An answer about the lists before is of no use to the new ones.
             (c.trash, c.last) = (None, None);
+            if !c.checking.is_empty() {
+                self.status = Some((tr!("Stopped, so nothing was removed. What was compared so far is remembered").to_owned(), false));
+            }
             c.checking.clear();
             self.cleanup_note_going();
         }
@@ -653,6 +670,70 @@ impl App {
         let (places, known) = (c.places.clone(), c.known.clone());
         // Asks the drives what they are, which can take a moment.
         c.log = background(&self.ctx, move || crate::cleanup_log::text(&r, &places, &known));
+    }
+
+    /// What goes on here and can't be seen on the page now, for the panel with
+    /// the file operations. The comparison before a removal is always there: it
+    /// is the first part of the removal, and can take longer than the rest.
+    pub(super) fn cleanup_work(&mut self) -> Vec<Work> {
+        let c = &mut self.cleanup;
+        let page = c.open && c.review.is_none();
+        let mut out = Vec::new();
+        for k in &mut c.checking {
+            // Most lists need only a glance: that isn't worth a flicker.
+            if !k.kind.compared() && k.since.elapsed() < Duration::from_millis(700) {
+                continue;
+            }
+            let st = k.progress.status();
+            let left = k.clock.update(&st, Instant::now());
+            out.push(Work {
+                title: trf!("Comparing before removing: {}", crate::i18n::items(k.items.len())),
+                part: left.map(|_| k.clock.fraction),
+                info: left.map(|l| super::nearby_ui::time_left(l.as_secs_f64())).unwrap_or_default(),
+                current: st.folder.display().to_string(),
+                stop: Some(Action::CleanupStop(Some(k.id))),
+            });
+        }
+        if let Some((done, all, _)) = c.sweep.as_ref().filter(|_| !page) {
+            let done = done.load(Ordering::Relaxed);
+            out.push(Work {
+                title: trf!("Deleting for good: {}", crate::i18n::items(*all)),
+                part: Some(done as f32 / (*all).max(1) as f32),
+                info: String::new(),
+                current: String::new(),
+                stop: None,
+            });
+        }
+        if let Some(s) = c.scan.as_mut().filter(|_| !page) {
+            let st = s.progress.status();
+            let left = s.clock.update(&st, Instant::now());
+            let step = match st.step {
+                Step::Listing => 1,
+                Step::Sampling => 2,
+                Step::Comparing => 3,
+            };
+            out.push(Work {
+                title: trf!("Clean up scan, step {step} of 3"),
+                part: left.map(|_| s.clock.fraction),
+                info: left.map(|l| super::nearby_ui::time_left(l.as_secs_f64())).unwrap_or_default(),
+                current: st.folder.display().to_string(),
+                stop: Some(Action::CleanupStop(None)),
+            });
+        }
+        out
+    }
+
+    /// Stop the comparison with this number, or the scan.
+    pub(super) fn cleanup_stop_work(&mut self, id: Option<u64>) {
+        match id {
+            Some(id) => self.cleanup.checking.iter().filter(|c| c.id == id).for_each(|c| c.progress.stop()),
+            None => self.cleanup_stop(),
+        }
+    }
+
+    /// Stop all removals that still compare.
+    pub(super) fn cleanup_stop_checks(&mut self) {
+        self.cleanup.checking.iter().for_each(|c| c.progress.stop());
     }
 
     fn cleanup_stop(&mut self) {
@@ -717,7 +798,9 @@ impl App {
         let progress = Arc::new(Progress::default());
         let (places, pr, known) = (self.cleanup.places.clone(), progress.clone(), self.cleanup.known.clone());
         let rx = background(&self.ctx, move || cleanup::still_true(items, &places, &pr, &known));
-        self.cleanup.checking.extend(rx.map(|rx| Check { kind, items: sent, progress, clock: Clock::default(), rx }));
+        self.cleanup.next_check += 1;
+        let id = self.cleanup.next_check;
+        self.cleanup.checking.extend(rx.map(|rx| Check { id, since: Instant::now(), kind, items: sent, progress, clock: Clock::default(), rx }));
         self.cleanup_note_going();
     }
 
@@ -789,9 +872,7 @@ impl App {
                     c.changed();
                 }
                 Err(crossbeam_channel::TryRecvError::Empty) => {
-                    if c.open {
-                        self.ctx.request_repaint_after(Duration::from_millis(100));
-                    }
+                    self.ctx.request_repaint_after(Duration::from_millis(if c.open { 100 } else { 500 }));
                     c.scan = Some(s);
                 }
                 Err(_) => self.status = Some((tr!("The scan failed").to_owned(), true)),
@@ -852,7 +933,7 @@ impl App {
             }
             checked = true;
         }
-        if self.cleanup.open && !self.cleanup.checking.is_empty() {
+        if !self.cleanup.checking.is_empty() {
             self.ctx.request_repaint_after(Duration::from_millis(200));
         }
         if checked {
@@ -1529,16 +1610,6 @@ impl App {
             v.anchor = v.anchor.min(v.cursor);
             v.rows_for = Some(key);
         }
-        // Copies are read in full before they go, which can take a while.
-        let mut stop_check = false;
-        let check = self.cleanup.checking.iter_mut().find(|c| c.kind == v.kind && c.kind.compared()).map(|c| {
-            let left = c.clock.update(&c.progress.status(), Instant::now());
-            let mut t = trf!("Comparing in full before removing: {}", crate::i18n::items(c.items.len()));
-            if let Some(left) = left {
-                t.push_str(&format!(" · {:.0}% · {}", c.clock.fraction * 100.0, super::nearby_ui::time_left(left.as_secs_f64())));
-            }
-            t
-        });
         let going = &self.cleanup.going;
         let (n, bytes) = g.items.iter().filter(|i| i.ticked && !going.contains(&i.path)).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
         let all = !v.items.is_empty() && v.items.iter().all(|&k| g.items[k].ticked || going.contains(&g.items[k].path));
@@ -1659,18 +1730,12 @@ impl App {
         if g.items.iter().any(|i| going.contains(&i.path)) {
             f.spinner();
         }
-        if check.is_some() {
-            stop_check = f.add(egui::Button::new(tr!("Stop")).min_size(vec2(0.0, 30.0))).clicked();
-        }
         f.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let mut t = if n > 0 { trf!("{n} selected · {}", fs::format_size(bytes)) } else { tr!("Nothing selected").to_owned() };
             // They go too: that must not come as a surprise.
             if n > shown {
                 t.push_str(" · ");
                 t.push_str(&trf!("{} of them hidden by the filter", n - shown));
-            }
-            if let Some(c) = &check {
-                t = if n > 0 { format!("{c} · {t}") } else { c.clone() };
             }
             ui.add(egui::Label::new(RichText::new(t).color(if n > 0 { pal.accent } else { pal.muted })).truncate());
         });
@@ -1960,11 +2025,6 @@ impl App {
         }
         if copy_log {
             self.cleanup_log();
-        }
-        if stop_check {
-            for c in self.cleanup.checking.iter().filter(|c| c.kind.compared()) {
-                c.progress.stop.store(true, Ordering::Relaxed);
-            }
         }
         if back {
             self.cleanup_back();

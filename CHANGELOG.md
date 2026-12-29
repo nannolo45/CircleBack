@@ -10,6 +10,9 @@ which shows people where it is and what it is for.
 - New Eject for USB drives, memory cards and discs: right-click the drive, or use the button on its card on the Drives page. CircleBack waits for running copies, closes what it has open there itself and tells you when it is safe to unplug
 - If another program still uses the drive, CircleBack says so and leaves the drive connected
 
+## 0.17.65
+- A removal started in Clean up now shows at the bottom of the window wherever you are, from the comparison of the files to the end, with how far it is, the time left and Stop. A Clean up scan shows there too while you do something else
+
 ## 0.17.64
 - Duplicates in Clean up are one line per file, however many copies there are. Below the list you see all of them side by side, with picture, folder and date: click the one to keep, or press its number, and the others are ticked. Keep all here decides for every file that is also in that folder
 - Raw photos show their picture as a thumbnail (Fujifilm, Nikon, Sony, Canon CR2 and DNG), also where Windows has none
