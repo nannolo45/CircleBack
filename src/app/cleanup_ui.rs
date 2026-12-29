@@ -1456,9 +1456,11 @@ impl App {
             let t = if all { tr!("Select none") } else { tr!("Select all") };
             tick_all = ui.add(egui::Button::new(t).min_size(vec2(0.0, 26.0))).clicked();
             let group = egui::Button::new(tr!("Group by folder")).min_size(vec2(0.0, 26.0)).selected(grouped);
-            if ui.add(group).clicked() {
+            let group = ui.add(group);
+            if group.clicked() {
                 self.cleanup.by_folder = !grouped;
             }
+            self.news.place(ui, &pal, news_ui::Spot::CleanupFolders, &group, false);
         });
 
         // Foot: what goes, and the button.

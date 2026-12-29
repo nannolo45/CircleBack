@@ -5417,3 +5417,31 @@ See what's new and where it is
 	de=Neuerungen ansehen und wo sie sind
 	ru=Посмотреть новое и где оно находится
 	it=Guarda le novità e dove si trovano
+Above the lists in Clean up
+	de=Über den Listen in Aufräumen
+	ru=Над списками в разделе «Очистка»
+	it=Sopra gli elenchi in Pulizia
+Clean up folder by folder
+	de=Ordner für Ordner aufräumen
+	ru=Очистка по папкам
+	it=Pulizia cartella per cartella
+Shows which folders hold the copies and where the originals are, so you can tick or keep a whole folder at once.
+	de=Zeigt, in welchen Ordnern die Kopien liegen und wo die Originale sind. So können Sie einen ganzen Ordner auf einmal auswählen oder behalten.
+	ru=Показывает, в каких папках лежат копии и где оригиналы, чтобы можно было отметить или оставить сразу всю папку.
+	it=Mostra in quali cartelle sono le copie e dove sono gli originali, così puoi selezionare o tenere un'intera cartella in una volta.
+Click Clean up and scan the drives you want.
+	de=Klicken Sie auf Aufräumen und durchsuchen Sie die gewünschten Laufwerke.
+	ru=Нажмите «Очистка» и просканируйте нужные диски.
+	it=Fai clic su Pulizia ed esegui la scansione delle unità che vuoi.
+After a scan, open a list and click Group by folder. Sort, next to it, takes up to three levels.
+	de=Öffnen Sie nach der Suche eine Liste und klicken Sie auf „Nach Ordner gruppieren“. „Sortieren“ daneben nimmt bis zu drei Ebenen.
+	ru=После сканирования откройте список и нажмите «Группировать по папкам». Сортировка рядом поддерживает до трёх уровней.
+	it=Dopo la scansione apri un elenco e fai clic su Raggruppa per cartella. Ordina, lì accanto, accetta fino a tre livelli.
+Finds JPGs you also have as a raw photo, in any folder. Only those with the same picture go to the Recycle Bin.
+	de=Findet JPGs, die Sie auch als RAW-Foto haben, in jedem Ordner. Nur die mit demselben Bild kommen in den Papierkorb.
+	ru=Находит JPG, которые есть у вас и в формате RAW, в любой папке. В корзину попадут только те, где снимок тот же.
+	it=Trova i JPG che hai anche come foto RAW, in qualsiasi cartella. Solo quelli con la stessa immagine vanno nel Cestino.
+Click Clean up, scan the drives with your photos and open JPGs of raw photos.
+	de=Klicken Sie auf Aufräumen, durchsuchen Sie die Laufwerke mit Ihren Fotos und öffnen Sie die Liste der JPGs von RAW-Fotos.
+	ru=Нажмите «Очистка», просканируйте диски с фотографиями и откройте список JPG от RAW-снимков.
+	it=Fai clic su Pulizia, esegui la scansione delle unità con le tue foto e apri l'elenco dei JPG delle foto RAW.
