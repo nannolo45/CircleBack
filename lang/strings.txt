@@ -4785,10 +4785,10 @@ Unfinished downloads
 	de=Unfertige Downloads
 	ru=Незавершённые загрузки
 	it=Download incompleti
-JPGs next to raw photos
-	de=JPGs neben Raw-Fotos
-	ru=JPG рядом с RAW-снимками
-	it=JPG accanto a foto raw
+JPGs of raw photos
+	de=JPGs von RAW-Fotos
+	ru=JPG от снимков RAW
+	it=JPG di foto RAW
 Old screenshots
 	de=Alte Screenshots
 	ru=Старые снимки экрана
@@ -4833,6 +4833,34 @@ What was found, how, and which copy stays, as text to paste somewhere
 	de=Was gefunden wurde, wie und welche Kopie bleibt, als Text zum Einfügen
 	ru=Что найдено, как и какая копия остаётся, в виде текста для вставки
 	it=Cosa è stato trovato, come e quale copia resta, come testo da incollare
+Group by folder
+	de=Nach Ordner gruppieren
+	ru=Группировать по папкам
+	it=Raggruppa per cartella
+Click to turn it around
+	de=Klick kehrt die Richtung um
+	ru=Щелчок меняет направление
+	it=Clic per invertire la direzione
+Show the folder of the files that stay
+	de=Ordner der Dateien zeigen, die bleiben
+	ru=Показать папку остающихся файлов
+	it=Mostra la cartella dei file che restano
+Keep the ones in this folder instead
+	de=Stattdessen die in diesem Ordner behalten
+	ru=Оставить файлы из этой папки
+	it=Tieni invece quelli in questa cartella
+Stay in: {to}
+	de=Bleiben in: {to}
+	ru=Остаются в: {to}
+	it=Restano in: {to}
+Stay in: {to} · further folders: {more}
+	de=Bleiben in: {to} · weitere Ordner: {more}
+	ru=Остаются в: {to} · других папок: {more}
+	it=Restano in: {to} · altre cartelle: {more}
+Nothing listed under: {}
+	de=Nichts gefunden für: {}
+	ru=Ничего не найдено: {}
+	it=Niente trovato per: {}
 Not the same after all, so left alone: {}
 	de=Doch nicht gleich, daher nicht angetastet: {}
 	ru=Всё же не одинаковы и не тронуты: {}
@@ -4857,10 +4885,10 @@ Parts of downloads and temporary files, older than a week
 	de=Teile von Downloads und temporäre Dateien, älter als eine Woche
 	ru=Части загрузок и временные файлы старше недели
 	it=Parti di download e file temporanei, più vecchi di una settimana
-A raw photo with the same name is in the same folder
-	de=Ein Raw-Foto mit demselben Namen liegt im selben Ordner
-	ru=В той же папке есть RAW-снимок с тем же именем
-	it=Nella stessa cartella c'è una foto raw con lo stesso nome
+The same shot is there as a raw file. The pictures are compared before a JPG is removed.
+	de=Dieselbe Aufnahme ist als RAW-Datei da. Die Bilder werden verglichen, bevor ein JPG entfernt wird.
+	ru=Тот же снимок есть в RAW. Перед удалением JPG изображения сравниваются.
+	it=Lo stesso scatto c'è come file RAW. Le immagini vengono confrontate prima di rimuovere un JPG.
 Screenshots and screen recordings older than 30 days
 	de=Screenshots und Bildschirmaufnahmen, älter als 30 Tage
 	ru=Снимки и записи экрана старше 30 дней

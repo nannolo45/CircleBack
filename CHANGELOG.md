@@ -4,6 +4,12 @@ Each version's list is what CircleBack shows when an update is out, and once
 after it has updated. Keep the items short and in plain words, one line each.
 New versions go at the top, under a "## x.y.z" heading.
 
+## 0.17.60
+- Clean up lists can be grouped by folder: tick, open or keep a whole folder at once, and see where the files are that stay
+- Clean up lists can be sorted by up to three things in a row, in the Sort menu or with Shift+click on a column title
+- JPGs of raw photos are now found in any folder, not only next to the raw file. Before a JPG is removed, its picture is compared with the raw photo, and edited or cropped ones are left alone. Works with Fujifilm, Sony, Nikon, Canon CR2 and DNG files
+- Clean up says which groups came up empty
+
 ## 0.17.59
 - Clean up: two network drives that lead to the same folder no longer make one file look like two copies. Before a copy is removed, CircleBack also makes sure that it isn't the file that stays
 - Clean up has a Copy log button: what was found, how it was matched and which copy stays, as text to paste somewhere
