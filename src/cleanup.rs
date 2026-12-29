@@ -7,6 +7,7 @@
 //! looked into, and files that belong to a program or a project are only ever
 //! shown as large files, never as copies or leftovers.
 
+use crate::cleanup_memory::{Memory, Now};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
@@ -171,6 +172,8 @@ pub struct Trace {
     /// and how many of these have the same ends as another.
     pub same_size: usize,
     pub read: usize,
+    /// Those of them that an earlier scan had read already.
+    pub remembered: usize,
     pub same_ends: usize,
     /// Files left out because they are another one under a second path.
     pub same_file: usize,
@@ -519,6 +522,12 @@ struct File {
     downloads: bool,
     shots: bool,
     photo: Photo,
+}
+
+impl File {
+    fn now(&self) -> Now<'_> {
+        Now { path: &self.path, size: self.size, modified: self.modified, touched: self.touched }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -936,7 +945,7 @@ fn mounted_apart(places: &Places) -> HashSet<PathBuf> {
 const NETWORK_THREADS: usize = 8;
 
 /// The groups that can go for good.
-fn safe_groups(places: &Places, progress: &Progress, now: SystemTime) -> Vec<(Kind, Vec<Item>)> {
+pub fn safe_groups(places: &Places, progress: &Progress, now: SystemTime) -> Vec<(Kind, Vec<Item>)> {
     let mut out = Vec::new();
     if places.trash {
         out.push((Kind::Trash, trash_items(places)));
@@ -953,7 +962,8 @@ fn safe_groups(places: &Places, progress: &Progress, now: SystemTime) -> Vec<(Ki
     out
 }
 
-pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
+/// `memory` has what earlier scans read: only what is new or changed is read.
+pub fn scan(places: &Places, progress: &Progress, memory: &Memory, now: SystemTime) -> Report {
     let apart = mounted_apart(places);
     let lanes = progress.begin(Step::Listing, places.roots.iter().map(|_| 1));
     // Each drive on its own thread, so a slow one doesn't hold up the others.
@@ -1013,12 +1023,12 @@ pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
     let photos = Photos::new(&files, &taken);
     // How much there is to read: a bit less in the end, as JPGs of raw photos
     // are not looked at again as copies.
-    let mut work = per_drive(&files, &photos.list, places.roots.len(), |_| 1);
-    for (w, more) in work.iter_mut().zip(per_drive(&files, &same_size(&files, pool(&taken)), places.roots.len(), |_| 1)) {
+    let mut work = per_drive(&files, &photos.list, places.roots.len(), |f| memory.of(f.now(), |m| m.shot.clone()).is_none().into());
+    for (w, more) in work.iter_mut().zip(per_drive(&files, &same_size(&files, pool(&taken)), places.roots.len(), |f| memory.of(f.now(), |m| m.ends).is_none().into())) {
         *w += more;
     }
     progress.begin(Step::Sampling, work);
-    let raw = photos.find(&files, places, progress, &mut report.trace);
+    let raw = photos.find(&files, places, progress, memory, &mut report.trace);
     let mut jpgs: Vec<Item> = Vec::new();
     for (k, raw) in raw {
         taken[k] = true;
@@ -1029,7 +1039,7 @@ pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
     report.set(Kind::RawJpg, jpgs);
 
     let pool = pool(&taken);
-    let copies = duplicates(&files, pool, places, progress, &mut report.trace);
+    let copies = duplicates(&files, pool, places, progress, memory, &mut report.trace);
     for (k, _) in &copies {
         taken[*k] = true;
     }
@@ -1045,6 +1055,7 @@ pub fn scan(places: &Places, progress: &Progress, now: SystemTime) -> Report {
     report.set(Kind::Large, large);
     report.set(Kind::OldDownloads, old);
     report.set(Kind::Empty, empty.iter().map(|p| folder_item(p, std::fs::metadata(p).and_then(|m| m.modified()).ok(), 0, false)).collect());
+    memory.save();
     report.stopped = progress.stopped();
     report.trace.started = Some(now);
     let begun: Vec<Instant> = progress.stages.iter().filter_map(|s| s.get().map(|s| s.since)).collect();
@@ -1310,13 +1321,20 @@ impl Photos {
     }
 
     /// The JPGs that are the same shot as a raw photo, and which one that is.
-    fn find(self, files: &[File], places: &Places, progress: &Progress, trace: &mut Trace) -> Vec<(usize, usize)> {
+    fn find(self, files: &[File], places: &Places, progress: &Progress, memory: &Memory, trace: &mut Trace) -> Vec<(usize, usize)> {
         trace.raws = files.iter().filter(|f| f.photo == Photo::Raw).count();
         trace.jpgs = files.iter().filter(|f| f.photo == Photo::Jpg).count();
         trace.jpg_names = self.pairs.len();
         let shots = on_each(files, &self.list, progress.lanes(Step::Sampling), progress, |d| places.sampling_threads(d), |f, lane, _| {
+            if let Some(s) = memory.of(f.now(), |m| m.shot.clone()) {
+                return s;
+            }
             let s = crate::photos::shot(&f.path);
             lane.done.fetch_add(1, Ordering::Relaxed);
+            // Nothing in it, or no answer from the drive? The second may be better next time.
+            if s.is_some() || std::fs::File::open(&f.path).is_ok_and(|mut f| f.read_exact(&mut [0]).is_ok()) {
+                memory.note(f.now(), |m| m.shot = Some(s.clone()));
+            }
             s
         });
         let shots: HashMap<usize, crate::photos::Shot> = self.list.iter().zip(shots).filter_map(|(k, s)| Some((*k, s?))).collect();
@@ -1336,7 +1354,7 @@ impl Photos {
 
 /// Extra copies among `pool` (indexes into `files`): the same size, then the
 /// same ends, then the same in the middle.
-fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Progress, trace: &mut Trace) -> Vec<(usize, Item)> {
+fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Progress, memory: &Memory, trace: &mut Trace) -> Vec<(usize, Item)> {
     let drives = places.roots.len();
     trace.pool = vec![(0, 0); drives];
     for &k in &pool {
@@ -1345,16 +1363,25 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
     }
     let list = same_size(files, pool);
     let lanes = progress.lanes(Step::Sampling);
-    for (l, more) in lanes.iter().zip(per_drive(files, &list, drives, |_| 1)) {
+    for (l, more) in lanes.iter().zip(per_drive(files, &list, drives, |f| memory.of(f.now(), |m| m.ends).is_none().into())) {
         l.total.store(l.done.load(Ordering::Relaxed) + more, Ordering::Relaxed);
     }
     let several = |d: usize| places.sampling_threads(d);
+    let remembered = AtomicUsize::new(0);
     let ends = on_each(files, &list, lanes, progress, several, |f, lane, _| {
-        let h = sample_hash(&f.path, f.size);
+        if let Some(x) = memory.of(f.now(), |m| Some((m.id, m.ends?))) {
+            remembered.fetch_add(1, Ordering::Relaxed);
+            return Some(x);
+        }
+        let x = sample_hash(&f.path, f.size);
         lane.done.fetch_add(1, Ordering::Relaxed);
-        h
+        if let Some((id, h)) = x {
+            memory.note(f.now(), |m| (m.id, m.ends) = (id, Some(h)));
+        }
+        x
     });
     trace.same_size = list.len();
+    trace.remembered = remembered.into_inner();
     let mut prints: HashMap<usize, Print> = HashMap::new();
     let mut seen: HashMap<(u64, (u64, u64)), usize> = HashMap::new();
     let one_file = |trace: &mut Trace, a: usize, b: usize| {
@@ -1404,10 +1431,16 @@ fn duplicates(files: &[File], pool: Vec<usize>, places: &Places, progress: &Prog
     same_ends.sort_by_key(|g| (std::cmp::Reverse(files[g[0]].size * (g.len() as u64 - 1)), g[0]));
 
     let list: Vec<usize> = same_ends.iter().flatten().copied().filter(|&k| files[k].size >= MIDDLE_FROM).collect();
-    let lanes = progress.begin(Step::Comparing, per_drive(files, &list, drives, |_| 1));
+    let lanes = progress.begin(Step::Comparing, per_drive(files, &list, drives, |f| memory.of(f.now(), |m| m.middle).is_none().into()));
     let mut hashes = on_each(files, &list, lanes, progress, several, |f, lane, _| {
+        if let Some(h) = memory.of(f.now(), |m| m.middle) {
+            return Some(h);
+        }
         let h = middle_hash(&f.path, f.size);
         lane.done.fetch_add(1, Ordering::Relaxed);
+        if h.is_some() {
+            memory.note(f.now(), |m| m.middle = h);
+        }
         h
     })
     .into_iter();
@@ -1790,7 +1823,7 @@ mod tests {
     const BIG: usize = 300 * 1024;
 
     fn run(p: &Places, days: u32) -> Report {
-        scan(p, &Progress::default(), SystemTime::now() + DAY * days)
+        scan(p, &Progress::default(), &Memory::default(), SystemTime::now() + DAY * days)
     }
 
     fn look(t: &Tree, items: Vec<Item>) -> Vec<Item> {
@@ -2120,7 +2153,7 @@ mod tests {
         let now = SystemTime::now() + DAY * 2;
         let mut p = t.places();
         p.temp = Some(t.at("tmp"));
-        let r = scan(&p, &Progress::default(), now);
+        let r = scan(&p, &Progress::default(), &Memory::default(), now);
         let items: Vec<_> = r.group(Kind::Temp).unwrap().items.iter().map(|i| (Kind::Temp, i.clone())).collect();
         assert_eq!(items.len(), 2);
         // As of today both are fresh: nothing goes.
@@ -2132,12 +2165,44 @@ mod tests {
     }
 
     #[test]
+    fn a_second_scan_reads_only_what_changed() {
+        let t = Tree::new("again");
+        for p in ["x/a.bin", "y/a.bin", "x/b.bin", "y/b.bin"] {
+            t.file(p, p.as_bytes()[2], BIG);
+        }
+        t.file("x/film.bin", 9, 17 * MB as usize);
+        t.file("y/film.bin", 9, 17 * MB as usize);
+        let memory = Memory::open(Some(t.at(".memory")));
+        let scan = |m: &Memory| {
+            let pr = Progress::default();
+            let r = scan(&t.places(), &pr, m, SystemTime::now());
+            let read: u64 = [Step::Sampling, Step::Comparing].iter().flat_map(|s| pr.lanes(*s)).map(|l| l.done.load(Ordering::Relaxed)).sum();
+            (paths(&r, Kind::Duplicates), read, r.trace.remembered)
+        };
+        let first = scan(&memory);
+        assert_eq!((first.0.len(), first.1, first.2), (3, 8, 0));
+        // Also after the app was closed.
+        let memory = Memory::open(Some(t.at(".memory")));
+        assert_eq!(scan(&memory), (first.0.clone(), 0, 6));
+        // Other contents of the same size: that shows, and nothing else is read.
+        std::thread::sleep(Duration::from_millis(30));
+        t.file("y/b.bin", 77, BIG);
+        let (copies, read, remembered) = scan(&memory);
+        assert_eq!((copies.len(), read, remembered), (2, 1, 5));
+        assert!(!copies.iter().any(|p| p.ends_with("b.bin")));
+        // A new file is compared with those known.
+        t.file("z/a.bin", b'a', BIG);
+        let (copies, read, _) = scan(&memory);
+        assert_eq!((copies.len(), read), (3, 1));
+    }
+
+    #[test]
     fn a_stopped_scan_says_so() {
         let t = Tree::new("stop");
         t.file("home/a.bin", 1, BIG);
         let pr = Progress::default();
         pr.stop.store(true, Ordering::Relaxed);
-        assert!(scan(&t.places(), &pr, SystemTime::now()).stopped);
+        assert!(scan(&t.places(), &pr, &Memory::default(), SystemTime::now()).stopped);
     }
 
     #[test]
@@ -2172,7 +2237,7 @@ mod tests {
         }
         let pr = Progress::default();
         assert_eq!(pr.status().left, None);
-        scan(&t.places(), &pr, SystemTime::now());
+        scan(&t.places(), &pr, &Memory::default(), SystemTime::now());
         assert_eq!(pr.status().step, Step::Comparing);
         for s in &pr.stages {
             for l in &s.get().unwrap().lanes {
@@ -2257,6 +2322,7 @@ mod tests {
         }
         let at = std::time::Instant::now();
         let pr = Progress::default();
+        let memory = Memory::open(std::env::var_os("CB_CLEANUP_MEMORY").map(PathBuf::from));
         let end = AtomicBool::new(false);
         let r = std::thread::scope(|s| {
             s.spawn(|| {
@@ -2266,7 +2332,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(1000));
                 }
             });
-            let r = scan(&p, &pr, SystemTime::now());
+            let r = scan(&p, &pr, &memory, SystemTime::now());
             end.store(true, Ordering::Relaxed);
             r
         });

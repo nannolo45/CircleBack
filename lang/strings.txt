@@ -5577,3 +5577,7 @@ Click Clean up, scan the drives with your photos and open JPGs of raw photos.
 	de=Klicken Sie auf Aufräumen, durchsuchen Sie die Laufwerke mit Ihren Fotos und öffnen Sie die Liste der JPGs von RAW-Fotos.
 	ru=Нажмите «Очистка», просканируйте диски с фотографиями и откройте список JPG от RAW-снимков.
 	it=Fai clic su Pulizia, esegui la scansione delle unità con le tue foto e apri l'elenco dei JPG delle foto RAW.
+not read again, as nothing changed: {}
+	de=nicht noch einmal gelesen, weil unverändert: {}
+	ru=не читались заново, так как не изменились: {}
+	it=non riletti perché invariati: {}

@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.63
+- Clean up remembers what it read of each file: the next scan reads only new and changed files, and a stopped scan goes on where it was. Copies are still compared in full before they are removed
+- Clean up shows its last lists again after you close or update CircleBack, with your ticks and the time of the scan
+
 ## 0.17.62
 - New bin for network drives and USB sticks. They have no Recycle Bin, so deleting there was for good. Delete now moves files to CircleBack's own bin on that drive, and Ctrl+Z brings them back. This works for Clean up, folder rules and Replace too
 - Click CircleBack bin in the sidebar (it is there when you have such a drive) to put files back or delete them for good. They take up space on the drive until then

@@ -13,6 +13,7 @@ mod batch;
 mod claims;
 mod cleanup;
 mod cleanup_log;
+mod cleanup_memory;
 mod clipboard;
 mod copy;
 mod crash;

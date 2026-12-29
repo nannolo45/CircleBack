@@ -67,7 +67,7 @@ pub fn text(r: &Report, places: &Places, known: &Known) -> String {
 
     let _ = writeln!(o, "\nHOW DUPLICATES WERE MATCHED");
     let _ = writeln!(o, "Only files of 256 KB or more. Program, project, system and hidden folders are left out.");
-    let _ = writeln!(o, "1. Same size as another file: {}, of which could be read: {}", t.same_size, t.read);
+    let _ = writeln!(o, "1. Same size as another file: {}, of which could be read: {}, read by an earlier scan and not changed since: {}", t.same_size, t.read, t.remembered);
     let _ = writeln!(o, "2. First and last 64 KB the same too: {}", t.same_ends);
     let _ = writeln!(o, "3. From 16 MB on, three parts of 64 KB from the middle the same too.");
     let _ = writeln!(o, "4. The whole contents are compared right before a copy is removed. \"full\" below says if that was done.");
@@ -170,7 +170,7 @@ mod tests {
             std::fs::write(d.join(p), vec![seed; 300 * 1024]).unwrap();
         }
         let places = Places { roots: vec![d.clone()], drives: vec![d.clone()], ..Places::default() };
-        let r = scan(&places, &Progress::default(), SystemTime::now());
+        let r = scan(&places, &Progress::default(), &Default::default(), SystemTime::now());
         let t = text(&r, &places, &Known::default());
         println!("{t}");
         for x in ["Ran to the end", "Same size as another file: 3", "Duplicates: 1 items, 300 KB", "1 pairs of folders", "STAYS", "full no", "307200 bytes"] {
