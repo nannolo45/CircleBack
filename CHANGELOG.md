@@ -8,6 +8,10 @@ New versions go at the top, under a "## x.y.z" heading.
 - Deleting on a drive without a Recycle Bin, such as a network drive, asks right away whether to delete for good. Before, it went through all files first and then started again from zero
 - The lists in Clean up have a Filter button (file type, size, date, drive) and a Sort button. The Sort button at the top, Ctrl+Shift+1 to 4 and Ctrl+F work there too, and you can click Folder to sort by folder
 
+## 0.17.50
+- "Show in its folder" on the Clean up page opens the folder in a new tab, with the file selected. So does "Show" on a file you received with Nearby
+- Clean up stays open in its own tab while you look at other tabs, with your list and ticks as you left them
+
 ## 0.17.49
 - Clean up now shows how far a scan is and about how much time is left, for each of its three steps
 - Clean up skips the recycle bins and snapshots that network storage keeps on its drives, such as #recycle, so files you already deleted there no longer show up as duplicates

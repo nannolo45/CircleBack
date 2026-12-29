@@ -931,6 +931,8 @@ struct TabState {
     scroll: bool,
     /// The tab shows search results.
     search: Option<Search>,
+    /// The Clean up page is open in this tab.
+    cleanup: bool,
 }
 
 pub struct App {
@@ -2477,9 +2479,8 @@ impl App {
             }
             Action::ShowFile(p) => {
                 if let Some(dir) = p.parent() {
-                    self.search = None;
-                    self.navigate(dir, true);
-                    self.pending_select = Some(p);
+                    self.new_tab(dir);
+                    self.mark_in_new_tab(p);
                 }
             }
             Action::ExtractDialog => {
@@ -3281,6 +3282,7 @@ impl App {
             forward: Vec::new(),
             scroll: true,
             search: None,
+            cleanup: false,
         });
         self.split = true;
         self.pane = 0;
@@ -3431,15 +3433,10 @@ impl App {
         self.term_focus = false;
         self.new_tab(&dir);
         if let Some(p) = r.select {
-            // Marked right away, so that it stays with its tab when several
-            // requests come together; scrolled to once the folder is read.
-            let a = self.active;
-            self.columns[a].select_first = false;
-            self.select(a, p.clone(), false);
+            self.mark_in_new_tab(p.clone());
             if r.extract {
-                self.extract_dialog(vec![p.clone()]);
+                self.extract_dialog(vec![p]);
             }
-            self.pending_select = Some(p);
         }
         if let Some(q) = r.search {
             let search = Search::start_global(&self.ctx, home_dir(), q.clone(), self.show_hidden);
@@ -3452,6 +3449,16 @@ impl App {
         }
     }
 
+    /// Select an item in the tab just opened on its folder. Marked right away,
+    /// so that it stays with its tab when several come together; scrolled to
+    /// once the folder is read.
+    fn mark_in_new_tab(&mut self, p: PathBuf) {
+        let a = self.active;
+        self.columns[a].select_first = false;
+        self.select(a, p.clone(), false);
+        self.pending_select = Some(p);
+    }
+
     fn stash(&mut self) -> TabState {
         TabState {
             columns: std::mem::take(&mut self.columns),
@@ -3460,6 +3467,7 @@ impl App {
             forward: std::mem::take(&mut self.forward),
             scroll: true,
             search: self.search.take(),
+            cleanup: std::mem::take(&mut self.cleanup.open),
         }
     }
 
@@ -3469,6 +3477,8 @@ impl App {
         self.back = t.back;
         self.forward = t.forward;
         self.search = t.search;
+        self.cleanup.open = t.cleanup;
+        self.cleanup.over = None;
         self.global_search = false;
         self.search_restart = None;
         self.path_edit = None;
@@ -3622,7 +3632,7 @@ impl App {
             // Too narrow for a name: only the icon, in the middle.
             let icon_x = (r.width() / 2.0).min(18.0);
             let icon = Rect::from_center_size(r.left_center() + vec2(icon_x, 0.0), Vec2::splat(15.0f32.min(r.width())));
-            let cleaning = k == self.tab && self.cleanup.open;
+            let cleaning = if k == self.tab { self.cleanup.open } else { self.tabs[k].cleanup };
             let searching = if k == self.tab { self.search.as_ref() } else { self.tabs[k].search.as_ref() };
             let search_label = searching.map(|s| s.title.clone().unwrap_or_else(|| format!("“{}”", s.query)));
             if cleaning {
