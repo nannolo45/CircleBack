@@ -6,6 +6,11 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.70
+- Emptying the CircleBack bin on a network drive says where to look if the space isn't free: many network drives have a recycle bin that can only be seen on their own web page
+- If a file disappears while its folder is being deleted for good, the rest of the folder is still deleted
+- A part of the CircleBack bin that can't be read no longer looks as if it were empty
+
 ## 0.17.69
 - The CircleBack bin works like any other list: Ctrl+click, Shift+click, Shift+arrows and Ctrl+A select, a click on a column title sorts (Shift+click adds a level), columns can be resized, and Filter and Sort offer the same choices as elsewhere. Start typing to find a file
 - Search results, Recent, Starred, Search everywhere, Clean up and the bin now share the same Sort menu and the same way to select. Search results sort by up to three levels, and you can select several files in Search everywhere

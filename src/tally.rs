@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::io::ErrorKind::NotFound;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -231,12 +232,22 @@ pub fn remove(p: &Path, each: &mut Each) -> std::io::Result<()> {
         dirs.push(p.to_path_buf());
         let mut k = 0;
         while k < dirs.len() {
-            for (n, e) in std::fs::read_dir(&dirs[k])?.enumerate() {
+            let inside = match std::fs::read_dir(&dirs[k]) {
+                Err(e) if k > 0 && e.kind() == NotFound => {
+                    k += 1;
+                    continue;
+                }
+                r => r?,
+            };
+            for (n, e) in inside.enumerate() {
                 if n % 256 == 0 {
                     each(Step::Looking)?;
                 }
                 let e = e?;
-                let m = e.metadata()?;
+                let m = match e.metadata() {
+                    Err(e) if e.kind() == NotFound => continue,
+                    r => r?,
+                };
                 if m.is_dir() {
                     dirs.push(e.path());
                 } else {
@@ -251,15 +262,21 @@ pub fn remove(p: &Path, each: &mut Each) -> std::io::Result<()> {
     each(Step::Found { bytes: files.iter().map(|f| f.1).sum(), files: files.len() as u64 })?;
     for (f, n, link) in &files {
         each(Step::Next(f))?;
-        if *link { crate::copy::remove_link(f)? } else { std::fs::remove_file(f)? }
+        gone(if *link { crate::copy::remove_link(f) } else { std::fs::remove_file(f) })?;
         each(Step::Gone(*n))?;
     }
     // The innermost first.
     for d in dirs.iter().rev() {
         each(Step::Looking)?;
-        std::fs::remove_dir(d)?;
+        gone(std::fs::remove_dir(d))?;
     }
     Ok(())
+}
+
+/// What something else took away meanwhile is gone too, and must not keep the
+/// rest from going. If it is there after all, its folder can't be removed.
+fn gone(r: std::io::Result<()>) -> std::io::Result<()> {
+    r.or_else(|e| if e.kind() == NotFound { Ok(()) } else { Err(e) })
 }
 
 /// Threads that only look at sizes keep out of the way of jobs meanwhile.
@@ -361,6 +378,24 @@ mod tests {
         assert!(!d.join("a").exists() && other.join("a/x").exists());
         std::fs::remove_dir_all(&d).unwrap();
         std::fs::remove_dir_all(&other).unwrap();
+    }
+
+    #[test]
+    fn what_vanishes_meanwhile_keeps_nothing_behind() {
+        let d = dir("vanish");
+        let mut first = true;
+        remove(&d.join("a"), &mut |s| {
+            if let Step::Next(p) = s
+                && std::mem::take(&mut first)
+            {
+                std::fs::remove_file(p)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(!first && !d.join("a").exists());
+        assert_eq!(remove(&d.join("a"), &mut |_| Ok(())).unwrap_err().kind(), NotFound);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
