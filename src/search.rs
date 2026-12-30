@@ -1244,7 +1244,7 @@ mod tests {
 
     #[test]
     fn network_drives_answer_from_what_was_read_and_stay_right() {
-        let base = std::env::temp_dir().join(format!("cb-far-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cb-farlist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let (root, lists) = (base.join("nas"), base.join("lists"));
         std::fs::create_dir_all(&lists).unwrap();
