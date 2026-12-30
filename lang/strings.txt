@@ -5369,10 +5369,10 @@ Put back
 	de=Zurücklegen
 	ru=Вернуть
 	it=Ripristina
-Move the ticked files back to where they were
-	de=Die angehakten Dateien dorthin zurücklegen, wo sie waren
-	ru=Вернуть отмеченные файлы туда, где они были
-	it=Riporta i file spuntati dove erano
+Move the selected files back to where they were
+	de=Die ausgewählten Dateien dorthin zurücklegen, wo sie waren
+	ru=Вернуть выделенные файлы туда, где они были
+	it=Riporta i file selezionati dove erano
 Delete for good
 	de=Endgültig löschen
 	ru=Удалить навсегда
@@ -5385,10 +5385,10 @@ Delete {} for good? Click again
 	de={} endgültig löschen? Noch einmal klicken
 	ru=Удалить навсегда ({})? Нажмите ещё раз
 	it=Eliminare definitivamente {}? Fai di nuovo clic
-Ticked: {}
-	de=Angehakt: {}
-	ru=Отмечено: {}
-	it=Spuntati: {}
+Selected: {}
+	de=Ausgewählt: {}
+	ru=Выделено: {}
+	it=Selezionati: {}
 Was in
 	de=War in
 	ru=Где было
@@ -5397,10 +5397,6 @@ Deleted##date
 	de=Gelöscht
 	ru=Удалено
 	it=Eliminato
-Tick all
-	de=Alle anhaken
-	ru=Отметить все
-	it=Spunta tutti
 Nothing found
 	de=Nichts gefunden
 	ru=Ничего не найдено

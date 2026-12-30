@@ -1,6 +1,7 @@
 //! The Clean up page, in place of the files: pick drives, scan them, clear
 //! what is safe at once, and review the rest group by group.
 
+use super::list_tools::{Click, filter_menu, find_box, has_token, pick_token, sort_menu_button, typed_filter};
 use super::results_ui::cell_text;
 use super::*;
 use crate::filter::Filter;
@@ -95,30 +96,10 @@ impl Review {
         if self.sort.is_empty() { vec![(ResultSort::Size, false)] } else { self.sort.clone() }
     }
 
-    /// Once more the same turns it around.
+    /// Sort by it first; once more the same turns it around.
     fn sort_by(&mut self, by: ResultSort) {
         let mut l = self.levels();
-        if l[0].0 == by {
-            l[0].1 = !l[0].1;
-        } else {
-            // The first level gives way, the others stay.
-            l.remove(0);
-            l.retain(|x| x.0 != by);
-            l.insert(0, (by, by.natural_ascending()));
-        }
-        self.sort = l;
-    }
-
-    /// Add a level after the others, or turn around the one there is.
-    fn then_by(&mut self, by: ResultSort) {
-        let mut l = self.levels();
-        match l.iter_mut().find(|x| x.0 == by) {
-            Some(x) => x.1 = !x.1,
-            None => {
-                l.truncate(LEVELS - 1);
-                l.push((by, by.natural_ascending()));
-            }
-        }
+        crate::search::sort_first(&mut l, by);
         self.sort = l;
     }
 
@@ -217,8 +198,6 @@ impl Review {
     }
 }
 
-const LEVELS: usize = 3;
-
 /// The file that stays, for a copy of it (or the copy, if none does).
 fn stays(i: &Item) -> Item {
     let Some(k) = &i.keep else { return i.clone() };
@@ -247,6 +226,20 @@ fn folder_from<'a>(p: &'a Path, other: &Path) -> &'a Path {
         c.as_path()
     };
     if rest.as_os_str().is_empty() { dir } else { rest }
+}
+
+/// A click on a line. Its box or Ctrl+click ticks it, Shift+click ticks all from
+/// the last click up to it: returns the lines to tick. A plain click (true) only
+/// goes there, so that ticks are never lost by it.
+fn click_line(ui: &Ui, resp: &egui::Response, row: usize, cursor: &mut usize, anchor: &mut usize) -> (Option<(usize, usize, Option<bool>)>, bool) {
+    let on_box = resp.interact_pointer_pos().is_some_and(|p| p.x < resp.rect.left() + TICK_W + 8.0);
+    let how = Click::of(ui.input(|i| i.modifiers), on_box);
+    *cursor = row;
+    match how {
+        Click::Range => return (Some((*anchor, row, Some(true))), false),
+        _ => *anchor = row,
+    }
+    if how == Click::Toggle { (Some((row, row, None)), false) } else { (None, true) }
 }
 
 fn sort_items(all: &[Item], items: &mut [usize], levels: &[(ResultSort, bool)]) {
@@ -279,32 +272,6 @@ fn sort_items(all: &[Item], items: &mut [usize], levels: &[(ResultSort, bool)]) 
         }
         std::cmp::Ordering::Equal
     });
-}
-
-/// What the Filter button offers: words for the search box.
-fn quick_filters() -> [(&'static str, &'static str); 9] {
-    [
-        (tr!("Images"), "type:image"),
-        (tr!("Videos"), "type:video"),
-        (tr!("Music"), "type:audio"),
-        (tr!("Documents"), "type:doc"),
-        (tr!("Archives"), "type:archive"),
-        (tr!("Programs"), "type:program"),
-        (tr!("Over 100 MB"), "size:>100MB"),
-        (tr!("Over 1 GB"), "size:>1GB"),
-        (tr!("This year"), "date:year"),
-    ]
-}
-
-/// Put `token` into a query in the place of what is `like` it, or take it out
-/// if it is there.
-fn pick_token(query: &str, token: &str, like: impl Fn(&str) -> bool) -> String {
-    let had = query.split_whitespace().any(|x| x.eq_ignore_ascii_case(token));
-    let mut words: Vec<&str> = query.split_whitespace().filter(|x| !like(x)).collect();
-    if !had {
-        words.push(token);
-    }
-    words.join(" ")
 }
 
 fn as_entry(i: &Item) -> Entry {
@@ -986,7 +953,6 @@ impl App {
         }
     }
 
-    /// Tick or untick the rows `from..=to` of the open group.
     /// The order of the list that is showing.
     /// The first level of it, and how many more there are.
     pub(super) fn cleanup_sort(&self) -> Option<(ResultSort, bool, usize)> {
@@ -996,6 +962,7 @@ impl App {
         })
     }
 
+    /// Tick or untick the rows `from..=to` of the open group.
     fn cleanup_tick(&mut self, from: usize, to: usize, on: Option<bool>) {
         let c = &mut self.cleanup;
         let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
@@ -1008,6 +975,19 @@ impl App {
                 if let Some(i) = g.items.get_mut(k).filter(|i| !c.going.contains(&i.path)) {
                     i.ticked = on;
                 }
+            }
+        }
+        c.unsaved = Some(Instant::now());
+    }
+
+    /// Tick what isn't, and untick the rest, of what the list shows.
+    fn cleanup_invert(&mut self) {
+        let c = &mut self.cleanup;
+        let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
+        let Some(g) = r.group_mut(v.kind) else { return };
+        for &k in &v.items {
+            if let Some(i) = g.items.get_mut(k).filter(|i| !c.going.contains(&i.path)) {
+                i.ticked = !i.ticked;
             }
         }
         c.unsaved = Some(Instant::now());
@@ -1084,7 +1064,8 @@ impl App {
         let mut acts = Vec::new();
         let mut moves: Vec<(Key, bool)> = Vec::new();
         let mut number = None;
-        let (mut press, mut enter, mut esc, mut all, mut delete) = (false, false, false, false, false);
+        let (mut press, mut enter, mut esc, mut all, mut invert, mut delete) = (false, false, false, false, false, false);
+        let mut typed = String::new();
         ctx.input_mut(|i| {
             use keymap::Command as C;
             if keys.pressed(i, C::Undo) {
@@ -1094,6 +1075,7 @@ impl App {
                 | i.consume_key(Modifiers::NONE, Key::Escape)
                 | i.consume_key(Modifiers::NONE, Key::Backspace);
             all = keys.pressed(i, C::SelectAll);
+            invert = keys.pressed(i, C::InvertSelection);
             delete = keys.pressed(i, C::Delete);
             if let Some(v) = &mut self.cleanup.review {
                 v.open_sort |= keys.pressed(i, C::SortMenu);
@@ -1123,6 +1105,9 @@ impl App {
                     number = Some(n);
                 }
             }
+            if !press && number.is_none() {
+                typed = typed_filter(i);
+            }
             // Nothing typed here is meant for the files behind the page.
             i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
         });
@@ -1130,12 +1115,22 @@ impl App {
             self.apply(a);
         }
         if esc {
-            if self.cleanup.scan.is_some() && self.cleanup.review.is_none() {
+            // As in folders: first the filter goes.
+            if let Some(v) = self.cleanup.review.as_mut().filter(|v| !v.query.is_empty()) {
+                v.query.clear();
+            } else if self.cleanup.scan.is_some() && self.cleanup.review.is_none() {
                 self.cleanup_stop();
             } else {
                 self.cleanup_back();
             }
             return;
+        }
+        if let Some(v) = &mut self.cleanup.review
+            && !typed.is_empty()
+        {
+            // Typing starts a filter, as in folders.
+            v.query.push_str(&typed);
+            v.find = true;
         }
         if let Some(v) = &self.cleanup.review {
             let (page, last) = (v.page as isize, v.rows.len().saturating_sub(1));
@@ -1171,6 +1166,9 @@ impl App {
             if all {
                 let on = !self.cleanup_all_ticked();
                 self.cleanup_tick(0, last, Some(on));
+            }
+            if invert {
+                self.cleanup_invert();
             }
             if delete {
                 self.cleanup_remove();
@@ -1635,79 +1633,22 @@ impl App {
         h.horizontal(|ui| {
             ui.add_space(theme::SP_S);
             let w = (ui.available_width() - 440.0).clamp(90.0, 320.0);
-            let find = ui.add(egui::TextEdit::singleline(&mut v.query).hint_text(tr!("Find in this list")).desired_width(w).margin(vec2(8.0, 5.0)));
-            if std::mem::take(&mut v.find) {
-                find.request_focus();
-            }
-            let on = !crate::filter::chips(&v.query).is_empty();
-            let t = RichText::new(tr!("Filter")).color(if on { pal.accent } else { pal.text });
-            ui.menu_button(t, |ui| {
-                menu_look(ui);
-                let has = |q: &str, w: &str| q.split_whitespace().any(|x| x.eq_ignore_ascii_case(w));
-                for (label, word) in quick_filters() {
-                    if menu_pick(ui, &pal, label, has(&v.query, word)).clicked() {
-                        // One type, one size: two would leave nothing.
-                        let kind = &word[..=word.find(':').unwrap_or(0)];
-                        v.query = pick_token(&v.query, word, |x| x.to_lowercase().starts_with(kind));
-                    }
-                }
+            find_box(ui, Id::unique("cleanup_find"), &mut v.query, tr!("Find in this list"), w, &mut v.find);
+            filter_menu(ui, &pal, &mut v.query, |ui, query| {
                 let drives: Vec<String> = self.cleanup.places.roots.iter().map(|d| d.display().to_string()).filter(|d| !d.contains(char::is_whitespace)).collect();
                 // The root of a Linux system is in every path.
                 if drives.len() > 1 {
                     ui.separator();
                     for d in drives.iter().filter(|d| *d != "/") {
-                        if menu_pick(ui, &pal, d, has(&v.query, d)).clicked() {
-                            v.query = pick_token(&v.query, d, |x| drives.iter().any(|d| d.eq_ignore_ascii_case(x)));
+                        if menu_pick(ui, &pal, d, has_token(query, d)).clicked() {
+                            *query = pick_token(query, d, |x| drives.iter().any(|d| d.eq_ignore_ascii_case(x)));
                         }
                     }
                 }
-                if !v.query.trim().is_empty() {
-                    ui.separator();
-                    if menu_pick(ui, &pal, tr!("Clear filter"), false).clicked() {
-                        v.query.clear();
-                    }
-                }
             });
-            let levels = v.levels();
-            let name = super::sort_text(levels[0].0.label());
-            let name = if levels.len() > 1 { format!("{name}  +{}", levels.len() - 1) } else { name };
-            // Stays open: an order is often put together from several levels.
-            let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            let (sort, _) = egui::containers::menu::MenuButton::new(name).config(config).ui(ui, |ui| {
-                menu_look(ui);
-                ui.set_min_width(230.0);
-                menu_caption(ui, &pal, tr!("ORDER"));
-                for (n, (k, up)) in levels.iter().enumerate() {
-                    if menu_pick(ui, &pal, &format!("{}. {}: {}", n + 1, k.label(), k.direction(*up)), true).on_hover_text(tr!("Click to turn it around")).clicked() {
-                        v.sort = levels.clone();
-                        v.sort[n].1 = !up;
-                    }
-                }
-                if levels.len() > 1 && menu_pick(ui, &pal, tr!("Clear further levels"), false).clicked() {
-                    v.sort = levels[..1].to_vec();
-                }
-                let fields = [ResultSort::Name, ResultSort::Folder, ResultSort::Kind, ResultSort::Modified, ResultSort::Size];
-                ui.separator();
-                menu_caption(ui, &pal, tr!("SORT BY"));
-                for k in fields.into_iter().filter(|k| *k != levels[0].0) {
-                    if menu_pick(ui, &pal, k.label(), false).clicked() {
-                        v.sort_by(k);
-                    }
-                }
-                if levels.len() < LEVELS {
-                    ui.separator();
-                    menu_caption(ui, &pal, tr!("Then by"));
-                    for k in fields.into_iter().filter(|k| levels.iter().all(|l| l.0 != *k)) {
-                        ui.push_id(("then", k.label()), |ui| {
-                            if menu_pick(ui, &pal, k.label(), false).clicked() {
-                                v.then_by(k);
-                            }
-                        });
-                    }
-                }
-            });
-            if std::mem::take(&mut v.open_sort) {
-                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&sort));
+            let mut levels = v.levels();
+            if sort_menu_button(ui, &pal, &mut levels, &ResultSort::ALL[1..], ResultSort::label, std::mem::take(&mut v.open_sort)) {
+                v.sort = levels;
             }
             let t = if all { tr!("Select none") } else { tr!("Select all") };
             tick_all = ui.add(egui::Button::new(t).min_size(vec2(0.0, 26.0))).clicked();
@@ -1815,8 +1756,9 @@ impl App {
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
         list.spacing_mut().item_spacing = Vec2::ZERO;
         let mut titles = list.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(body.min + vec2(TICK_W, 0.0), body.max)).layout(egui::Layout::top_down(egui::Align::Min)));
-        if let Some(by) = result_titles(&mut titles, &pal, &mut self.result_cols, &v.levels()) {
-            if ui.input(|i| i.modifiers.shift) { v.then_by(by) } else { v.sort_by(by) }
+        let mut levels = v.levels();
+        if result_titles(&mut titles, &pal, &mut self.result_cols, &mut levels, ResultSort::label) {
+            v.sort = levels;
         }
         list.add_space(results_ui::TITLES_H);
         let cols = self.result_cols;
@@ -1858,14 +1800,7 @@ impl App {
                         let resp = set_row(ui, &pal, &cols, &keep, &copies, row_h, row == v.cursor);
                         ui.set_opacity(opacity);
                         if resp.clicked() {
-                            // The box ticks, the rest of the line shows the files below.
-                            let on_box = resp.interact_pointer_pos().is_some_and(|p| p.x < resp.rect.left() + TICK_W + 8.0);
-                            if ui.input(|x| x.modifiers.shift) {
-                                ticks = Some((v.anchor, row, Some(true)));
-                            } else if on_box {
-                                ticks = Some((row, row, None));
-                            }
-                            (v.cursor, v.anchor) = (row, row);
+                            ticks = click_line(ui, &resp, row, &mut v.cursor, &mut v.anchor).0;
                         }
                         if resp.secondary_clicked() {
                             (v.cursor, v.anchor) = (row, row);
@@ -1902,16 +1837,9 @@ impl App {
                         let resp = folder_row(ui, &pal, &cols, f, row_h, row == v.cursor, ticked, v.unfolded.contains(&f.path));
                         ui.set_opacity(opacity);
                         if resp.clicked() {
-                            // The box ticks, the rest of the line opens.
-                            let on_box = resp.interact_pointer_pos().is_some_and(|p| p.x < resp.rect.left() + TICK_W);
-                            if ui.input(|x| x.modifiers.shift) {
-                                ticks = Some((v.anchor, row, Some(true)));
-                            } else if on_box {
-                                ticks = Some((row, row, None));
-                            } else {
-                                fold = Some(k);
-                            }
-                            (v.cursor, v.anchor) = (row, row);
+                            let (tick, plain) = click_line(ui, &resp, row, &mut v.cursor, &mut v.anchor);
+                            ticks = tick;
+                            fold = plain.then_some(k);
                         }
                         if resp.secondary_clicked() {
                             (v.cursor, v.anchor) = (row, row);
@@ -1948,8 +1876,7 @@ impl App {
                 let resp = item_row(ui, &pal, &cols, i, row_h, row == v.cursor, !leaving);
                 ui.set_opacity(opacity);
                 if resp.clicked() {
-                    ticks = Some(if ui.input(|x| x.modifiers.shift) { (v.anchor, row, Some(true)) } else { (row, row, None) });
-                    (v.cursor, v.anchor) = (row, row);
+                    ticks = click_line(ui, &resp, row, &mut v.cursor, &mut v.anchor).0;
                 }
                 if resp.secondary_clicked() {
                     (v.cursor, v.anchor) = (row, row);
@@ -2229,16 +2156,10 @@ fn set_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, keep: &Item, copies: &
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_quick_filter_replaces_its_like() {
-        let ty = |x: &str| x.starts_with("type:");
-        assert_eq!(pick_token("rome type:image", "type:video", ty), "rome type:video");
-        assert_eq!(pick_token("rome type:video", "type:video", ty), "rome");
-        assert_eq!(pick_token("", "type:video", ty), "type:video");
-        // Each of them is a word that the filter knows.
-        for (_, w) in quick_filters() {
-            assert_eq!(crate::filter::chips(w).len(), 1, "{w}");
-        }
+    fn then_by(v: &mut Review, by: ResultSort) {
+        let mut l = v.levels();
+        crate::search::sort_then(&mut l, by);
+        v.sort = l;
     }
 
     fn item(p: &str, bytes: u64, day: u64, keep: Option<&str>) -> Item {
@@ -2262,7 +2183,7 @@ mod tests {
         let mut v = Review::new(Kind::Large);
         let names = |v: &Review| v.items.iter().map(|&k| all[k].path.to_str().unwrap()).collect::<Vec<_>>();
         v.sort_by(ResultSort::Folder);
-        v.then_by(ResultSort::Name);
+        then_by(&mut v, ResultSort::Name);
         assert_eq!(v.levels(), [(ResultSort::Folder, true), (ResultSort::Name, true)]);
         v.arrange(&all, false);
         assert_eq!(names(&v), ["/a/1.raf", "/a/9.raf", "/b/1.jpg", "/b/2.raf"]);
@@ -2270,11 +2191,11 @@ mod tests {
         v.arrange(&all, false);
         // The newest day first, by name within it.
         assert_eq!(names(&v), ["/a/1.raf", "/a/9.raf", "/b/1.jpg", "/b/2.raf"]);
-        v.then_by(ResultSort::Name);
+        then_by(&mut v, ResultSort::Name);
         v.arrange(&all, false);
         assert_eq!(names(&v), ["/a/9.raf", "/a/1.raf", "/b/2.raf", "/b/1.jpg"]);
-        v.then_by(ResultSort::Kind);
-        v.then_by(ResultSort::Size);
+        then_by(&mut v, ResultSort::Kind);
+        then_by(&mut v, ResultSort::Size);
         assert_eq!(v.levels().len(), 3);
         v.sort_by(ResultSort::Size);
         assert_eq!(v.levels().iter().filter(|l| l.0 == ResultSort::Size).count(), 1);

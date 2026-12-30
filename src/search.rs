@@ -4,6 +4,7 @@
 //! for changes; other places are read from the disk. Results stream in all the
 //! while. Starting a new search (or closing it) cancels the old one.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
@@ -11,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::app::Click;
 use crate::gap::Gap;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
@@ -27,7 +29,7 @@ pub enum ResultSort {
     /// before deep.
     Best,
     Name,
-    /// The folder it is in (by a click on that title).
+    /// The folder it is in.
     Folder,
     Kind,
     Modified,
@@ -35,7 +37,7 @@ pub enum ResultSort {
 }
 
 impl ResultSort {
-    pub const ALL: [ResultSort; 5] = [Self::Best, Self::Name, Self::Kind, Self::Modified, Self::Size];
+    pub const ALL: [ResultSort; 6] = [Self::Best, Self::Name, Self::Folder, Self::Kind, Self::Modified, Self::Size];
     pub fn label(self) -> &'static str {
         match self {
             Self::Best => tr!("Best match"),
@@ -60,6 +62,65 @@ impl ResultSort {
     pub fn natural_ascending(self) -> bool {
         !matches!(self, Self::Modified | Self::Size)
     }
+}
+
+/// An order with up to `LEVELS` levels: what to sort by, and whether ascending.
+pub type Levels = Vec<(ResultSort, bool)>;
+pub const LEVELS: usize = 3;
+
+/// Sort by `by` first, as a click on a column title does: the first level gives
+/// way, the others stay. Once more the same turns it around.
+pub fn sort_first(l: &mut Levels, by: ResultSort) {
+    match l.first_mut() {
+        Some(x) if x.0 == by => x.1 = by == ResultSort::Best || !x.1,
+        _ => {
+            l.drain(..l.len().min(1));
+            l.retain(|x| x.0 != by);
+            l.insert(0, (by, by.natural_ascending()));
+        }
+    }
+    if by == ResultSort::Best {
+        // It leaves nothing to the levels after it.
+        l.truncate(1);
+    }
+}
+
+/// Add a level after the others, or turn around the one there is (Shift+click).
+pub fn sort_then(l: &mut Levels, by: ResultSort) {
+    if by == ResultSort::Best || l.first().is_none_or(|x| x.0 == ResultSort::Best) {
+        return sort_first(l, by);
+    }
+    match l.iter_mut().find(|x| x.0 == by) {
+        Some(x) => x.1 = !x.1,
+        None => {
+            l.truncate(LEVELS - 1);
+            l.push((by, by.natural_ascending()));
+        }
+    }
+}
+
+/// `idx` put in the order of `levels`. What ties, and `Best`, goes by `best`.
+pub fn sort_entries(all: &[Entry], idx: &mut [usize], levels: &[(ResultSort, bool)], best: impl Fn(usize, usize) -> Ordering) {
+    let day = crate::app::day_of();
+    idx.sort_by(|&a, &b| {
+        let (x, y) = (&all[a], &all[b]);
+        for (n, (by, up)) in levels.iter().enumerate() {
+            let o = match by {
+                ResultSort::Best => return best(a, b),
+                ResultSort::Name => fs::natural_cmp(&x.name_lower, &y.name_lower),
+                ResultSort::Folder => fs::by_folder(&x.path, &y.path),
+                ResultSort::Kind => y.is_dir.cmp(&x.is_dir).then_with(|| fs::kind_label(x).cmp(&fs::kind_label(y))),
+                // By the day if more follows, or that would never have a say.
+                ResultSort::Modified if n + 1 < levels.len() => day(x.modified).cmp(&day(y.modified)),
+                ResultSort::Modified => x.modified.cmp(&y.modified),
+                ResultSort::Size => x.size.cmp(&y.size),
+            };
+            if o.is_ne() {
+                return if *up { o } else { o.reverse() };
+            }
+        }
+        best(a, b)
+    });
 }
 
 /// How results are split into sections.
@@ -108,8 +169,9 @@ pub struct Search {
     ranks: Vec<(u8, bool, usize, usize)>,
     /// What is shown: headers and results, in display order.
     pub rows: Vec<Row>,
-    pub sort: ResultSort,
-    pub ascending: bool,
+    pub sort: Levels,
+    /// A fixed list shows only what passes this filter.
+    narrow: String,
     pub group: Grouping,
     /// The search has its own tab (Esc closes the tab).
     pub own_tab: bool,
@@ -131,6 +193,8 @@ pub struct Search {
     /// After a delete: nothing is selected, `sel` only keeps the place.
     gap: Option<Gap>,
     pub scroll_to_sel: bool,
+    /// Open the sort menu in the next frame.
+    pub open_sort: bool,
     pub last_offset: f32,
     pub last_view_h: f32,
     pub last_view_w: f32,
@@ -181,8 +245,8 @@ impl Search {
             results: Vec::new(),
             ranks: Vec::new(),
             rows: Vec::new(),
-            sort: ResultSort::Best,
-            ascending: true,
+            sort: vec![(ResultSort::Best, true)],
+            narrow: String::new(),
             group: Grouping::None,
             own_tab: false,
             words,
@@ -197,6 +261,7 @@ impl Search {
             marked: HashSet::new(),
             anchor: None,
             scroll_to_sel: true,
+            open_sort: false,
             last_offset: 0.0,
             last_view_h: 400.0,
             last_view_w: 0.0,
@@ -217,8 +282,8 @@ impl Search {
             results: entries,
             ranks: (0..n).map(|k| (0, false, k, 0)).collect(),
             rows: Vec::new(),
-            sort: ResultSort::Best,
-            ascending: true,
+            sort: vec![(ResultSort::Best, true)],
+            narrow: String::new(),
             group,
             own_tab: false,
             words: Vec::new(),
@@ -233,6 +298,7 @@ impl Search {
             marked: HashSet::new(),
             anchor: None,
             scroll_to_sel: true,
+            open_sort: false,
             last_offset: 0.0,
             last_view_h: 400.0,
             last_view_w: 0.0,
@@ -275,44 +341,42 @@ impl Search {
     }
 
     /// Change the order or grouping; the cursor stays on its item.
-    pub fn set_order(&mut self, sort: ResultSort, ascending: bool, group: Grouping) {
+    pub fn set_order(&mut self, sort: Levels, group: Grouping) {
         self.sort = sort;
-        self.ascending = ascending;
         self.group = group;
         self.rebuild();
     }
 
-    /// Choose a sort the way a column title does: again flips the direction.
-    pub fn toggle_sort(&mut self, sort: ResultSort) {
-        let asc = if self.sort == sort && sort != ResultSort::Best {
-            !self.ascending
-        } else {
-            sort.natural_ascending()
-        };
-        self.set_order(sort, asc, self.group);
+    /// Choose a sort the way a column title does: again flips the direction,
+    /// `then` (Shift) adds a level.
+    pub fn sort_by(&mut self, by: ResultSort, then: bool) {
+        if then { sort_then(&mut self.sort, by) } else { sort_first(&mut self.sort, by) }
+        self.rebuild();
+    }
+
+    /// Show only what passes the filter `query` (for a fixed list).
+    pub fn narrow(&mut self, query: &str) {
+        let query = query.trim().to_lowercase();
+        if query != self.narrow {
+            self.narrow = query;
+            self.rebuild();
+            // Nothing that can't be seen stays selected.
+            let shown: HashSet<usize> = self.shown().collect();
+            self.marked.retain(|k| shown.contains(k));
+            self.anchor = self.anchor.filter(|k| shown.contains(k));
+            self.collapse_single_mark();
+        }
     }
 
     pub fn rebuild(&mut self) {
         self.dirty = false;
         self.last_build = Instant::now();
         let keep = self.entry_at(self.sel).map(|e| e.path.clone());
-        let mut idx: Vec<usize> = (0..self.results.len()).collect();
+        let narrow = crate::filter::Filter::parse(&self.narrow);
         let (res, ranks) = (&self.results, &self.ranks);
-        let by_name = |a: usize, b: usize| fs::natural_cmp(&res[a].name_lower, &res[b].name_lower);
-        idx.sort_by(|&a, &b| {
-            use std::cmp::Ordering;
-            let o = match self.sort {
-                ResultSort::Best => ranks[a].cmp(&ranks[b]),
-                ResultSort::Name => by_name(a, b),
-                ResultSort::Folder => fs::by_folder(&res[a].path, &res[b].path),
-                ResultSort::Kind => res[b].is_dir.cmp(&res[a].is_dir).then_with(|| {
-                    fs::kind_label(&res[a]).cmp(&fs::kind_label(&res[b]))
-                }),
-                ResultSort::Modified => res[a].modified.cmp(&res[b].modified),
-                ResultSort::Size => res[a].size.cmp(&res[b].size),
-            };
-            let o = if self.ascending || self.sort == ResultSort::Best { o } else { o.reverse() };
-            if o != Ordering::Equal { o } else { ranks[a].cmp(&ranks[b]).then_with(|| by_name(a, b)) }
+        let mut idx: Vec<usize> = (0..res.len()).filter(|&k| narrow.is_empty() || narrow.matches_path(&res[k])).collect();
+        sort_entries(res, &mut idx, &self.sort, |a, b| {
+            ranks[a].cmp(&ranks[b]).then_with(|| fs::natural_cmp(&res[a].name_lower, &res[b].name_lower))
         });
         let mut rows = Vec::with_capacity(idx.len() + 8);
         match self.group {
@@ -348,6 +412,18 @@ impl Search {
             None => self.first_item(),
         };
         self.scroll_to_sel = true;
+    }
+
+    pub fn is_narrowed(&self) -> bool {
+        !self.narrow.is_empty()
+    }
+
+    /// The results that are shown, in display order.
+    fn shown(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows.iter().filter_map(|r| match r {
+            Row::Item(k) => Some(*k),
+            Row::Header(..) => None,
+        })
     }
 
     fn first_item(&self) -> usize {
@@ -405,6 +481,14 @@ impl Search {
         }
     }
 
+    pub fn click(&mut self, row: usize, how: Click) {
+        match how {
+            Click::Only => self.pick(row),
+            Click::Toggle => self.toggle_mark(row),
+            Click::Range => self.range_to(row),
+        }
+    }
+
     /// A plain click: only the result on `row` is selected.
     pub fn pick(&mut self, row: usize) {
         self.sel = row;
@@ -449,9 +533,19 @@ impl Search {
         self.collapse_single_mark();
     }
 
+    /// A click on blank space: nothing is selected, and the arrow keys go on
+    /// from the spot.
+    pub fn clear_selection(&mut self) {
+        let Some(at) = self.selected().map(|e| e.path.clone()) else { return };
+        self.gap = Some(Gap::at(at));
+        self.marked.clear();
+        self.anchor = None;
+        self.moved = true;
+    }
+
     pub fn select_all(&mut self) {
         self.gap = None;
-        self.marked = (0..self.results.len()).collect();
+        self.marked = self.shown().collect();
         self.moved = true;
         self.collapse_single_mark();
     }
@@ -459,7 +553,7 @@ impl Search {
     /// Select the results `keep` says yes to, on top of the selection if `add`.
     /// Returns how many fit.
     pub fn select_where(&mut self, add: bool, keep: impl Fn(&Entry) -> bool) -> usize {
-        let hits: Vec<usize> = (0..self.results.len()).filter(|&k| keep(&self.results[k])).collect();
+        let hits: Vec<usize> = self.shown().filter(|&k| keep(&self.results[k])).collect();
         if hits.is_empty() {
             return 0;
         }
@@ -480,7 +574,7 @@ impl Search {
             self.marked.extend(self.item_at(self.sel));
         }
         self.gap = None;
-        self.marked = (0..self.results.len()).filter(|k| !self.marked.contains(k)).collect();
+        self.marked = self.shown().filter(|k| !self.marked.contains(k)).collect();
         self.moved = true;
         self.collapse_single_mark();
     }
@@ -615,9 +709,9 @@ impl Search {
         self.gap = Some(gap);
     }
 
-    /// Number of results (not counting headers).
+    /// Number of results (not counting headers, nor what a filter hides).
     pub fn count(&self) -> usize {
-        self.results.len()
+        if self.narrow.is_empty() { self.results.len() } else { self.shown().count() }
     }
 }
 
@@ -1051,6 +1145,28 @@ mod tests {
         v
     }
 
+    #[test]
+    fn orders_have_levels_and_lists_a_filter() {
+        let e = |name: &str, size| Entry { name: name.into(), name_lower: name.into(), path: Path::new("/x").join(name), size, ..Entry::default() };
+        let mut s = Search::fixed("Recent", vec![e("b.txt", 1), e("a.jpg", 2), e("c.txt", 2), e("a.txt", 1)], Grouping::None);
+        let order = |s: &Search| s.shown().map(|k| s.results[k].name.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(order(&s), "b.txt a.jpg c.txt a.txt");
+        s.sort_by(ResultSort::Size, false);
+        s.sort_by(ResultSort::Name, true);
+        assert_eq!((order(&s).as_str(), s.sort.len()), ("a.jpg c.txt a.txt b.txt", 2));
+        s.sort_by(ResultSort::Size, false);
+        assert_eq!(order(&s), "a.txt b.txt a.jpg c.txt");
+        // Only what can be seen is selected.
+        s.select_all();
+        s.narrow("type:doc");
+        assert_eq!((order(&s).as_str(), s.count(), s.marked_count()), ("a.txt b.txt c.txt", 3, 3));
+        s.narrow("");
+        s.clear_selection();
+        assert!(s.selection().is_empty() && s.count() == 4);
+        s.sort_by(ResultSort::Best, false);
+        assert_eq!((order(&s).as_str(), s.sort.len()), ("b.txt a.jpg c.txt a.txt", 1));
+    }
+
     fn picked(s: &Search) -> Vec<&str> {
         s.selection().iter().map(|e| e.name.as_str()).collect()
     }
@@ -1078,7 +1194,7 @@ mod tests {
 
         // Shift: from where it started, in both directions, headers left out.
         let mut s = list();
-        s.set_order(ResultSort::Name, true, Grouping::Kind);
+        s.set_order(vec![(ResultSort::Name, true)], Grouping::Kind);
         let rows: Vec<usize> = (0..s.rows.len()).filter(|&r| s.entry_at(r).is_some()).collect();
         s.pick(rows[2]);
         s.range_to(rows[4]);
@@ -1094,7 +1210,7 @@ mod tests {
         let mut s = list();
         s.select_all();
         s.toggle_mark(0);
-        s.set_order(ResultSort::Name, false, Grouping::None);
+        s.set_order(vec![(ResultSort::Name, false)], Grouping::None);
         assert_eq!(picked(&s), ["e.txt", "d.jpg", "c.txt", "b.txt"]);
         s.invert_selection();
         assert_eq!(picked(&s), ["a.txt"]);

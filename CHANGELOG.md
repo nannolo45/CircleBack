@@ -6,6 +6,13 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.69
+- The CircleBack bin works like any other list: Ctrl+click, Shift+click, Shift+arrows and Ctrl+A select, a click on a column title sorts (Shift+click adds a level), columns can be resized, and Filter and Sort offer the same choices as elsewhere. Start typing to find a file
+- Search results, Recent, Starred, Search everywhere, Clean up and the bin now share the same Sort menu and the same way to select. Search results sort by up to three levels, and you can select several files in Search everywhere
+- Typing in Recent or Starred filters that list instead of starting a search
+- In Clean up, a click on a file only goes to it: tick with the box, Ctrl+click, Shift+click or Space
+- Typing over search results no longer enters the first letter twice
+
 ## 0.17.68
 - If your network storage (NAS) has a recycle bin of its own that is turned on, deleted files now go straight there instead of into the CircleBack bin first. Ctrl+Z still brings them back
 - The CircleBack bin window shows which network drives have such a bin and opens it, because space there is only free once that bin is emptied

@@ -2,9 +2,14 @@
 //! to put back or to delete for good. Also looks into the bins now and then, and
 //! deletes what is old if the user chose that.
 
-use super::cleanup_ui::{line, tick_box};
+use super::cleanup_ui::tick_box;
+use super::list_tools::{Picks, filter_menu, find_box, sort_menu_button, typed_filter};
+use super::results_ui::cell_text;
 use super::*;
 use crate::drivebin::{self, Kept};
+use crate::filter::Filter;
+use crate::keymap::Command as C;
+use crate::search::{Levels, ResultSort, sort_entries, sort_first};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -74,12 +79,19 @@ pub(super) struct Bins {
     tried: HashSet<PathBuf>,
     sizes: HashMap<PathBuf, Option<u64>>,
     sized: (Sender<(PathBuf, Option<u64>)>, Receiver<(PathBuf, Option<u64>)>),
-    picked: HashSet<PathBuf>,
+    picks: Picks,
     /// On its way out.
     sent: HashSet<PathBuf>,
     query: String,
-    cursor: Option<usize>,
-    reveal: bool,
+    sort: Levels,
+    /// Give the search box the keyboard, open the sort menu.
+    find: bool,
+    open_sort: bool,
+    /// What passes the filter, in order, and what that was made for: the
+    /// counter goes up when something about the files changed.
+    shown: Vec<Kept>,
+    shown_for: Option<(u64, String, Levels)>,
+    rev: u64,
     armed: Option<(Armed, Instant)>,
 }
 
@@ -100,11 +112,15 @@ impl Bins {
             tried: HashSet::new(),
             sizes: HashMap::new(),
             sized: unbounded(),
-            picked: HashSet::new(),
+            picks: Picks::default(),
             sent: HashSet::new(),
             query: String::new(),
-            cursor: None,
-            reveal: false,
+            sort: vec![(ResultSort::Modified, false)],
+            find: false,
+            open_sort: false,
+            shown: Vec::new(),
+            shown_for: None,
+            rev: 0,
             armed: None,
         }
     }
@@ -160,8 +176,8 @@ impl Bins {
         // Drive by drive they are in order already, by name within a delete.
         self.rows.sort_by(|a, b| b.deleted.cmp(&a.deleted));
         let there: HashSet<&PathBuf> = self.rows.iter().map(|k| &k.path).collect();
-        self.picked.retain(|p| there.contains(p));
         self.sizes.retain(|p, _| there.contains(p));
+        self.rev += 1;
     }
 
     /// `idle`: no file operation is running. Returns what is to be deleted
@@ -170,6 +186,7 @@ impl Bins {
         let mut old = Vec::new();
         if idle && self.seen != Some(drivebin::changes()) {
             self.sent.clear();
+            self.rev += 1;
             self.look();
         }
         if self.days > 0 {
@@ -203,6 +220,7 @@ impl Bins {
                 // A job came up: later again.
                 None => self.sizes.remove(&p),
             };
+            self.rev += 1;
         }
         if open && idle {
             self.measure();
@@ -231,6 +249,36 @@ impl Bins {
 
     fn size(&self, k: &Kept) -> Option<u64> {
         if k.is_dir { self.sizes.get(&k.path).copied().flatten() } else { Some(k.size) }
+    }
+
+    /// As the filter and the sort see it: where it was, and when it was deleted.
+    fn entry(&self, k: &Kept) -> Entry {
+        let size = self.size(k).unwrap_or(0);
+        Entry { name: k.name.clone(), name_lower: k.name.to_lowercase(), path: k.home(), is_dir: k.is_dir, size, modified: k.deleted, ..Entry::default() }
+    }
+
+    /// Work out what is shown, when something about it changed.
+    fn arrange(&mut self) {
+        let key = (self.rev, self.query.trim().to_lowercase(), self.sort.clone());
+        if self.shown_for.as_ref() == Some(&key) {
+            return;
+        }
+        let f = Filter::parse(&key.1);
+        let rows: Vec<&Kept> = self.rows.iter().filter(|k| !self.sent.contains(&k.path)).collect();
+        let all: Vec<Entry> = rows.iter().map(|k| self.entry(k)).collect();
+        let mut idx: Vec<usize> = (0..all.len()).filter(|&k| f.is_empty() || f.matches_path(&all[k])).collect();
+        // What ties stays as it came: the newest first.
+        sort_entries(&all, &mut idx, &self.sort, |a, b| a.cmp(&b));
+        let shown: Vec<Kept> = idx.into_iter().map(|k| rows[k].clone()).collect();
+        let same = |a: &[Kept], b: &[Kept]| a.len() == b.len() && a.iter().map(|k| &k.path).collect::<HashSet<_>>() == b.iter().map(|k| &k.path).collect();
+        if !same(&shown, &self.shown) {
+            // A second click must mean what the first one was about.
+            self.armed = None;
+        }
+        self.shown = shown;
+        let paths: Vec<&Path> = self.shown.iter().map(|k| k.path.as_path()).collect();
+        self.picks.keep_shown(&paths);
+        self.shown_for = Some(key);
     }
 
     /// "12 items · 3.4 GB"
@@ -267,7 +315,9 @@ pub(super) fn settings(ui: &mut Ui, pal: &Palette, on: &mut bool, days: &mut u32
 }
 
 /// The window's content. Returns the operation to start.
-pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut bool, act: &mut Option<Action>) -> Option<Op> {
+pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut ResultCols, keys: &Keymap, selection_mode: bool, close: &mut bool, act: &mut Option<Action>) -> Option<Op> {
+    // An open menu has the keyboard: Esc closes only that.
+    let menu = egui::Popup::is_any_open(ui.ctx());
     let screen = ui.ctx().content_rect();
     ui.set_width(780.0_f32.min(screen.width() - 80.0));
     ui.heading(tr!("CircleBack bin"));
@@ -277,9 +327,9 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
     );
     ui.add_space(theme::SP_XS);
     ui.horizontal(|ui| {
-        if ui.add(egui::TextEdit::singleline(&mut b.query).hint_text(tr!("Find by name or folder")).desired_width(240.0)).changed() {
-            b.armed = None;
-        }
+        find_box(ui, Id::unique("bin_find"), &mut b.query, tr!("Find by name or folder"), 200.0, &mut b.find);
+        filter_menu(ui, pal, &mut b.query, |_, _| {});
+        sort_menu_button(ui, pal, &mut b.sort, &ResultSort::ALL[1..], label, std::mem::take(&mut b.open_sort));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut d = b.days;
             days_choice(ui, "bin_days", &mut d);
@@ -288,47 +338,25 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
         });
     });
     ui.add_space(theme::SP_XS);
-    let q = b.query.to_lowercase();
-    let shown: Vec<Kept> = b
-        .rows
-        .iter()
-        .filter(|k| !b.sent.contains(&k.path))
-        .filter(|k| q.is_empty() || k.name.to_lowercase().contains(&q) || k.home().to_string_lossy().to_lowercase().contains(&q))
-        .cloned()
-        .collect();
-    b.cursor = b.cursor.filter(|_| !shown.is_empty()).map(|c| c.min(shown.len() - 1));
     if b.armed.is_some_and(|a| a.1.elapsed() > ARMED_FOR) {
         b.armed = None;
     }
     let mut delete = false;
-    if ui.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ui.ctx()) && !shown.is_empty() {
-        let (mut step, mut toggle, mut all) = (0isize, false, false);
-        ui.input_mut(|i| {
-            for (k, s) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1), (Key::PageUp, -10), (Key::PageDown, 10), (Key::Home, isize::MIN), (Key::End, isize::MAX)] {
-                if i.consume_key(Modifiers::NONE, k) {
-                    step = s;
-                }
-            }
-            toggle = i.consume_key(Modifiers::NONE, Key::Space);
-            all = i.consume_key(Modifiers::COMMAND, Key::A);
-            // Holding the key down is not a second press.
-            delete = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Delete, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()));
-        });
-        if step != 0 {
-            b.cursor = Some(step_pos(step, b.cursor, shown.len()));
-            b.reveal = true;
+    let mut esc = false;
+    if !menu {
+        let ctx = ui.ctx().clone();
+        // A button that has the keyboard must not eat the keys of the list.
+        if let Some(id) = ctx.memory(|m| m.focused()).filter(|_| !text_has_focus(&ctx)) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
         }
-        if let Some(k) = b.cursor.filter(|_| toggle).map(|c| &shown[c]) {
-            b.armed = None;
-            if !b.picked.remove(&k.path) {
-                b.picked.insert(k.path.clone());
-            }
-        }
-        if all {
-            pick_all(b, &shown);
+        esc = ui.input(|i| i.key_pressed(Key::Escape));
+        if !text_has_focus(&ctx) {
+            delete = bin_keys(ui, b, keys, selection_mode);
         }
     }
-    list(ui, pal, b, &shown);
+    b.arrange();
+    let shown = std::mem::take(&mut b.shown);
+    list(ui, pal, b, cols, selection_mode, &shown);
     for d in b.drives.values().filter(|d| d.away) {
         ui.label(RichText::new(trf!("{} can't be reached right now", fs::display_name(&d.root))).size(theme::TEXT_S).color(pal.muted));
     }
@@ -344,16 +372,16 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
         });
     }
     ui.add_space(theme::SP_S);
-    let picked: Vec<Kept> = shown.iter().filter(|k| b.picked.contains(&k.path)).cloned().collect();
+    let picked: Vec<Kept> = shown.iter().filter(|k| b.picks.has(&k.path)).cloned().collect();
     let mut op = None;
     ui.horizontal(|ui| {
-        if ui.add_enabled(!picked.is_empty(), primary_button(ui, tr!("Put back"))).on_hover_text(tr!("Move the ticked files back to where they were")).clicked() {
+        if ui.add_enabled(!picked.is_empty(), primary_button(ui, tr!("Put back"))).on_hover_text(tr!("Move the selected files back to where they were")).clicked() {
             op = Some(Op::PutBack { items: picked.clone() });
         }
         let what = [(Armed::Picked, tr!("Delete for good"), &picked), (Armed::All, tr!("Empty the bin"), &shown)];
         for (which, text, items) in what {
             // With a search, "all" could be misread.
-            if which == Armed::All && !q.is_empty() {
+            if which == Armed::All && !b.query.trim().is_empty() {
                 continue;
             }
             let armed = b.armed.is_some_and(|a| a.0 == which) && !items.is_empty();
@@ -373,70 +401,143 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
                 ui.ctx().request_repaint_after(ARMED_FOR);
             }
         }
-        *close |= ui.button(tr!("Close")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+        *close |= ui.button(tr!("Close")).clicked();
         if !b.asking.is_empty() {
             ui.spinner();
         }
-        let sum = if picked.is_empty() { b.sum(shown.iter()) } else { trf!("Ticked: {}", b.sum(picked.iter())) };
+        let sum = if picked.is_empty() { b.sum(shown.iter()) } else { trf!("Selected: {}", b.sum(picked.iter())) };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(sum).size(theme::TEXT_S).color(pal.muted)).truncate());
         });
     });
+    b.shown = shown;
+    if esc && b.query.is_empty() {
+        *close = true;
+    } else if esc {
+        // As in folders: first the filter goes.
+        b.query.clear();
+    }
     match &op {
         Some(Op::PutBack { items }) => b.sent.extend(items.iter().map(|k| k.path.clone())),
         Some(Op::EmptyBin { paths, .. }) => b.sent.extend(paths.iter().cloned()),
         _ => return None,
     }
-    b.picked.clear();
+    b.picks.clear();
+    b.rev += 1;
     b.armed = None;
     op
 }
 
-/// Tick all, or none if they all are.
-fn pick_all(b: &mut Bins, shown: &[Kept]) {
-    b.armed = None;
-    if shown.iter().all(|k| b.picked.contains(&k.path)) {
-        shown.iter().for_each(|k| {
-            b.picked.remove(&k.path);
-        });
-    } else {
-        b.picked.extend(shown.iter().map(|k| k.path.clone()));
+/// The names of the fields in here.
+fn label(by: ResultSort) -> &'static str {
+    match by {
+        ResultSort::Folder => tr!("Was in"),
+        ResultSort::Modified => tr!("Deleted##date"),
+        _ => by.label(),
     }
 }
 
-fn list(ui: &mut Ui, pal: &Palette, b: &mut Bins, shown: &[Kept]) {
-    const ROW: f32 = 28.0;
-    let small = FontId::proportional(theme::TEXT_S);
-    let medium = FontId::proportional(theme::TEXT_M);
-    let columns = |r: Rect| {
-        let x = r.left() + 30.0;
-        let size = r.right() - 84.0;
-        let date = size - 130.0;
-        let from = x + (date - x) * 0.45;
-        (x, from, date, size)
-    };
-    let (head, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
-    let (x, from, date, size) = columns(head);
-    let all = !shown.is_empty() && shown.iter().all(|k| b.picked.contains(&k.path));
-    let p = ui.painter().clone();
-    tick_box(&p, pal, head.left_center() + vec2(14.0, 0.0), all, pal.accent);
-    for (at, to, text) in [(x, from, tr!("Name")), (from, date, tr!("Was in")), (date, size, tr!("Deleted##date")), (size, head.right(), tr!("Size"))] {
-        line(&p, egui::pos2(at, head.top() + 4.0), to - at - theme::SP_S, text, small.clone(), pal.muted);
+/// The keys of the list, the same as in folders. True: Delete was pressed.
+fn bin_keys(ui: &mut Ui, b: &mut Bins, keys: &Keymap, selection_mode: bool) -> bool {
+    b.arrange();
+    let paths: Vec<&Path> = b.shown.iter().map(|k| k.path.as_path()).collect();
+    let (picks, sort) = (&mut b.picks, &mut b.sort);
+    let before = b.armed.take();
+    let mut touched = false;
+    let mut typed = String::new();
+    let delete = ui.input_mut(|i| {
+        for (k, step) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1), (Key::PageUp, -10), (Key::PageDown, 10), (Key::Home, isize::MIN), (Key::End, isize::MAX)] {
+            if i.consume_key(Modifiers::SHIFT, k) {
+                picks.step(&paths, step, true, false);
+                touched = true;
+            }
+            if i.consume_key(Modifiers::NONE, k) {
+                picks.step(&paths, step, false, selection_mode);
+                touched = true;
+            }
+        }
+        let advance = keys.pressed(i, C::MarkAndDown);
+        let mark = keys.pressed(i, C::ToggleMark) | i.consume_key(Modifiers::NONE, Key::Space);
+        if let Some(at) = picks.cursor(&paths).filter(|_| advance || mark) {
+            picks.click(&paths, at, Click::Toggle);
+            if advance {
+                picks.step(&paths, 1, false, true);
+            }
+            touched = true;
+        }
+        if keys.pressed(i, C::SelectAll) {
+            picks.all(&paths);
+            touched = true;
+        }
+        if keys.pressed(i, C::InvertSelection) {
+            picks.invert(&paths);
+            touched = true;
+        }
+        b.find |= keys.pressed(i, C::Search);
+        b.open_sort |= keys.pressed(i, C::SortMenu);
+        for (cmd, by) in [(C::SortName, ResultSort::Name), (C::SortDate, ResultSort::Modified), (C::SortType, ResultSort::Kind), (C::SortSize, ResultSort::Size)] {
+            if keys.pressed(i, cmd) {
+                sort_first(sort, by);
+            }
+        }
+        typed = typed_filter(i);
+        // Holding the key down is not a second press.
+        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Delete, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none() || modifiers.shift_only()))
+    });
+    if !touched {
+        b.armed = before;
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, all, tr!("Tick all")));
-    if resp.on_hover_text(tr!("Tick all")).clicked() {
-        pick_all(b, shown);
+    if !typed.is_empty() {
+        b.query.push_str(&typed);
+        b.find = true;
+    }
+    delete
+}
+
+fn list(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut ResultCols, selection_mode: bool, shown: &[Kept]) {
+    /// For the box at the start of a line.
+    const TICK_W: f32 = 26.0;
+    let paths: Vec<&Path> = shown.iter().map(|k| k.path.as_path()).collect();
+    let all = !shown.is_empty() && shown.iter().all(|k| b.picks.has(&k.path));
+    let head = ui.available_rect_before_wrap();
+    let head = head.with_max_y(head.top() + results_ui::TITLES_H);
+    let mut titles = ui.new_child(egui::UiBuilder::new().max_rect(head.with_min_x(head.left() + TICK_W)).layout(egui::Layout::top_down(egui::Align::Min)));
+    result_titles(&mut titles, pal, cols, &mut b.sort, label);
+    let (tick, _) = ui.allocate_exact_size(vec2(ui.available_width(), results_ui::TITLES_H), Sense::hover());
+    let tick = ui.interact(tick.with_max_x(tick.left() + TICK_W), ui.scope_id().with("bin_all"), Sense::click());
+    tick_box(ui.painter(), pal, tick.rect.left_center() + vec2(14.0, 0.0), all, pal.accent);
+    let hint = if all { tr!("Select none") } else { tr!("Select all") };
+    tick.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, all, hint));
+    if tick.on_hover_text(hint).clicked() {
+        b.armed = None;
+        if all { b.picks.clear() } else { b.picks.all(&paths) }
     }
     let height = (ui.ctx().content_rect().height() - 330.0).clamp(120.0, 420.0);
-    let mut area = egui::ScrollArea::vertical().id_salt("bin_list").max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
-    if let Some(c) = b.cursor.filter(|_| std::mem::take(&mut b.reveal)) {
-        area = area.vertical_scroll_offset((c as f32 * ROW - height / 2.0).max(0.0));
+    let area = ui.available_rect_before_wrap();
+    // Blank space below the files: a click there selects nothing.
+    let blank = ui.interact(area.with_max_y(area.top() + height), ui.scope_id().with("bin_bg"), Sense::click());
+    if blank.clicked() && blank_click(&blank) {
+        b.armed = None;
+        b.picks.clear();
     }
-    ui.scope(|ui| {
+    let mut area = egui::ScrollArea::vertical().id_salt("bin_list").max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+    let offset_id = Id::unique("bin_offset");
+    if let Some(c) = b.picks.cursor(&paths).filter(|_| std::mem::take(&mut b.picks.reveal)) {
+        // Only as far as needed.
+        let now: f32 = ui.data(|d| d.get_temp(offset_id)).unwrap_or(0.0);
+        let top = c as f32 * ROW_H;
+        if top < now {
+            area = area.vertical_scroll_offset(top);
+        } else if top + ROW_H > now + height {
+            area = area.vertical_scroll_offset(top + ROW_H - height);
+        }
+    }
+    let cols = *cols;
+    let out = ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        area.show_rows(ui, ROW, shown.len().max(1), |ui, range| {
+        area.show_rows(ui, ROW_H, shown.len().max(1), |ui, range| {
             if shown.is_empty() {
-                let t = if !b.query.is_empty() {
+                let t = if !b.query.trim().is_empty() {
                     tr!("Nothing found")
                 } else if b.asking.is_empty() {
                     tr!("The bin is empty")
@@ -448,51 +549,53 @@ fn list(ui: &mut Ui, pal: &Palette, b: &mut Bins, shown: &[Kept]) {
             }
             for i in range {
                 let k = &shown[i];
-                let on = b.picked.contains(&k.path);
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-                let p = ui.painter();
+                let on = b.picks.has(&k.path);
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                let row = r.shrink2(vec2(0.0, 1.0));
                 if on {
-                    p.rect_filled(r, pal.r, pal.tint(0.14));
+                    ui.painter().rect_filled(row, pal.r, pal.tint(0.14));
                 } else if resp.hovered() {
-                    p.rect_filled(r, pal.r, pal.hover);
+                    ui.painter().rect_filled(row, pal.r, pal.hover);
                 }
-                if b.cursor == Some(i) {
-                    p.rect_stroke(r, pal.r, Stroke::new(1.2, pal.accent), egui::StrokeKind::Inside);
+                if b.picks.is_cursor(&k.path) {
+                    ui.painter().rect_stroke(row, pal.r, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
                 }
-                tick_box(p, pal, r.left_center() + vec2(14.0, 0.0), on, pal.accent);
-                let (x, from, date, size) = columns(r);
-                let icon = Rect::from_center_size(egui::pos2(x + 8.0, r.center().y), Vec2::splat(16.0));
+                tick_box(ui.painter(), pal, r.left_center() + vec2(14.0, 0.0), on, pal.accent);
+                let left = r.left() + TICK_W;
+                let icon = Rect::from_center_size(egui::pos2(left + 20.0, r.center().y), Vec2::splat(16.0));
                 if k.is_dir {
-                    theme::paint_folder(p, icon, theme::folder_color(None), None, false);
+                    theme::paint_folder(ui.painter(), icon, theme::folder_color(None), None, false);
                 } else {
-                    paint_icon(p, icon, file_kind(&k.name), false);
+                    paint_icon(ui.painter(), icon, file_kind(&k.name), false);
                 }
-                let y = r.center().y;
-                line(p, egui::pos2(x + 22.0, y - 8.0), from - x - 22.0 - theme::SP_S, &k.name, medium.clone(), pal.text);
+                let [name, date, size] = cols.edges(left, r.right());
+                let cell = |l: f32, x: f32| Rect::from_min_max(egui::pos2(l, r.top()), egui::pos2(x.max(l), r.bottom()));
+                cell_text(ui, cell(left + 32.0, name), &k.name, theme::TEXT_M, pal.text, false);
                 let was = k.from.as_ref().and_then(|f| f.parent()).map_or_else(|| tr!("Not known##place").to_owned(), |d| d.display().to_string());
-                line(p, egui::pos2(from, y - 7.0), date - from - theme::SP_S, &was, small.clone(), pal.muted);
-                line(p, egui::pos2(date, y - 7.0), size - date - theme::SP_S, &fs::format_time(k.deleted), small.clone(), pal.muted);
+                cell_text(ui, cell(name, date), &was, theme::TEXT_S, pal.muted, false);
+                cell_text(ui, cell(date, size), &fs::format_short_time(k.deleted), theme::TEXT_S, pal.muted, true);
                 let n = b.size(k).map_or("…".to_owned(), fs::format_size);
-                line(p, egui::pos2(size, y - 7.0), r.right() - size - theme::SP_S, &n, small.clone(), pal.muted);
+                cell_text(ui, cell(size, r.right() - 8.0), &n, theme::TEXT_S, pal.muted, true);
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &k.name));
-                if resp.on_hover_text(k.home().display().to_string()).clicked() {
-                    b.cursor = Some(i);
+                let resp = resp.on_hover_text(format!("{}\n{}", k.home().display(), fs::format_time(k.deleted)));
+                if resp.clicked() {
+                    // The box adds one without Ctrl.
+                    let on_box = resp.interact_pointer_pos().is_some_and(|p| p.x < left);
                     b.armed = None;
-                    if !b.picked.remove(&k.path) {
-                        b.picked.insert(k.path.clone());
-                    }
+                    b.picks.click(&paths, i, Click::of(ui.input(|i| i.modifiers), on_box || selection_mode));
                 }
             }
-        });
+        })
     });
+    ui.data_mut(|d| d.insert_temp(offset_id, out.inner.state.clamped_offset().y));
 }
 
 impl App {
     pub(super) fn bin_open(&mut self) {
         self.bins.look();
         self.bins.query.clear();
-        self.bins.picked.clear();
-        (self.bins.cursor, self.bins.armed) = (None, None);
+        self.bins.picks.clear();
+        self.bins.armed = None;
         self.dialog = Some(Dialog::Bin);
     }
 
@@ -508,6 +611,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bin_sorts_and_filters_like_other_lists() {
+        let mut b = Bins::new(egui::Context::default(), 0);
+        let day = |n: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(n * 86_400));
+        let kept = |from: &str, size, deleted| {
+            let from = PathBuf::from(from);
+            let name = from.file_name().unwrap().to_string_lossy().into_owned();
+            Kept { path: Path::new("/bin").join(&name), name, from: Some(from), root: "/".into(), is_dir: false, size, deleted }
+        };
+        b.rows = vec![kept("/b/one.jpg", 5, day(3)), kept("/a/two.txt", 9, day(3)), kept("/a/three.jpg", 1, day(1))];
+        let mut names = |f: &dyn Fn(&mut Bins)| {
+            f(&mut b);
+            b.arrange();
+            b.shown.iter().map(|k| k.name.clone()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(names(&|_| ()), "one.jpg two.txt three.jpg");
+        assert_eq!(names(&|b| sort_first(&mut b.sort, ResultSort::Size)), "two.txt one.jpg three.jpg");
+        assert_eq!(names(&|b| b.sort = vec![(ResultSort::Folder, true), (ResultSort::Size, true)]), "three.jpg two.txt one.jpg");
+        assert_eq!(names(&|b| b.query = "type:image".into()), "three.jpg one.jpg");
+        assert_eq!(names(&|b| b.query = "/a/ type:image".into()), "three.jpg");
+    }
 
     #[test]
     fn only_old_files_go_and_only_if_chosen() {

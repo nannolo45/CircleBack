@@ -39,6 +39,8 @@ mod nearby_ui;
 mod search_list_ui;
 mod drives_ui;
 mod bin_ui;
+mod list_tools;
+pub(crate) use list_tools::Click;
 mod cleanup_ui;
 mod results_ui;
 mod news_ui;
@@ -2251,9 +2253,7 @@ impl App {
     /// Show a ready-made list (Recent, Starred) like search results.
     fn show_list(&mut self, title: &str, entries: Vec<Entry>, group: crate::search::Grouping, sort: crate::search::ResultSort) {
         let mut s = Search::fixed(title, entries, group);
-        if sort != crate::search::ResultSort::Best {
-            s.set_order(sort, true, group);
-        }
+        s.set_order(vec![(sort, true)], group);
         let dir = self.current_dir();
         let replace_own = self.search.as_ref().is_some_and(|x| x.own_tab);
         if self.search_new_tab && !replace_own {
@@ -2789,7 +2789,10 @@ impl App {
                 self.side_focus = None;
             }
             Action::SortPicker => {
-                if self.sort_picker.is_some() {
+                if let Some(s) = self.search.as_mut() {
+                    // The results have an order of their own.
+                    s.open_sort = true;
+                } else if self.sort_picker.is_some() {
                     self.sort_picker = None;
                 } else {
                     self.open_sort_picker();
@@ -3367,6 +3370,11 @@ impl App {
                 let a = self.active;
                 let q = self.columns[a].filter.trim().to_owned();
                 self.search_restart = None;
+                if let Some(s) = self.search.as_mut().filter(|s| s.title.is_some()) {
+                    // Recent and Starred are lists to look through, not a place to search.
+                    s.narrow(&q);
+                    return;
+                }
                 if q.is_empty() {
                     self.search = None;
                     return;
@@ -3392,7 +3400,7 @@ impl App {
                 };
                 s.own_tab = own_tab;
                 if let Some(old) = &self.search {
-                    s.set_order(old.sort, old.ascending, old.group);
+                    s.set_order(old.sort.clone(), old.group);
                 }
                 self.search = Some(s);
             }
@@ -5204,8 +5212,8 @@ impl App {
     fn sort_button(&mut self, ui: &mut Ui, dir: &Path) {
         let pal = self.pal;
         let cur = self.sort_for(dir);
-        // A list of the Clean up page has an order of its own.
-        let (label, up, extra) = match self.cleanup_sort() {
+        // Search results and the lists of Clean up have an order of their own.
+        let (label, up, extra) = match self.list_sort() {
             Some((by, up, more)) => (sort_text(by.label()), up, more),
             None => (sort_label(cur.key), cur.ascending, cur.then.iter().flatten().count()),
         };
@@ -5228,17 +5236,28 @@ impl App {
         if extra > 0 {
             ui.painter().text(br.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("+{extra}"), FontId::proportional(theme::TEXT_XS), pal.muted);
         }
-        let r = r.on_hover_text(trf!("Sorted by {} ({})", cur.describe(), self.keymap.label(keymap::Command::SortMenu)));
+        let order = self.list_sort().map_or_else(|| cur.describe(), |(by, up, _)| if by == crate::search::ResultSort::Best { by.label().to_owned() } else { format!("{} ({})", by.label(), by.direction(up)) });
+        let r = r.on_hover_text(trf!("Sorted by {} ({})", order, self.keymap.label(keymap::Command::SortMenu)));
         self.ring_reg(Zone::Top, r.rect, Action::SortPicker);
         if r.clicked() {
             self.actions.push(Action::SortPicker);
         }
     }
 
+    /// The order of the list in front, when that isn't a folder: the first
+    /// level, and how many more there are.
+    fn list_sort(&self) -> Option<(crate::search::ResultSort, bool, usize)> {
+        if self.cleanup.open {
+            return self.cleanup_sort();
+        }
+        let l = &self.search.as_ref()?.sort;
+        l.first().map(|&(by, up)| (by, up, l.len() - 1))
+    }
+
     fn sort_button_width(&self, ui: &Ui, dir: &Path) -> f32 {
         let cur = self.sort_for(dir);
         let font = FontId::proportional(theme::TEXT_S);
-        let sorted = self.cleanup_sort();
+        let sorted = self.list_sort();
         let label = sorted.map_or_else(|| sort_label(cur.key), |(by, ..)| sort_text(by.label()));
         let tw = ui.fonts_mut(|f| f.layout_no_wrap(label, font, self.pal.text).size().x);
         tw + 32.0 + if sorted.map_or(cur.then.iter().flatten().count(), |s| s.2) > 0 { 18.0 } else { 0.0 }
@@ -5906,7 +5925,10 @@ impl App {
                 )
             });
             if esc {
-                self.actions.push(if self.search.is_some() {
+                self.actions.push(if let Some(s) = self.search.as_mut().filter(|s| s.is_narrowed()) {
+                    s.narrow("");
+                    Action::ClearFilter
+                } else if self.search.is_some() {
                     Action::CloseSearch
                 } else {
                     Action::ClearFilter
@@ -6842,7 +6864,12 @@ impl App {
     }
 
     fn global_bar_keys(&mut self, ctx: &egui::Context) {
+        // An open menu has the keyboard: Esc closes only that.
+        if egui::Popup::is_any_open(ctx) {
+            return;
+        }
         let mut acts = Vec::new();
+        let all = self.keymap.clone();
         let Some(b) = self.global_bar.as_mut() else { return };
         ctx.input_mut(|i| {
             for (key, step) in [
@@ -6851,11 +6878,19 @@ impl App {
                 (Key::PageDown, 10),
                 (Key::PageUp, -10),
             ] {
-                if i.consume_key(Modifiers::NONE, key) {
-                    if let Some(s) = b.search.as_mut() {
-                        s.step(step);
-                    }
+                let Some(s) = b.search.as_mut().filter(|s| s.count() > 0) else { break };
+                if i.consume_key(Modifiers::SHIFT, key) {
+                    s.step_range(step);
                 }
+                if i.consume_key(Modifiers::NONE, key) {
+                    s.step(step);
+                }
+            }
+            // Ctrl+A is for the text, until the user went to the results.
+            if let Some(s) = b.search.as_mut().filter(|s| s.moved)
+                && all.pressed(i, keymap::Command::SelectAll)
+            {
+                s.select_all();
             }
             if i.consume_key(Modifiers::SHIFT, Key::Enter) || i.consume_key(Modifiers::ALT, Key::Enter) {
                 acts.push(GlobalAct::AllInTab);
@@ -6914,7 +6949,8 @@ impl App {
                 }
                 let a = self.active;
                 self.columns[a].filter = s.query.clone();
-                s.moved = false;
+                // What was selected there stays selected.
+                s.moved = s.marked_count() > 0;
                 self.search = Some(s);
             }
         }
@@ -6933,11 +6969,14 @@ impl App {
             if t.elapsed() >= std::time::Duration::from_millis(80) {
                 b.changed = None;
                 let q = b.query.trim().to_owned();
-                b.search = if q.is_empty() {
-                    None
-                } else {
-                    Some(Search::start_global(ctx, home_dir(), q, self.show_hidden))
-                };
+                let order = b.search.take().map(|s| s.sort.clone());
+                b.search = (!q.is_empty()).then(|| {
+                    let mut s = Search::start_global(ctx, home_dir(), q, self.show_hidden);
+                    if let Some(o) = order {
+                        s.set_order(o, crate::search::Grouping::None);
+                    }
+                    s
+                });
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
@@ -7037,9 +7076,21 @@ impl App {
                         ui.spinner();
                     }
                     ui.label(RichText::new(status).size(theme::TEXT_S).color(pal.muted));
+                    let n = s.marked_count();
+                    if n > 0 {
+                        ui.label(RichText::new(trf!("{n} selected")).size(theme::TEXT_S).color(pal.accent));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        use crate::search::ResultSort as R;
+                                        if list_tools::sort_menu_button(ui, &pal, &mut s.sort, &R::ALL, R::label, false) {
+                            s.rebuild();
+                        }
+                    });
                 });
                 ui.separator();
-                result_titles(ui, &pal, &mut self.result_cols, &[]);
+                if result_titles(ui, &pal, &mut self.result_cols, &mut s.sort, crate::search::ResultSort::label) {
+                    s.rebuild();
+                }
                 let cols = self.result_cols;
                 let max_h = (screen.height() - 330.0 - results_ui::TITLES_H).max(160.0);
                 let root = s.root.clone();
@@ -7063,7 +7114,11 @@ impl App {
                 let out = sa.show_rows(ui, ROW_H, n, |ui, range| {
                     for k in range {
                         if let crate::search::Row::Item(i) = s.rows[k] {
-                            let picked = if k == sel { Picked::Yes } else { Picked::No };
+                            let picked = match (s.is_marked(i), k == sel, s.marked_count()) {
+                                (true, ..) | (_, true, 0) => Picked::Yes,
+                                (_, true, _) => Picked::CursorOnly,
+                                _ => Picked::No,
+                            };
                             let resp = result_row(ui, &pal, &cols, &s.results[i], &root, picked);
                             if resp.double_clicked() {
                                 clicked = Some((k, true));
@@ -7075,8 +7130,7 @@ impl App {
                 });
                 s.last_offset = out.state.clamped_offset().y;
                 if let Some((k, dbl)) = clicked {
-                    s.sel = k;
-                    s.moved = true;
+                    s.click(k, list_tools::Click::of(ui.input(|i| i.modifiers), false));
                     if dbl {
                         act = Some(GlobalAct::Reveal);
                     }
@@ -8906,33 +8960,27 @@ impl App {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         bar.spacing_mut().item_spacing.x = 4.0;
-        let (cur_sort, asc, cur_group) = (s.sort, s.ascending, s.group);
-        let mut new_sort = None;
-        let mut new_group = None;
-        bar.label(RichText::new(tr!("Sort")).size(theme::TEXT_S).color(pal.muted));
-        for k in crate::search::ResultSort::ALL {
-            let on = k == cur_sort;
-            let label = if on && k != crate::search::ResultSort::Best {
-                format!("{}: {}", k.label(), k.direction(asc))
-            } else {
-                k.label().to_owned()
-            };
-            if chip(&mut bar, &pal, &label, on).clicked() {
-                new_sort = Some(k);
-            }
+        // The same buttons as in the other lists.
+        let a = self.active;
+        let before = self.columns[a].filter.clone();
+        list_tools::filter_menu(&mut bar, &pal, &mut self.columns[a].filter, |_, _| {});
+        if self.columns[a].filter != before {
+            self.search_restart = Some(std::time::Instant::now());
+        }
+        use crate::search::ResultSort as R;
+        if list_tools::sort_menu_button(&mut bar, &pal, &mut s.sort, &R::ALL, R::label, std::mem::take(&mut s.open_sort)) {
+            s.rebuild();
+        }
+        if bar.add(egui::Button::new(tr!("Select all")).min_size(vec2(0.0, 24.0))).clicked() {
+            s.select_all();
         }
         bar.add_space(theme::SP_L);
         bar.label(RichText::new(tr!("Group")).size(theme::TEXT_S).color(pal.muted));
+        let cur_group = s.group;
         for g in crate::search::Grouping::ALL {
             if chip(&mut bar, &pal, g.label(), g == cur_group).clicked() {
-                new_group = Some(g);
+                s.set_order(s.sort.clone(), g);
             }
-        }
-        if let Some(k) = new_sort {
-            s.toggle_sort(k);
-        }
-        if let Some(g) = new_group {
-            s.set_order(s.sort, s.ascending, g);
         }
         let body = Rect::from_min_max(head.left_bottom(), full.max);
         let mut body_ui = ui.new_child(
@@ -8948,8 +8996,13 @@ impl App {
             return;
         }
         body_ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some(k) = result_titles(&mut body_ui, &pal, &mut self.result_cols, &[(s.sort, s.ascending)]) {
-            s.toggle_sort(k);
+        if result_titles(&mut body_ui, &pal, &mut self.result_cols, &mut s.sort, R::label) {
+            s.rebuild();
+        }
+        // Blank space below the results: a click there selects nothing.
+        let blank = body_ui.interact(body_ui.available_rect_before_wrap(), body_ui.scope_id().with("results_bg"), Sense::click());
+        if blank.clicked() && blank_click(&blank) {
+            s.clear_selection();
         }
         let cols = self.result_cols;
         let selection_mode = self.selection_mode;
@@ -9016,13 +9069,7 @@ impl App {
             Some((k, false)) => {
                 let m = body_ui.input(|i| i.modifiers);
                 if let Some(s) = self.search.as_mut() {
-                    if m.command || self.selection_mode {
-                        s.toggle_mark(k);
-                    } else if m.shift {
-                        s.range_to(k);
-                    } else {
-                        s.pick(k);
-                    }
+                    s.click(k, list_tools::Click::of(m, self.selection_mode));
                 }
             }
             None => {}
@@ -9035,6 +9082,10 @@ impl App {
         let Some(s) = self.search.as_mut() else {
             return false;
         };
+        // An open menu has the keyboard: Esc closes only that.
+        if egui::Popup::is_any_open(ctx) {
+            return true;
+        }
         let n = s.count();
         let page = ((s.last_view_h / ROW_H) as isize - 1).max(1);
         let selection_mode = self.selection_mode;
@@ -9050,6 +9101,8 @@ impl App {
                     _ => {}
                 }
             }
+            // The search box gets it from here, not once more from the event.
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
             copy |= i.consume_key(Modifiers::COMMAND, Key::C);
             cut |= i.consume_key(Modifiers::COMMAND, Key::X);
             if copy {
@@ -9086,15 +9139,15 @@ impl App {
                 (C::SortSize, crate::search::ResultSort::Size),
             ] {
                 if keys.pressed(i, cmd) {
-                    s.toggle_sort(k);
+                    s.sort_by(k, false);
                 }
             }
             if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Num0) {
-                s.toggle_sort(crate::search::ResultSort::Best);
+                s.sort_by(crate::search::ResultSort::Best, false);
             }
             if i.consume_key(Modifiers::COMMAND, Key::G) {
                 let g = s.group.next();
-                s.set_order(s.sort, s.ascending, g);
+                s.set_order(s.sort.clone(), g);
             }
             if i.consume_key(Modifiers::COMMAND, Key::Enter) {
                 acts.extend(s.cursor().map(Action::OpenResult));
@@ -9103,7 +9156,14 @@ impl App {
                 acts.extend(s.cursor().map(Action::RevealResult));
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
-                acts.push(if selection_mode { Action::ToggleSelectionMode } else { Action::CloseSearch });
+                acts.push(if selection_mode {
+                    Action::ToggleSelectionMode
+                } else if s.is_narrowed() {
+                    s.narrow("");
+                    Action::ClearFilter
+                } else {
+                    Action::CloseSearch
+                });
             }
             if i.consume_key(Modifiers::NONE, Key::Backspace) {
                 acts.push(Action::FocusSearch);
@@ -9115,6 +9175,7 @@ impl App {
             self.columns[a].filter.push_str(&typed);
             self.search_restart = Some(std::time::Instant::now());
             self.focus_search = true;
+            self.search_caret_end = true;
         }
         for a in acts {
             self.apply(a);
@@ -9872,16 +9933,10 @@ impl App {
         } else if resp.clicked() {
             let m = ui.input(|i| i.modifiers);
             let path = e.path.clone();
-            self.actions.push(if m.command || self.selection_mode {
-                Action::ToggleMark { col, path }
-            } else if m.shift {
-                Action::RangeTo { col, path }
-            } else {
-                Action::Select {
-                    col,
-                    path,
-                    is_dir: e.is_dir,
-                }
+            self.actions.push(match Click::of(m, self.selection_mode) {
+                Click::Toggle => Action::ToggleMark { col, path },
+                Click::Range => Action::RangeTo { col, path },
+                Click::Only => Action::Select { col, path, is_dir: e.is_dir },
             });
         } else if resp.secondary_clicked() {
             self.actions.push(menu_aim(col, e, selected));
@@ -10915,7 +10970,7 @@ impl App {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
                 Dialog::SortByRules(d) => submit = rules_ui::sort_dialog(ui, d, &mut close, &mut act),
-                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut close, &mut act),
+                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut self.result_cols, &self.keymap, self.selection_mode, &mut close, &mut act),
                 Dialog::Health(root) => health_ui::health_dialog(ui, &self.pal, &mut self.health, root, &mut close),
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);
@@ -11047,7 +11102,7 @@ fn name_prompt(ui: &mut Ui, name: &mut String, focus: &mut bool) -> (bool, bool)
 }
 
 /// The calendar day of a time, for sorting by it with more levels after it.
-fn day_of() -> impl Fn(Option<std::time::SystemTime>) -> Option<i64> {
+pub(crate) fn day_of() -> impl Fn(Option<std::time::SystemTime>) -> Option<i64> {
     let offset = jiff::tz::TimeZone::system().to_offset(jiff::Timestamp::now()).seconds() as i64;
     move |t| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| (d.as_secs() as i64 + offset).div_euclid(86_400))
 }
