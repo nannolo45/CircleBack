@@ -37,6 +37,7 @@ mod health_ui;
 mod rules_ui;
 mod nearby_ui;
 mod search_list_ui;
+mod search_progress_ui;
 mod drives_ui;
 mod bin_ui;
 mod list_tools;
@@ -7087,11 +7088,12 @@ impl App {
                     return;
                 };
                 s.poll();
+                let progress = search_progress_ui::of(s);
                 let status = if s.done {
                     trf!("{} results  ·  {:.2} s", s.count(), s.elapsed.as_secs_f32())
                 } else {
                     trf!("{} found…  {} items checked", s.count(), s.scanned())
-                };
+                } + &progress.as_ref().map(|p| p.short()).unwrap_or_default();
                 ui.horizontal(|ui| {
                     if !s.done {
                         ui.spinner();
@@ -7108,7 +7110,15 @@ impl App {
                         }
                     });
                 });
-                ui.separator();
+                let line = ui.separator().rect;
+                if let Some(p) = &progress {
+                    p.line(ui, &pal, line);
+                    if s.rows.is_empty() {
+                        ui.add_space(theme::SP_S);
+                        p.block(ui, &pal);
+                        ui.add_space(theme::SP_S);
+                    }
+                }
                 if result_titles(ui, &pal, &mut self.result_cols, &mut s.sort, crate::search::ResultSort::label) {
                     s.rebuild();
                 }
@@ -8915,6 +8925,7 @@ impl App {
         ui.painter().rect_filled(full, 0.0, pal.over_sheet());
         let Some(s) = self.search.as_mut() else { return };
         s.poll();
+        let progress = search_progress_ui::of(s);
         let global = s.is_global();
         // Header: what is searched, then the sort and group controls.
         let head = Rect::from_min_size(full.min, vec2(full.width(), 62.0));
@@ -8943,8 +8954,11 @@ impl App {
                 s.query,
                 s.count(),
                 s.scanned()
-            )
+            ) + &progress.as_ref().map(|p| p.short()).unwrap_or_default()
         };
+        if let Some(p) = &progress {
+            p.line(ui, &pal, head);
+        }
         let line1 = Rect::from_min_size(head.min, vec2(head.width(), 30.0));
         let mut x0 = 16.0;
         if global {
@@ -8956,22 +8970,24 @@ impl App {
             );
             x0 = 40.0;
         }
-        ui.painter().with_clip_rect(line1).text(
+        let used = ui.painter().with_clip_rect(line1).text(
             line1.left_center() + vec2(x0, 0.0),
             Align2::LEFT_CENTER,
             status,
             FontId::proportional(theme::TEXT_M),
             if global { pal.accent } else { pal.text },
         );
-        ui.painter().text(
-            line1.right_center() - vec2(16.0, 0.0),
-            Align2::RIGHT_CENTER,
-            tr!("Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close"),
-            FontId::proportional(theme::TEXT_S),
-            pal.muted,
-        );
+        // The keys, where there is room for them.
+        let keys = tr!("Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close");
+        let keys = ui.painter().layout_no_wrap(keys.to_owned(), FontId::proportional(theme::TEXT_S), pal.muted);
+        let mut right = line1.right() - 16.0;
+        if used.right() + keys.size().x + 60.0 < right {
+            right -= keys.size().x;
+            ui.painter().galley(egui::pos2(right, line1.center().y - keys.size().y / 2.0), keys, pal.muted);
+            right -= 16.0;
+        }
         if !s.done {
-            ctx_spin(ui, Rect::from_center_size(line1.right_center() - vec2(430.0, 0.0), vec2(14.0, 14.0)));
+            ctx_spin(ui, Rect::from_center_size(egui::pos2(right - 7.0, line1.center().y), vec2(14.0, 14.0)));
         }
         // Sort and group chips.
         let line2 = Rect::from_min_max(egui::pos2(head.left() + 12.0, line1.bottom()), head.max - vec2(12.0, 4.0));
@@ -9011,9 +9027,12 @@ impl App {
         );
         if s.rows.is_empty() {
             body_ui.add_space(theme::SP_L);
-            body_ui.label(
-                RichText::new(if s.done { tr!("    No matches") } else { tr!("    Looking…") }).color(pal.muted),
-            );
+            match progress {
+                Some(p) => p.block(&mut body_ui, &pal),
+                None => {
+                    body_ui.label(RichText::new(tr!("    No matches")).color(pal.muted));
+                }
+            }
             return;
         }
         body_ui.spacing_mut().item_spacing.y = 0.0;

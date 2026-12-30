@@ -6,6 +6,13 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.73
+- Searches show how far they are: a progress bar, how many folders are read and how many there are, the current folder, the speed and the time so far
+- The time left shows wherever the number of folders is known. In the first search of a network drive it isn't: there you see the folders found so far
+- Searching a network drive (NAS) again answers at once from the names read the last time. Every folder is then read again, so new files show up and deleted ones don't
+- A search that was stopped or typed anew on a network drive goes on where the last one was, instead of starting over
+- Reading network drives asks for more folders at the same time, and hidden folders are no longer read when hidden files aren't shown
+
 ## 0.17.72
 - New view of your NAS's own recycle bin: the CircleBack bin window also shows what your network drive keeps in its own recycle bin, hidden folders too, with sizes: choose The network drive's own at the top. You can put things back or delete them for good there, which frees the space. Nothing in it is ever deleted by itself
 - Some network drives have a recycle bin that looks empty from Windows but still holds deleted files. CircleBack now says so in the CircleBack bin window and after deleting for good, and that the space is free once you empty it on the drive's own web page

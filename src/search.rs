@@ -7,10 +7,10 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering::{Acquire, Relaxed};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::app::Click;
 use crate::gap::Gap;
@@ -18,7 +18,8 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::filter::Filter;
 use crate::fs::{self, Entry};
-use crate::index::{self, DIR, HIDDEN, Index, Live, Lost, Scan, Skip, Slot};
+use crate::cleanup::Clock;
+use crate::index::{self, At, DIR, Far, HIDDEN, Index, Live, Lost, Reading, Scan, Skip, Slot};
 
 pub const MAX_RESULTS: usize = 20_000;
 
@@ -201,6 +202,10 @@ pub struct Search {
     pub last_view_h: f32,
     pub last_view_w: f32,
     scanned: Arc<AtomicUsize>,
+    reading: Arc<Reading>,
+    clock: Clock,
+    /// The drive the clock is for.
+    clock_for: Option<(PathBuf, Instant)>,
     cancel: Arc<AtomicBool>,
     rx: Receiver<Vec<Entry>>,
 }
@@ -225,6 +230,7 @@ impl Search {
         let (tx, rx) = unbounded::<Vec<Entry>>();
         let cancel = Arc::new(AtomicBool::new(false));
         let scanned = Arc::new(AtomicUsize::new(0));
+        let reading = Arc::new(Reading::default());
         let filter = Filter::parse(&query);
         let words = filter.words();
         let job = Job {
@@ -233,6 +239,9 @@ impl Search {
             filter,
             words: words.clone(),
             show_hidden,
+            started: SystemTime::now(),
+            reading: reading.clone(),
+            far: index::far(),
             cancel: cancel.clone(),
             scanned: scanned.clone(),
             tx,
@@ -274,6 +283,9 @@ impl Search {
             last_view_h: 400.0,
             last_view_w: 0.0,
             scanned,
+            reading,
+            clock: Clock::default(),
+            clock_for: None,
             cancel,
             rx,
         }
@@ -312,6 +324,9 @@ impl Search {
             last_view_h: 400.0,
             last_view_w: 0.0,
             scanned: Arc::new(AtomicUsize::new(0)),
+            reading: Arc::default(),
+            clock: Clock::default(),
+            clock_for: None,
             cancel: Arc::new(AtomicBool::new(false)),
             rx,
         };
@@ -688,6 +703,22 @@ impl Search {
         self.scanned.load(Relaxed)
     }
 
+    /// How far the reading of folders is, and the seconds left where that can
+    /// be told: only when it is known how many there are.
+    pub fn progress(&mut self) -> Option<(At, Option<f64>)> {
+        let at = self.reading.get().filter(|_| !self.done)?;
+        let key = (at.root.clone(), at.started);
+        if self.clock_for.as_ref() != Some(&key) {
+            self.clock = Clock::default();
+            self.clock_for = Some(key);
+        }
+        let spent = at.started.elapsed().as_secs_f64();
+        let left = (at.sure && at.done >= 20 && spent > 2.0)
+            .then(|| spent / at.done as f64 * at.total.saturating_sub(at.done) as f64)
+            .map(|raw| self.clock.calm(raw, spent, Instant::now()));
+        Some((at, left))
+    }
+
     /// The result under the cursor. None right after a delete.
     pub fn selected(&self) -> Option<&Entry> {
         self.entry_at(self.cursor()?)
@@ -738,6 +769,9 @@ struct Job {
     filter: Filter,
     words: Vec<String>,
     show_hidden: bool,
+    started: SystemTime,
+    reading: Arc<Reading>,
+    far: Arc<Far>,
     cancel: Arc<AtomicBool>,
     scanned: Arc<AtomicUsize>,
     tx: Sender<Vec<Entry>>,
@@ -772,12 +806,64 @@ impl Job {
     }
 
     fn one_folder(&self, root: &Path, slots: &[Arc<Slot>]) {
+        if self.far.has(root) {
+            let mut todo = vec![root.to_path_buf()];
+            while let Some(p) = todo.pop() {
+                todo.extend(self.known_far(&p).map(|k| self.read_far(&p, k, (1, 1))).unwrap_or_default());
+            }
+            return;
+        }
         let slot = slots.iter().filter(|s| root.starts_with(&s.root)).max_by_key(|s| s.root.as_os_str().len());
         let left_out = slot.and_then(|slot| self.from_list(slot, root));
         // Not in a list (yet): read the folder itself, or what the list lacks.
         for p in left_out.unwrap_or_else(|| vec![root.to_path_buf()]) {
-            self.live(p, &Skip::default());
+            self.live(p, &Skip::default(), (1, 1));
         }
+    }
+
+    /// What the list of a place on a network drive has already.
+    fn known_far(&self, root: &Path) -> Option<(Arc<Slot>, Scan)> {
+        // An answer for each result would take forever if it is not there.
+        if self.over() || index::gone_away(root) {
+            return None;
+        }
+        let slot = self.far.slot(root);
+        let live = slot.current()?;
+        let under = live.index.read().unwrap().find(root)?;
+        let mut scan = Scan::new(live, under);
+        self.pump(&mut scan);
+        Some((slot, scan))
+    }
+
+    /// Read all of it again, and add what the list didn't have. Returns the
+    /// folders in reach that were left out.
+    fn read_far(&self, root: &Path, (slot, mut scan): (Arc<Slot>, Scan), nth: (usize, usize)) -> Vec<PathBuf> {
+        if self.over() {
+            return Vec::new();
+        }
+        self.reading.begin(root, nth, true);
+        let (stop, done) = (AtomicBool::new(false), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let live = scan.live.clone();
+            let (slot, stop, done) = (&slot, &stop, &done);
+            s.spawn(move || {
+                slot.reread(&live, root, self.show_hidden, self.started, stop, &self.reading);
+                done.store(true, Release);
+            });
+            loop {
+                let over = done.load(Acquire);
+                self.pump(&mut scan);
+                if over || self.over() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            stop.store(true, Relaxed);
+        });
+        self.reading.end();
+        self.far.tidy(&slot);
+        slot.save_if_due();
+        scan.left_out
     }
 
     fn everywhere(&self, slots: &[Arc<Slot>]) {
@@ -803,14 +889,21 @@ impl Job {
                 // one is made.
                 Some(Err(Lost)) | None => {
                     let mut scan = Scan::new(slot.building(), 0);
+                    self.reading.begin(&slot.root, (1, 1), false);
                     loop {
                         let done = scan.live.done.load(Acquire);
                         self.pump(&mut scan);
+                        let (names, expected) = scan.live.grown();
+                        self.reading.set(|at| {
+                            (at.done, at.items, at.sure) = (names, true, expected > names);
+                            at.total = if at.sure { expected } else { 0 };
+                        });
                         if done || self.over() {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(30));
                     }
+                    self.reading.end();
                     scan.left_out
                 }
             };
@@ -818,8 +911,20 @@ impl Job {
         }
         // Then the places without a list: memory cards, network drives.
         rest.extend(other_drives().into_iter().filter(|d| !slots.iter().any(|s| s.root == *d)));
-        for p in rest {
-            self.live(p, &skip);
+        // What is known of the network drives, before any of them is read.
+        let mut rest: Vec<_> = rest.into_iter().map(|p| if self.far.has(&p) { (self.known_far(&p), true, p) } else { (None, false, p) }).collect();
+        let mut k = 0;
+        while k < rest.len() {
+            let nth = (k + 1, rest.len());
+            let (known, far, p) = (rest[k].0.take(), rest[k].1, rest[k].2.clone());
+            if let Some(known) = known {
+                // Another network drive can be mounted inside it.
+                let inside = self.read_far(&p, known, nth);
+                rest.extend(inside.into_iter().filter(|p| skip.network.contains(p)).map(|p| (self.known_far(&p), true, p)));
+            } else if !far {
+                self.live(p, &skip, nth);
+            }
+            k += 1;
         }
     }
 
@@ -860,14 +965,15 @@ impl Job {
     }
 
     /// Read a folder and everything in it from the disk.
-    fn live(&self, root: PathBuf, skip: &Skip) {
+    fn live(&self, root: PathBuf, skip: &Skip, nth: (usize, usize)) {
         if self.over() {
             return;
         }
+        self.reading.begin(&root, nth, false);
         let live = Live::new(root);
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
-            s.spawn(|| live.fill(skip, &stop));
+            s.spawn(|| live.fill(skip, self.show_hidden, &stop, &self.reading));
             let mut scan = Scan::new(live.clone(), 0);
             loop {
                 let done = live.done.load(Acquire);
@@ -879,6 +985,7 @@ impl Job {
             }
             stop.store(true, Relaxed);
         });
+        self.reading.end();
     }
 
     /// Send what fits among the items the scan has not seen yet.
@@ -1131,6 +1238,116 @@ fn date_group(t: Option<std::time::SystemTime>, now: std::time::SystemTime) -> (
 mod tests {
     use super::*;
 
+    thread_local! {
+        static FAR: std::cell::RefCell<Option<Arc<Far>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[test]
+    fn network_drives_answer_from_what_was_read_and_stay_right() {
+        let base = std::env::temp_dir().join(format!("cb-far-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, lists) = (base.join("nas"), base.join("lists"));
+        std::fs::create_dir_all(&lists).unwrap();
+        for d in ["a/b", "c", ".hid/in"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["a/b/pic1.jpg", "c/pic2.jpg", ".hid/in/pic3.jpg"] {
+            std::fs::write(root.join(f), b"x").unwrap();
+        }
+        let far = Far::new(lists.clone(), |_| true);
+        FAR.set(Some(far.clone()));
+        let find = |at: &Path, hidden| names(Some(at), &[], "pic", hidden);
+        assert_eq!(find(&root.join("a"), false), ["pic1.jpg"]);
+        assert_eq!(find(&root, false), ["pic1.jpg", "pic2.jpg"]);
+        // One list for both; hidden folders are read when they are wanted.
+        assert_eq!(std::fs::read_dir(&lists).unwrap().count(), 1);
+        assert_eq!(find(&root, true), ["pic1.jpg", "pic2.jpg", "pic3.jpg"]);
+
+        // Changed behind its back, also in folders it has known for long.
+        far.slot(&root).age();
+        std::fs::remove_file(root.join("c/pic2.jpg")).unwrap();
+        std::fs::write(root.join("a/pic4.jpg"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("new/er")).unwrap();
+        std::fs::write(root.join("new/er/pic5.jpg"), b"x").unwrap();
+        std::fs::rename(root.join(".hid"), root.join("seen")).unwrap();
+        assert_eq!(find(&root, false), ["pic1.jpg", "pic3.jpg", "pic4.jpg", "pic5.jpg"]);
+
+        // The same from the saved file, in a new session.
+        far.slot(&root).age();
+        std::fs::write(root.join("c/pic6.jpg"), b"x").unwrap();
+        FAR.set(Some(Far::new(lists, |_| true)));
+        assert_eq!(find(&root.join("c"), false), ["pic6.jpg"]);
+        assert_eq!(find(&root, false).len(), 5);
+        // Not there at the moment: nothing found, and nothing forgotten.
+        std::fs::rename(&root, base.join("off")).unwrap();
+        assert!(find(&root, false).is_empty());
+        std::fs::rename(base.join("off"), &root).unwrap();
+        assert_eq!(find(&root, false).len(), 5);
+        FAR.set(None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// First and later searches on a slow drive: CB_SEARCH_BENCH=folder,
+    /// CB_DELAY=milliseconds each folder takes longer.
+    #[test]
+    #[ignore]
+    fn slow_drive_speed() {
+        let root = PathBuf::from(std::env::var("CB_SEARCH_BENCH").expect("CB_SEARCH_BENCH=folder"));
+        let ms: u64 = std::env::var("CB_DELAY").map_or(10, |v| v.parse().unwrap());
+        index::tests::DELAY.store(ms * 1000, Relaxed);
+        let lists = std::env::temp_dir().join("cb-slow-bench");
+        let _ = std::fs::remove_dir_all(&lists);
+        std::fs::create_dir_all(&lists).unwrap();
+        let q = std::env::var("CB_QUERY").unwrap_or("readme".into());
+        let run = |what: &str, far: Arc<Far>| {
+            let (tx, rx) = unbounded();
+            let filter = Filter::parse(&q);
+            let reading = Arc::new(Reading::default());
+            let job = Job {
+                root: Some(root.clone()),
+                home: None,
+                words: filter.words(),
+                filter,
+                show_hidden: false,
+                started: SystemTime::now(),
+                reading: reading.clone(),
+                far,
+                cancel: Default::default(),
+                scanned: Default::default(),
+                tx,
+                ctx: egui::Context::default(),
+                found: Default::default(),
+                sent: Default::default(),
+            };
+            let t = Instant::now();
+            let h = std::thread::spawn(move || job.run(&[]));
+            let (mut n, mut last, mut log) = (0, 0.0, Vec::new());
+            while !h.is_finished() || !rx.is_empty() {
+                while let Ok(b) = rx.try_recv() {
+                    n += b.len();
+                    last = t.elapsed().as_secs_f64();
+                }
+                if let Some(a) = reading.get().filter(|a| a.sure && a.done > 20) {
+                    let spent = a.started.elapsed().as_secs_f64();
+                    log.push((t.elapsed().as_secs_f64(), spent / a.done as f64 * a.total as f64));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let all = t.elapsed().as_secs_f64();
+            println!("{what}: {n} results, the last after {last:.2} s, finished after {all:.2} s");
+            for part in [0.1, 0.25, 0.5, 0.75] {
+                if let Some(e) = log.iter().find(|e| e.0 >= all * part) {
+                    println!("   at {:.0}% of the time it expected {:.2} s in all", part * 100.0, e.1);
+                }
+            }
+        };
+        run("as before", Far::new(lists.clone(), |_| false));
+        let far = Far::new(lists.clone(), |_| true);
+        run("first", far.clone());
+        far.slot(&root).age();
+        run("later", far);
+    }
+
     /// The names a search in `root` finds, answered from `slots`.
     fn names(root: Option<&Path>, slots: &[Arc<Slot>], query: &str, show_hidden: bool) -> Vec<String> {
         let (tx, rx) = unbounded();
@@ -1141,6 +1358,9 @@ mod tests {
             words: filter.words(),
             filter,
             show_hidden,
+            started: SystemTime::now(),
+            reading: Default::default(),
+            far: FAR.with_borrow(|f| f.clone()).unwrap_or_else(index::far),
             cancel: Default::default(),
             scanned: Default::default(),
             tx,
