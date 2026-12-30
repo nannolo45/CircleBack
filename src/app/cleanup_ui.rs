@@ -428,8 +428,18 @@ pub(super) fn line(p: &egui::Painter, at: egui::Pos2, w: f32, text: &str, font: 
     r
 }
 
+/// What matters is how many there are, not their size.
+fn counted(k: Kind) -> bool {
+    matches!(k, Kind::Empty | Kind::Sidecars)
+}
+
+/// Their lines say where the file that stays is, or the photo.
+fn two_lines(k: Kind) -> bool {
+    k.compared() || k == Kind::Sidecars
+}
+
 fn group_size(g: &cleanup::Group) -> String {
-    if g.kind == Kind::Empty { crate::i18n::items(g.items.len()) } else { fs::format_size(g.bytes()) }
+    if counted(g.kind) { crate::i18n::items(g.items.len()) } else { fs::format_size(g.bytes()) }
 }
 
 impl App {
@@ -748,6 +758,10 @@ impl App {
         if items.is_empty() {
             return;
         }
+        if kind == Kind::Sidecars {
+            self.cleanup_reunite(items);
+            return;
+        }
         // Of a set of copies one must stay, also when they go in several
         // rounds: neither the one that another round relies on, nor one that
         // relies on a file that is leaving.
@@ -768,6 +782,29 @@ impl App {
         self.cleanup.next_check += 1;
         let id = self.cleanup.next_check;
         self.cleanup.checking.extend(rx.map(|rx| Check { id, since: Instant::now(), kind, items: sent, progress, clock: Clock::default(), rx }));
+        self.cleanup_note_going();
+    }
+
+    /// Move edits (XMP) next to their photos.
+    fn cleanup_reunite(&mut self, mut items: Vec<Item>) {
+        // One for each photo: the last edits, if several are ticked.
+        items.sort_by_key(|i| std::cmp::Reverse(i.modified));
+        let place = |i: &Item| crate::sidecars::beside(&i.name, &i.keep.as_ref()?.path);
+        let on_way: HashSet<PathBuf> = self.cleanup.pending.iter().filter(|p| p.1 == Kind::Sidecars && self.ops.active(p.0)).filter_map(|p| place(&p.2)).collect();
+        let mut to = on_way;
+        let before = items.len();
+        items.retain(|i| place(i).is_some_and(|p| to.insert(p)));
+        if items.len() < before {
+            self.status = Some((trf!("Left alone, because newer edits go to the same photo: {}", crate::i18n::items(before - items.len())), true));
+        }
+        let beside = items.iter().filter_map(|i| Some(crate::ops::Beside { from: i.path.clone(), to: place(i)?, over: i.clash })).collect::<Vec<_>>();
+        if beside.is_empty() {
+            return;
+        }
+        let again: HashSet<&PathBuf> = items.iter().map(|i| &i.path).collect();
+        self.cleanup.pending.retain(|p| !again.contains(&p.2.path));
+        let id = self.ops.submit(Op::Reunite { items: beside });
+        self.cleanup.pending.extend(items.into_iter().map(|i| (id, Kind::Sidecars, i)));
         self.cleanup_note_going();
     }
 
@@ -874,25 +911,47 @@ impl App {
             self.status = Some((tr!("The log is on the clipboard: paste it where you need it").to_owned(), false));
         }
         let mut checked = false;
-        while let Some((k, Checked { fine: items, changed, differ, same_file, stopped })) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
+        while let Some((k, Checked { fine: items, changed, differ, same_file, clash, along, stopped })) = c.checking.iter().enumerate().find_map(|(k, x)| Some((k, x.rx.try_recv().ok()?))) {
             let kind = c.checking.remove(k).kind;
             if let Some(r) = &mut c.report {
                 r.trace.left_alone.extend(differ.iter().cloned());
+                for i in r.group_mut(kind).into_iter().flat_map(|g| &mut g.items) {
+                    if clash.contains_key(&i.path) {
+                        (i.clash, i.decided, i.ticked) = (true, false, false);
+                    }
+                }
+                for g in r.groups.iter().filter(|g| g.kind == kind) {
+                    for i in &g.items {
+                        if let (Some([mine, theirs]), Some(k)) = (clash.get(&i.path), &i.keep) {
+                            r.trace.edits.extend(mine.map(|t| (i.path.clone(), t)));
+                            r.trace.edits.extend(theirs.map(|t| (k.path.clone(), t)));
+                        }
+                    }
+                }
             }
             if stopped {
                 self.status = Some((tr!("Stopped, so nothing was removed. What was compared so far is remembered").to_owned(), false));
+            } else if !clash.is_empty() && kind == Kind::RawJpg {
+                self.status = Some((trf!("Left alone, because they have edits of their own (XMP): {}", crate::i18n::items(clash.len())), true));
+                c.changed();
+            } else if !clash.is_empty() {
+                self.status = Some((trf!("Left alone, because their edits (XMP) differ from those of the photo that stays: {}. Click the one to keep", crate::i18n::items(clash.len())), true));
+                c.changed();
             } else if !same_file.is_empty() {
                 self.status = Some((trf!("Left alone, because it is the file that stays, reached by another path: {}", crate::i18n::items(same_file.len())), true));
-                c.drop_paths(&same_file);
-                c.drop_paths(&differ);
             } else if !differ.is_empty() {
                 self.status = Some((trf!("Not the same after all, so left alone: {}", crate::i18n::items(differ.len())), true));
-                c.drop_paths(&differ);
             } else if changed > 0 {
                 self.status = Some((trf!("Changed since the scan, so left alone: {}", crate::i18n::items(changed)), true));
             }
+            for gone in [&same_file, &differ] {
+                if !stopped && !gone.is_empty() {
+                    c.drop_paths(gone);
+                }
+            }
             if !items.is_empty() {
-                let paths: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+                // Each photo together with its edits, so that both come back with Undo.
+                let paths: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).chain(along).collect();
                 let again: HashSet<&PathBuf> = paths.iter().collect();
                 c.pending.retain(|p| !again.contains(&p.2.path));
                 let id = self.ops.submit(Op::Trash { paths });
@@ -967,12 +1026,14 @@ impl App {
         let c = &mut self.cleanup;
         let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
         let Some(g) = r.group_mut(v.kind) else { return };
+        let kind = v.kind;
         for row in from.min(to)..=from.max(to) {
             let these = v.at(row);
+            let many = from != to || these.len() > 1;
             // A folder with some of its files ticked gets all of them ticked.
-            let on = on.unwrap_or_else(|| !these.iter().all(|&k| g.items.get(k).is_none_or(|i| i.ticked || c.going.contains(&i.path))));
+            let on = on.unwrap_or_else(|| !these.iter().all(|&k| g.items.get(k).is_none_or(|i| i.ticked || !i.can_go(kind, many) || c.going.contains(&i.path))));
             for &k in these {
-                if let Some(i) = g.items.get_mut(k).filter(|i| !c.going.contains(&i.path)) {
+                if let Some(i) = g.items.get_mut(k).filter(|i| !c.going.contains(&i.path) && (!on || i.can_go(kind, many))) {
                     i.ticked = on;
                 }
             }
@@ -986,7 +1047,7 @@ impl App {
         let (Some(r), Some(v)) = (&mut c.report, &c.review) else { return };
         let Some(g) = r.group_mut(v.kind) else { return };
         for &k in &v.items {
-            if let Some(i) = g.items.get_mut(k).filter(|i| !c.going.contains(&i.path)) {
+            if let Some(i) = g.items.get_mut(k).filter(|i| !c.going.contains(&i.path) && (i.ticked || i.can_go(v.kind, true))) {
                 i.ticked = !i.ticked;
             }
         }
@@ -1229,7 +1290,7 @@ impl App {
     fn cleanup_all_ticked(&self) -> bool {
         let c = &self.cleanup;
         let (Some(r), Some(v)) = (&c.report, &c.review) else { return false };
-        r.group(v.kind).is_some_and(|g| v.items.iter().all(|&k| g.items.get(k).is_some_and(|i| i.ticked || c.going.contains(&i.path))))
+        r.group(v.kind).is_some_and(|g| v.items.iter().all(|&k| g.items.get(k).is_some_and(|i| i.ticked || !i.can_go(v.kind, true) || c.going.contains(&i.path))))
     }
 
     // ------------------------------------------------------------------
@@ -1527,7 +1588,8 @@ impl App {
             .filter(|g| !g.kind.safe())
             .map(|g| (g.kind, group_size(g), g.items.len(), g.bytes()))
             .collect();
-        cards.sort_by_key(|c| std::cmp::Reverse(c.3));
+        // Work that may seem lost comes before what only takes up space.
+        cards.sort_by_key(|c| (c.0 != Kind::Sidecars, std::cmp::Reverse(c.3)));
         ui.label(RichText::new(tr!("Worth a look")).size(theme::TEXT_L).color(pal.text));
         if cards.is_empty() {
             ui.label(RichText::new(tr!("Nothing found that is worth removing.")).color(pal.muted));
@@ -1557,7 +1619,7 @@ impl App {
                     let small = FontId::proportional(theme::TEXT_S);
                     // Empty folders are counted in the big number already.
                     let mut y = 50.0;
-                    if *k != Kind::Empty {
+                    if !counted(*k) {
                         line(&p, at + vec2(0.0, y), room, &crate::i18n::files(*n as u64), small.clone(), pal.muted);
                         y += 16.0;
                     }
@@ -1583,6 +1645,11 @@ impl App {
             ui.add_space(theme::SP_S);
             let t = trf!("Not the same after all, so left alone: {}", crate::i18n::items(r.trace.left_alone.len()));
             ui.label(RichText::new(t).size(theme::TEXT_S).color(self.pal.text));
+        }
+        if r.trace.sidecars_same > 0 {
+            ui.add_space(theme::SP_S);
+            let t = trf!("XMP files left behind, with the same edits already next to their photo: {}", crate::i18n::files(r.trace.sidecars_same as u64));
+            ui.label(RichText::new(t).size(theme::TEXT_S).color(self.pal.muted));
         }
         let none: Vec<&str> = Kind::ALL.into_iter().filter(|k| !k.safe() && r.group(*k).is_none()).map(Kind::label).collect();
         if !none.is_empty() {
@@ -1610,7 +1677,7 @@ impl App {
         }
         let going = &self.cleanup.going;
         let (n, bytes) = g.items.iter().filter(|i| i.ticked && !going.contains(&i.path)).fold((0usize, 0u64), |(n, b), i| (n + 1, b + i.bytes));
-        let all = !v.items.is_empty() && v.items.iter().all(|&k| g.items[k].ticked || going.contains(&g.items[k].path));
+        let all = !v.items.is_empty() && v.items.iter().all(|&k| g.items[k].ticked || !g.items[k].can_go(v.kind, true) || going.contains(&g.items[k].path));
         // How many of those can be seen now.
         let shown = v.items.iter().filter(|&&k| g.items[k].ticked && !going.contains(&g.items[k].path)).count();
 
@@ -1664,7 +1731,7 @@ impl App {
         let foot = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - 46.0), full.max);
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal.divider));
         let mut f = ui.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(theme::SP_L, theme::SP_XS))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let label = if cfg!(windows) { tr!("Move to Recycle Bin") } else { tr!("Move to Trash") };
+        let label = if v.kind == Kind::Sidecars { tr!("Move to their photos") } else if cfg!(windows) { tr!("Move to Recycle Bin") } else { tr!("Move to Trash") };
         let b = primary_button(&f, label).min_size(vec2(96.0, 30.0));
         let r = f.add_enabled(n > 0, b).on_hover_text(self.keymap.label(keymap::Command::Delete));
         remove |= r.clicked();
@@ -1717,10 +1784,11 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::SP_S;
                     let other = |n: usize| &set[if n == 0 { 1 } else { 0 }].1;
+                    let clash = set.iter().any(|(_, i)| i.clash);
                     for (n, (at, f)) in set.iter().enumerate() {
                         let thumb = self.thumbs.get(&as_entry(f), 96.0 * ui.pixels_per_point());
                         let away = going.contains(&f.path);
-                        let c = Card { n, file: f, other: other(n), stays: at.is_none(), fixed: v.kind != Kind::Duplicates, alike: v.alike.get(n).copied().unwrap_or(0) };
+                        let c = Card { n, file: f, other: other(n), stays: at.is_none(), fixed: v.kind != Kind::Duplicates, alike: v.alike.get(n).copied().unwrap_or(0), edits: clash.then(|| self.cleanup.report.as_ref()?.trace.edits.get(&f.path).copied()) };
                         ui.push_id(&f.path, |ui| {
                             let r = ui.add_enabled_ui(!away, |ui| compare_card(ui, &pal, w, &c, thumb)).inner;
                             match r.1 {
@@ -1762,7 +1830,7 @@ impl App {
         }
         list.add_space(results_ui::TITLES_H);
         let cols = self.result_cols;
-        let row_h = if v.kind.compared() { 42.0 } else { ROW_H };
+        let row_h = if two_lines(v.kind) { 42.0 } else { ROW_H };
         let mut area = egui::ScrollArea::vertical().id_salt(("cleanup_list", v.kind)).auto_shrink([false, false]);
         let view_h = body.height() - results_ui::TITLES_H;
         v.page = ((view_h / row_h) as usize).max(1);
@@ -1784,6 +1852,7 @@ impl App {
         let mut keep_these: Option<HashSet<PathBuf>> = None;
         let mut fold = None;
         let items = &g.items;
+        let edits = &self.cleanup.report.as_ref().unwrap().trace.edits;
         let out = area.show_rows(&mut list, row_h, v.rows.len(), |ui, range| {
             for row in range {
                 let i = match v.rows[row] {
@@ -1834,7 +1903,7 @@ impl App {
                         if busy {
                             ui.multiply_opacity(0.45);
                         }
-                        let resp = folder_row(ui, &pal, &cols, f, row_h, row == v.cursor, ticked, v.unfolded.contains(&f.path));
+                        let resp = folder_row(ui, &pal, &cols, f, row_h, row == v.cursor, ticked, v.unfolded.contains(&f.path), v.kind);
                         ui.set_opacity(opacity);
                         if resp.clicked() {
                             let (tick, plain) = click_line(ui, &resp, row, &mut v.cursor, &mut v.anchor);
@@ -1873,7 +1942,8 @@ impl App {
                 if leaving {
                     ui.multiply_opacity(0.45);
                 }
-                let resp = item_row(ui, &pal, &cols, i, row_h, row == v.cursor, !leaving);
+                let under = under_item(v.kind, i, edits);
+                let resp = item_row(ui, &pal, &cols, i, row_h, row == v.cursor, !leaving, under.as_ref().map(|u| (u.0.as_str(), u.1)));
                 ui.set_opacity(opacity);
                 if resp.clicked() {
                     ticks = click_line(ui, &resp, row, &mut v.cursor, &mut v.anchor).0;
@@ -1892,11 +1962,12 @@ impl App {
                         ui.close();
                     }
                     if let Some(k) = &i.keep {
-                        if ui.button(tr!("Show the copy that stays")).clicked() {
+                        let show = if v.kind == Kind::Sidecars { tr!("Show the photo") } else { tr!("Show the copy that stays") };
+                        if ui.button(show).clicked() {
                             acts.push(Action::ShowFile(k.path.clone()));
                             ui.close();
                         }
-                        if k.raw.is_none() && ui.add_enabled(!leaving, egui::Button::new(tr!("Keep this one instead"))).clicked() {
+                        if v.kind == Kind::Duplicates && k.raw.is_none() && ui.add_enabled(!leaving, egui::Button::new(tr!("Keep this one instead"))).clicked() {
                             keep = Some(i.path.clone());
                             ui.close();
                         }
@@ -1932,6 +2003,8 @@ impl App {
             let c = &mut self.cleanup;
             if let Some(i) = c.report.as_mut().and_then(|r| r.group_mut(kind)).and_then(|g| g.items.get_mut(k)).filter(|i| !c.going.contains(&i.path)) {
                 i.ticked = !i.ticked;
+                // The dates of both edits are right there.
+                i.decided = i.clash && i.ticked;
                 c.unsaved = Some(Instant::now());
             }
         }
@@ -1961,7 +2034,7 @@ impl App {
 
 /// A folder of a grouped list: `ticked` of its items are.
 #[allow(clippy::too_many_arguments)]
-fn folder_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, f: &Folder, h: f32, cursor: bool, ticked: usize, open: bool) -> egui::Response {
+fn folder_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, f: &Folder, h: f32, cursor: bool, ticked: usize, open: bool, kind: Kind) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let row = rect.shrink2(vec2(6.0, 1.0));
     let all = ticked == f.items.len();
@@ -1989,7 +2062,13 @@ fn folder_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, f: &Folder, h: f32,
     if let Some((to, more)) = &f.stays {
         let under = Rect::from_min_max(egui::pos2(left + 40.0, rect.top() + 20.0), rect.max - vec2(8.0, 3.0));
         let to = to.display();
-        let t = if *more > 0 { trf!("Stay in: {to} · further folders: {more}") } else { trf!("Stay in: {to}") };
+        let t = if kind == Kind::Sidecars && *more > 0 {
+            trf!("Photos in: {to} · further folders: {more}")
+        } else if kind == Kind::Sidecars {
+            trf!("Photos in: {to}")
+        } else if *more > 0 { 
+            trf!("Stay in: {to} · further folders: {more}")
+        } else { trf!("Stay in: {to}") };
         cell_text(ui, under, &t, theme::TEXT_S, pal.muted, false);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, all, f.path.display().to_string()));
@@ -2002,7 +2081,19 @@ fn paint_arrow_right(p: &egui::Painter, c: egui::Pos2, open: bool, color: Color3
     p.add(egui::Shape::line(pts.map(|v| c + v).to_vec(), Stroke::new(1.4, color)));
 }
 
-fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cursor: bool, enabled: bool) -> egui::Response {
+/// The second line of an item, and whether it stands out.
+fn under_item(kind: Kind, i: &Item, edits: &HashMap<PathBuf, SystemTime>) -> Option<(String, bool)> {
+    let Some(k) = &i.keep else { return (kind == Kind::Sidecars).then(|| (tr!("No photo with this name, time and camera found on the drives that were scanned").to_owned(), false)) };
+    Some(match (kind == Kind::Sidecars, i.clash) {
+        (true, true) => (trf!("The photo has other edits already, from {}: {}", fs::format_time(edits.get(&k.path).copied()), k.path.display()), true),
+        (true, false) => (trf!("Photo: {}", k.path.display()), false),
+        (false, true) => (format!("{} · {}", tr!("Edits (XMP) differ"), trf!("Stays: {}", k.path.display())), true),
+        (false, false) => (trf!("Stays: {}", k.path.display()), false),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cursor: bool, enabled: bool, under: Option<(&str, bool)>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let row = rect.shrink2(vec2(6.0, 1.0));
     if i.ticked {
@@ -2016,7 +2107,7 @@ fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cur
     tick_box(ui.painter(), pal, rect.left_center() + vec2(20.0, 0.0), i.ticked, pal.accent);
     let left = rect.left() + TICK_W;
     let kind = if i.is_dir { IconKind::Folder } else { file_kind(&i.name) };
-    let first = Rect::from_min_size(rect.min, vec2(rect.width(), if i.keep.is_some() { 24.0 } else { h }));
+    let first = Rect::from_min_size(rect.min, vec2(rect.width(), if under.is_some() { 24.0 } else { h }));
     paint_icon(ui.painter(), Rect::from_center_size(egui::pos2(left + 24.0, first.center().y), Vec2::splat(15.0)), kind, false);
     let [name, date, size] = cols.edges(left, rect.right());
     let cell = |l: f32, r: f32| Rect::from_min_max(egui::pos2(l, first.top()), egui::pos2(r.max(l), first.bottom()));
@@ -2030,9 +2121,9 @@ fn item_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, i: &Item, h: f32, cur
     if !i.is_dir {
         cell_text(ui, cell(size, rect.right() - 8.0), &fs::format_size(i.bytes), theme::TEXT_S, pal.text, true);
     }
-    if let Some(k) = &i.keep {
+    if let Some((text, warn)) = under {
         let under = Rect::from_min_max(egui::pos2(left + 32.0, rect.top() + 20.0), rect.max - vec2(8.0, 3.0));
-        cell_text(ui, under, &trf!("Stays: {}", k.path.display()), theme::TEXT_S, pal.muted, false);
+        cell_text(ui, under, text, theme::TEXT_S, if warn { pal.accent } else { pal.muted }, false);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, i.ticked, &i.name));
     resp
@@ -2049,6 +2140,8 @@ struct Card<'a> {
     fixed: bool,
     /// How many sets have a file in the same folder.
     alike: usize,
+    /// The edits of the files differ: when these were changed.
+    edits: Option<Option<SystemTime>>,
 }
 
 enum Pick {
@@ -2082,8 +2175,12 @@ fn compare_card(ui: &mut Ui, pal: &Palette, w: f32, c: &Card, thumb: Option<(egu
     let dir = folder_from(&c.file.path, &c.other.path).display().to_string();
     line(&p, egui::pos2(x, rect.top() + 27.0), room, &dir, FontId::proportional(theme::TEXT_S), ink);
     let when = if room < 150.0 { fs::format_short_time(c.file.modified) } else { fs::format_time(c.file.modified) };
-    let about = format!("{when} · {}", fs::format_size(c.file.bytes));
-    line(&p, egui::pos2(x, rect.top() + 44.0), room, &about, FontId::proportional(theme::TEXT_S), pal.muted);
+    let about = match c.edits {
+        Some(Some(t)) => trf!("Edits (XMP) from {}", fs::format_time(Some(t))),
+        Some(None) => tr!("Edits (XMP) differ").to_owned(),
+        None => format!("{when} · {}", fs::format_size(c.file.bytes)),
+    };
+    line(&p, egui::pos2(x, rect.top() + 44.0), room, &about, FontId::proportional(theme::TEXT_S), if c.edits.is_some() { pal.accent } else { pal.muted });
     let at = egui::pos2(x, rect.top() + 63.0);
     if c.stays {
         line(&p, at, room, tr!("Stays##card"), FontId::proportional(theme::TEXT_M), pal.accent);
@@ -2147,7 +2244,12 @@ fn set_row(ui: &mut Ui, pal: &Palette, cols: &ResultCols, keep: &Item, copies: &
     let folders: Vec<String> = copies.iter().map(|i| folder_from(&i.path, &keep.path).display().to_string()).collect();
     let n = copies.len();
     let n = trf!("{n} {n|copy|copies}");
-    cell_text(ui, cell(left + 32.0, date, 18.0), &format!("{n}: {}", folders.join("  ·  ")), theme::TEXT_S, pal.muted, false);
+    let mut under = format!("{n}: {}", folders.join("  ·  "));
+    let clash = copies.iter().any(|i| i.clash);
+    if clash {
+        under = format!("{} · {under}", tr!("Edits (XMP) differ"));
+    }
+    cell_text(ui, cell(left + 32.0, date, 18.0), &under, theme::TEXT_S, if clash { pal.accent } else { pal.muted }, false);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, all, &keep.name));
     resp
 }
@@ -2174,6 +2276,8 @@ mod tests {
             keep: keep.map(|k| cleanup::Kept { path: k.into(), raw: None, modified: None }),
             managed: false,
             trash_id: None,
+            clash: false,
+            decided: false,
         }
     }
 

@@ -53,6 +53,7 @@ mod quicklook;
 mod rules;
 mod search;
 mod share;
+mod sidecars;
 mod shell;
 mod single;
 mod taskbar;

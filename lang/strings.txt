@@ -5797,3 +5797,87 @@ This is the first full search here, so nobody knows yet how many folders there a
 	de=Dies ist die erste vollständige Suche hier, daher ist noch nicht bekannt, wie viele Ordner es gibt. Die nächsten antworten sofort aus dem bereits Gelesenen und zeigen die verbleibende Zeit.
 	ru=Это первый полный поиск здесь, поэтому пока неизвестно, сколько всего папок. Следующие сразу ответят по уже прочитанному и покажут оставшееся время.
 	it=È la prima ricerca completa qui, quindi non si sa ancora quante cartelle ci sono. Le prossime rispondono subito con ciò che è già stato letto e mostrano il tempo rimanente.
+Edits without their photo (XMP)
+	de=Bearbeitungen ohne ihr Foto (XMP)
+	ru=Правки без своего фото (XMP)
+	it=Modifiche senza la loro foto (XMP)
+XMP files whose photo is in another folder. They move next to it. Nothing is deleted.
+	de=XMP-Dateien, deren Foto in einem anderen Ordner liegt. Sie kommen neben das Foto. Es wird nichts gelöscht.
+	ru=Файлы XMP, фото которых лежит в другой папке. Они переместятся к нему. Ничего не удаляется.
+	it=File XMP la cui foto è in un'altra cartella. Vengono spostati accanto alla foto. Non viene eliminato nulla.
+Moving edits to their photos: {}
+	de=Bearbeitungen werden zu ihren Fotos verschoben: {}
+	ru=Перемещение правок к их фото: {}
+	it=Spostamento delle modifiche accanto alle foto: {}
+edits moved to their photos: {}
+	de=Bearbeitungen zu ihren Fotos verschoben: {}
+	ru=правки перемещены к их фото: {}
+	it=modifiche spostate accanto alle foto: {}
+other edits are already next to the photo
+	de=neben dem Foto liegen schon andere Bearbeitungen
+	ru=рядом с фото уже есть другие правки
+	it=accanto alla foto ci sono già altre modifiche
+Left alone, because newer edits go to the same photo: {}
+	de=Nicht verschoben, weil neuere Bearbeitungen zum selben Foto kommen: {}
+	ru=Не перемещены, так как к тому же фото идут более новые правки: {}
+	it=Non spostati, perché alla stessa foto vanno modifiche più recenti: {}
+Left alone, because they have edits of their own (XMP): {}
+	de=Nicht entfernt, weil sie eigene Bearbeitungen haben (XMP): {}
+	ru=Не тронуты, так как у них есть свои правки (XMP): {}
+	it=Non rimossi, perché hanno modifiche proprie (XMP): {}
+Left alone, because their edits (XMP) differ from those of the photo that stays: {}. Click the one to keep
+	de=Nicht entfernt, weil ihre Bearbeitungen (XMP) anders sind als die des Fotos, das bleibt: {}. Klicken Sie auf das, das bleiben soll
+	ru=Не тронуты, так как их правки (XMP) отличаются от правок остающегося фото: {}. Нажмите на то, которое оставить
+	it=Non rimossi, perché le loro modifiche (XMP) sono diverse da quelle della foto che resta: {}. Fai clic su quella da tenere
+XMP files left behind, with the same edits already next to their photo: {}
+	de=Zurückgelassene XMP-Dateien, deren Bearbeitungen schon neben dem Foto liegen: {}
+	ru=Оставшиеся файлы XMP, такие же правки уже лежат рядом с фото: {}
+	it=File XMP rimasti indietro, con le stesse modifiche già accanto alla foto: {}
+Move to their photos
+	de=Zu ihren Fotos verschieben
+	ru=Переместить к их фото
+	it=Sposta accanto alle foto
+Show the photo
+	de=Foto anzeigen
+	ru=Показать фото
+	it=Mostra la foto
+Photos in: {to} · further folders: {more}
+	de=Fotos in: {to} · weitere Ordner: {more}
+	ru=Фото в: {to} · ещё папок: {more}
+	it=Foto in: {to} · altre cartelle: {more}
+Photos in: {to}
+	de=Fotos in: {to}
+	ru=Фото в: {to}
+	it=Foto in: {to}
+No photo with this name, time and camera found on the drives that were scanned
+	de=Kein Foto mit diesem Namen, dieser Zeit und Kamera auf den durchsuchten Laufwerken
+	ru=На просмотренных дисках нет фото с таким именем, временем и камерой
+	it=Nessuna foto con questo nome, ora e fotocamera nelle unità analizzate
+The photo has other edits already, from {}: {}
+	de=Das Foto hat schon andere Bearbeitungen, vom {}: {}
+	ru=У фото уже есть другие правки, от {}: {}
+	it=La foto ha già altre modifiche, del {}: {}
+Photo: {}
+	de=Foto: {}
+	ru=Фото: {}
+	it=Foto: {}
+Edits (XMP) differ
+	de=Bearbeitungen (XMP) verschieden
+	ru=Правки (XMP) отличаются
+	it=Modifiche (XMP) diverse
+Edits (XMP) from {}
+	de=Bearbeitungen (XMP) vom {}
+	ru=Правки (XMP) от {}
+	it=Modifiche (XMP) del {}
+Edits back to their photos
+	de=Bearbeitungen zurück zu ihren Fotos
+	ru=Правки обратно к своим фото
+	it=Modifiche di nuovo accanto alle foto
+Finds XMP files that were left behind when their photo was removed or moved, and puts them next to the photo. Edits that are there already are never written over.
+	de=Findet XMP-Dateien, die zurückblieben, als ihr Foto entfernt oder verschoben wurde, und legt sie neben das Foto. Vorhandene Bearbeitungen werden nie überschrieben.
+	ru=Находит файлы XMP, оставшиеся после удаления или перемещения фото, и кладёт их рядом с фото. Уже имеющиеся правки никогда не перезаписываются.
+	it=Trova i file XMP rimasti indietro quando la loro foto è stata rimossa o spostata e li mette accanto alla foto. Le modifiche già presenti non vengono mai sovrascritte.
+Click Clean up, scan the drives with your photos and open Edits without their photo.
+	de=Klicken Sie auf Aufräumen, durchsuchen Sie die Laufwerke mit Ihren Fotos und öffnen Sie Bearbeitungen ohne ihr Foto.
+	ru=Нажмите «Очистка», просканируйте диски с фотографиями и откройте «Правки без своего фото».
+	it=Fai clic su Pulizia, analizza le unità con le tue foto e apri Modifiche senza la loro foto.

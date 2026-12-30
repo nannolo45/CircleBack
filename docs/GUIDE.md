@@ -295,6 +295,7 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 | Installers | Setup files and packages |
 | Unfinished downloads | Parts of downloads and temporary files older than a week (ticked for you) |
 | JPGs of raw photos | JPGs of the same shot as a raw photo, in any folder: the same file name, time and camera, and not saved by another program since. Before one is removed, its picture is compared with the one inside the raw file; edited or cropped ones are left alone. Works with Fujifilm, Sony, Nikon, Canon CR2 and DNG files |
+| Edits without their photo (XMP) | XMP files, in which Lightroom, darktable and others keep the edits of a photo, whose photo is in another folder. See below |
 | Old screenshots | Older than 30 days |
 | Empty folders | With nothing in them, at any depth |
 
@@ -302,6 +303,25 @@ way turns pale, and you can go on ticking and send off the next ones meanwhile.
 order, by up to three things in a row (a click on a column title does too, and **Shift+click** adds a level). The search box takes the same words as
 everywhere: `rome type:image size:>10MB`. Ticked files that a filter hides are still
 moved; the line at the bottom says how many there are.
+
+**Edits without their photo (XMP)** is the one list that deletes nothing. It finds the photo
+by its name, time and camera, in any folder of the drives you scanned, and **Move to their
+photos** puts the XMP file next to it; **Ctrl+Z** moves it back. If the photo already has other
+edits, the line says so and is not ticked, not even with **Select all**. Tick it yourself to use
+these edits: the others then go to the Recycle Bin. If no photo is found, the file stays where it is.
+
+darktable writes an XMP file for every photo, also for those you never edited. Clean up can tell:
+a file without edits, stars, labels, tags or texts doesn't count as other edits and goes to the
+Recycle Bin when edited ones take its place. Further versions of a photo (`DSCF1_01.RAF.xmp`) and
+darktable's masks (`.dtdata`) come along. Close darktable before you move XMP files. Afterwards
+turn on **look for updated XMP files on startup** (preferences > storage) in darktable and start
+it again: in the list that opens choose **select all**, then **keep the XMP edit**. To see further
+versions, import the folder again.
+
+When you remove duplicates or JPGs, Clean up looks for such files too (`.xmp`, `.dop`, `.pp3`, `.dtdata`).
+Edits that only the removed copy has are copied next to the photo that stays. If both have
+edits and they differ, the copy is left alone and marked **Edits (XMP) differ**: click the one
+to keep, then remove the other, which goes to the Recycle Bin together with its edits.
 
 **Group by folder** shows one line per folder, with its size and where the files are that
 stay. Click the box to tick everything in it, or the line to open it (**Left / Right** on

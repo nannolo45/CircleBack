@@ -72,6 +72,10 @@ pub enum Op {
     PutBack {
         items: Vec<crate::drivebin::Kept>,
     },
+    /// Put edits (XMP) next to their photo.
+    Reunite {
+        items: Vec<Beside>,
+    },
     /// Delete things in CircleBack's own bin for good.
     EmptyBin {
         paths: Vec<PathBuf>,
@@ -84,6 +88,15 @@ pub enum Op {
     },
     /// Reverse an earlier operation.
     Undo(UndoEntry),
+}
+
+/// Edits that go next to their photo.
+#[derive(Clone, Debug)]
+pub struct Beside {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// The user chose these over the ones that are there. Those go to the bin.
+    pub over: bool,
 }
 
 impl Op {
@@ -106,6 +119,7 @@ impl Op {
             Op::Extract { archive, .. } => trf!("Extracting {}", crate::archive::whole_name(archive)),
             Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
             Op::PutBack { items } => trf!("Putting back {}", n(items.len())),
+            Op::Reunite { items } => trf!("Moving edits to their photos: {}", n(items.len())),
             Op::EmptyBin { paths, .. } if paths.first().is_some_and(|p| crate::drivebin::by_storage(p)) => trf!("Deleting {} from the network drive's recycle bin", n(paths.len())),
             Op::EmptyBin { paths, .. } => trf!("Deleting {} from the CircleBack bin", n(paths.len())),
             Op::Eject { roots } => trf!("Ejecting {}", drive_names(roots)),
@@ -171,6 +185,15 @@ impl Op {
                 for k in items {
                     c.takes(&k.path);
                     c.makes(&k.home());
+                }
+            }
+            Op::Reunite { items } => {
+                for i in items {
+                    c.takes(&i.from);
+                    c.makes(&i.to);
+                    if i.over {
+                        c.takes(&i.to);
+                    }
                 }
             }
             // Waits for the jobs that work on them, and gets our own watches
@@ -1079,6 +1102,26 @@ impl<'a> Worker<'a> {
                     errors.push(by_reason(&stayed));
                 }
             }
+            Op::Reunite { items } => {
+                undo_label = trf!("edits moved to their photos: {}", count(items.len()));
+                self.update(|p| p.total_items = items.len() as u64);
+                let mut stayed = Vec::new();
+                for i in &items {
+                    if self.checkpoint().is_err() {
+                        errors.push(CANCELLED.into());
+                        break;
+                    }
+                    let name = fs::display_name(&i.from);
+                    self.update(|p| p.current = name.clone());
+                    if let Err(e) = self.reunite(i, &mut steps) {
+                        stayed.push((name, explain_in_use(&i.from, e)));
+                    }
+                    self.update(|p| p.done_items += 1);
+                }
+                if !stayed.is_empty() {
+                    errors.push(by_reason(&stayed));
+                }
+            }
             Op::Rename { from, to } => {
                 undo_label = trf!("rename to {}", fs::display_name(&to));
                 if to.exists() && !same_ignoring_case(&from, &to) {
@@ -1526,6 +1569,45 @@ impl<'a> Worker<'a> {
             }
         }
         self.copy_batch(batch, dest_dir, mv, steps, select, errors);
+    }
+
+    /// Nothing is ever written over, and what is replaced has to be in a bin
+    /// first: these small files can be hours of work.
+    fn reunite(&mut self, i: &Beside, steps: &mut Vec<UndoStep>) -> std::io::Result<()> {
+        i.from.symlink_metadata()?;
+        let taken = |p: &Path| match p.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        };
+        if taken(&i.to)? {
+            // One without edits makes room, others only if the user said so.
+            if !i.over && crate::sidecars::there(&i.from, &i.to)? != crate::sidecars::There::Plain {
+                return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tr!("other edits are already next to the photo")));
+            }
+            let mut now = None;
+            self.guarded(Cmd::Trash(&i.to), || crate::recycle::one_or_kept(&i.to).map(|k| now = k))?;
+            steps.push(deleted(i.to.clone(), now));
+            if taken(&i.to)? {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+        }
+        if self.rename_item(&i.from, &i.to)? {
+            steps.push(UndoStep::MoveBack { now: i.to.clone(), was: i.from.clone() });
+            if let Err(e) = crate::sidecars::date_now(&i.to) {
+                crate::crash::log(&format!("date of {}: {e}", i.to.display()));
+            }
+            // darktable's masks for these edits.
+            let [from, to] = [&i.from, &i.to].map(|p| p.with_extension("dtdata"));
+            if taken(&from)? && !taken(&to)? && self.rename_item(&from, &to)? {
+                steps.push(UndoStep::MoveBack { now: to, was: from });
+            }
+            return Ok(());
+        }
+        // On another drive: a copy there, and the first one stays where it is.
+        crate::sidecars::copy_new(&i.from, &i.to)?;
+        steps.push(UndoStep::Remove(i.to.clone()));
+        Ok(())
     }
 
     /// Move by renaming. Ok(false): not possible, it is on another drive.
@@ -2967,7 +3049,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod trash_fallback {
+pub mod trash_fallback {
     use super::*;
 
     /// Through the network name of the drive; skipped where that is off limits.
@@ -3014,13 +3096,38 @@ mod trash_fallback {
     }
 
     /// A folder that stands for a drive without a Recycle Bin.
-    fn no_bin_drive(name: &str) -> PathBuf {
+    pub fn no_bin_drive(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("cb-ops-bin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let d = d.canonicalize().unwrap();
         crate::drivebin::DRIVE.with(|x| *x.borrow_mut() = Some(d.clone()));
         d
+    }
+
+    #[test]
+    fn edits_move_to_their_photo_and_back() {
+        let d = no_bin_drive("reunite");
+        for (p, text) in [("a/1.xmp", "one"), ("a/2.xmp", "two"), ("a/3.xmp", "three"), ("b/2.xmp", "old two"), ("b/3.xmp", "old three"), ("a/4.raf.xmp", "four"), ("a/4.raf.dtdata", "masks"), ("b/4.raf.xmp", r#"<x darktable:history_end="0"/>"#)] {
+            std::fs::create_dir_all(d.join(p).parent().unwrap()).unwrap();
+            std::fs::write(d.join(p), text).unwrap();
+        }
+        let read = |p: &str| std::fs::read_to_string(d.join(p)).unwrap_or_default();
+        let one = |n: &str, over| Beside { from: d.join("a").join(n), to: d.join("b").join(n), over };
+        let r = tests::run(Op::Reunite { items: vec![one("1.xmp", false), one("2.xmp", true), one("3.xmp", false), one("4.raf.xmp", false)] });
+        // What wasn't chosen over the others stays, and that is said.
+        assert!(r.is_error && r.message.contains("already next to the photo"), "{}", r.message);
+        assert_eq!((read("b/1.xmp"), read("b/2.xmp"), read("b/3.xmp"), read("a/3.xmp")), ("one".into(), "two".into(), "old three".into(), "three".into()));
+        // One without edits makes room by itself, and darktable's masks come along.
+        assert_eq!((read("b/4.raf.xmp"), read("b/4.raf.dtdata"), read("a/4.raf.dtdata")), ("four".into(), "masks".into(), String::new()));
+        let mut binned: Vec<_> = crate::drivebin::list(&d).unwrap().iter().map(|k| k.from.clone().unwrap()).collect();
+        binned.sort();
+        assert_eq!(binned, [d.join("b/2.xmp"), d.join("b/4.raf.xmp")]);
+        let r = tests::run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!((read("a/1.xmp"), read("a/2.xmp"), read("b/1.xmp"), read("b/2.xmp")), ("one".into(), "two".into(), String::new(), "old two".into()));
+        assert_eq!((read("a/4.raf.xmp"), read("a/4.raf.dtdata"), read("b/4.raf.xmp").contains("history_end")), ("four".into(), "masks".into(), true));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

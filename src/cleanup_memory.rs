@@ -207,7 +207,7 @@ by_name!(Step, [Step::Listing, Step::Sampling, Step::Comparing]);
 /// All fields one after the other. Their names are part of the file, so one from
 /// a version with other fields is not read by mistake.
 macro_rules! fields {
-    ($($t:ident { $($f:ident),* })*) => {
+    ($all:ident: $($t:ident { $($f:ident),* })*) => {
         $(impl Pack for $t {
             fn put(&self, o: &mut Vec<u8>) {
                 let $t { $($f),* } = self;
@@ -218,17 +218,21 @@ macro_rules! fields {
                 Some($t { $($f),* })
             }
         })*
-        const FIELDS: &str = concat!($(stringify!($t), " ", $(stringify!($f), " ",)*)*);
+        const $all: &str = concat!($(stringify!($t), " ", $(stringify!($f), " ",)*)*);
     };
 }
-fields! {
+// What was read of each file takes hours to read again: it is still good when
+// only the lists have other fields.
+fields! { FACTS:
     Shot { taken, fraction, model, software }
     Fact { size, modified, touched, id, ends, middle, shot, seen }
+}
+fields! { LISTS:
     Print { id, ends, middle, touched }
     Kept { path, raw, modified }
-    Item { path, name, is_dir, bytes, modified, ticked, keep, managed, trash_id }
+    Item { path, name, is_dir, bytes, modified, ticked, keep, managed, trash_id, clash, decided }
     Group { kind, items }
-    Trace { started, step, took, pool, same_size, read, remembered, same_ends, same_file, same_file_paths, raws, jpgs, jpg_names, jpg_shots, left_alone, prints }
+    Trace { started, step, took, pool, same_size, read, remembered, same_ends, same_file, same_file_paths, raws, jpgs, jpg_names, jpg_shots, sidecars, sidecars_same, edits, left_alone, prints }
     Report { groups, files, unread, stopped, trace }
     Last { report, roots, drives, network }
 }
@@ -239,7 +243,7 @@ const FORMAT: u32 = 1;
 fn write(file: &Path, x: &impl Pack) -> io::Result<()> {
     let mut o = Vec::new();
     FORMAT.put(&mut o);
-    FIELDS.to_owned().put(&mut o);
+    format!("{FACTS}{LISTS}").put(&mut o);
     x.put(&mut o);
     // One at a time: the temporary file is shared.
     static ONE: Mutex<()> = Mutex::new(());
@@ -258,10 +262,11 @@ fn write(file: &Path, x: &impl Pack) -> io::Result<()> {
     r
 }
 
-fn read<T: Pack>(file: &Path) -> Option<T> {
+/// `fields`: those that have to be the same.
+fn read<T: Pack>(file: &Path, fields: &str) -> Option<T> {
     let data = std::fs::read(file).ok()?;
     let mut r = data.as_slice();
-    if u32::get(&mut r)? != FORMAT || String::get(&mut r)? != FIELDS {
+    if u32::get(&mut r)? != FORMAT || !String::get(&mut r)?.contains(fields) {
         return None;
     }
     T::get(&mut r).filter(|_| r.is_empty())
@@ -324,7 +329,7 @@ impl Memory {
     pub fn open(dir: Option<PathBuf>) -> Self {
         let file = dir.map(|d| d.join("read.bin"));
         let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
-        let facts: HashMap<PathBuf, Fact> = file.as_deref().and_then(read).unwrap_or_default();
+        let facts: HashMap<PathBuf, Fact> = file.as_deref().and_then(|f| read(f, FACTS)).unwrap_or_default();
         Self { facts: Mutex::new(facts), file, today, ..Self::default() }
     }
 
@@ -402,7 +407,7 @@ impl Last {
     }
 
     pub fn load(dir: &Path) -> Option<Self> {
-        read(&dir.join("last.bin"))
+        read(&dir.join("last.bin"), &format!("{FACTS}{LISTS}"))
     }
 }
 
@@ -452,6 +457,8 @@ mod tests {
             keep: k,
             managed: false,
             trash_id: None,
+            clash: true,
+            decided: false,
         };
         let copy = item(Some(Kept { path: d.join("b.jpg"), raw: Some(3), modified: None }));
         let mut r = Report { files: 12, stopped: true, ..Report::default() };
@@ -505,6 +512,14 @@ mod tests {
         m.changed.store(true, Ordering::Relaxed);
         m.save();
         assert!(Memory::open(Some(d.clone())).facts.lock().unwrap().is_empty());
+        // Lists with other fields don't make it read everything again.
+        m.note(now, |f| f.ends = Some([1; 32]));
+        m.save();
+        let old = std::fs::read(d.join("read.bin")).unwrap();
+        let at = old.windows(5).position(|w| w == b"clash").unwrap();
+        let old = [&old[..at], b"other", &old[at + 5..]].concat();
+        std::fs::write(d.join("read.bin"), old).unwrap();
+        assert_eq!(Memory::open(Some(d.clone())).of(now, |f| f.ends), Some([1; 32]));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
