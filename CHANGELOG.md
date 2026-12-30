@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.75
+- Clean up asks less often which edits (XMP) to keep: if one of two darktable files holds everything that is in the other, the fuller one is used. Tags that darktable sets by itself no longer count as edits
+- Copies that other programs keep of XMP files (.orig.xmp) are no longer listed as edits without their photo
+
 ## 0.17.74
 - New list in Clean up, Edits without their photo (XMP): it finds XMP files that were left behind when their photo was removed or moved, and puts them next to the photo. The photo is found by its name, time and camera, in any folder. Ctrl+Z moves them back
 - Clean up now looks after the XMP files when it removes copies of a photo: edits that only the removed copy has are kept with the photo that stays

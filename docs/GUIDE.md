@@ -311,8 +311,9 @@ edits, the line says so and is not ticked, not even with **Select all**. Tick it
 these edits: the others then go to the Recycle Bin. If no photo is found, the file stays where it is.
 
 darktable writes an XMP file for every photo, also for those you never edited. Clean up can tell:
-a file without edits, stars, labels, tags or texts doesn't count as other edits and goes to the
-Recycle Bin when edited ones take its place. Further versions of a photo (`DSCF1_01.RAF.xmp`) and
+a file without edits, stars, labels, tags or texts doesn't count as other edits, and neither do the
+tags darktable sets by itself. If one of two files holds all that is in the other, the fuller one is
+used and the other goes to the Recycle Bin. Further versions of a photo (`DSCF1_01.RAF.xmp`) and
 darktable's masks (`.dtdata`) come along. Close darktable before you move XMP files. Afterwards
 turn on **look for updated XMP files on startup** (preferences > storage) in darktable and start
 it again: in the list that opens choose **select all**, then **keep the XMP edit**. To see further

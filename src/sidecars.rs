@@ -5,7 +5,7 @@
 
 use crate::cleanup::RAW;
 use crate::photos::Shot;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -37,6 +37,10 @@ pub struct Named<'a> {
 /// None: `name` is no such file.
 pub fn named(name: &str) -> Option<Named<'_>> {
     let (inner, ext) = cut(name)?;
+    // Copies that another program keeps of such files: "a.raf.orig.xmp".
+    if cut(inner).is_some_and(|x| x.1.eq_ignore_ascii_case("orig")) {
+        return None;
+    }
     if !EXT.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
         return None;
     }
@@ -239,17 +243,82 @@ fn about_text(name: &str, text: &str) -> About {
     a
 }
 
-/// darktable writes an XMP file for every photo, also when nobody has edited it.
-/// It notes a hash of the edits, and which one it is with only what darktable
-/// does by itself. Stars, labels, tags and texts are work too.
-fn plain(text: &str) -> bool {
+/// What somebody did to a photo, by what darktable notes of it: the last state of
+/// each step, stars, labels, tags and texts. Empty: nobody has worked on it, as
+/// darktable writes an XMP file for every photo. None: it can't be told, such as
+/// for the files of another program.
+fn work(text: &str) -> Option<BTreeMap<String, String>> {
+    if !text.contains("darktable:history") || text.split_whitespace().any(|w| w.starts_with("crs:")) {
+        return None;
+    }
     let get = |k| value(text, k);
+    // It notes a hash of the steps, and which one it is with only what darktable
+    // does by itself.
     let untouched = match get("darktable:history_current_hash") {
         Some(now) => [get("darktable:history_basic_hash"), get("darktable:history_auto_hash")].contains(&Some(now)),
-        None => get("darktable:history_end") == Some("0"),
+        None => false,
     };
-    let work = ["<darktable:colorlabels", "<dc:subject", "<dc:title", "<dc:description", "<acdsee:notes"];
-    untouched && matches!(get("xmp:Rating"), None | Some("0" | "1")) && !work.iter().any(|w| text.contains(w))
+    let end = get("darktable:history_end").and_then(|e| e.parse::<usize>().ok());
+    let untouched = untouched || end == Some(0);
+    const LISTS: [&str; 10] =
+        ["darktable:history", "darktable:masks_history", "darktable:colorlabels", "dc:subject", "dc:title", "dc:description", "dc:creator", "dc:rights", "acdsee:notes", "lr:hierarchicalSubject"];
+    let mut out = BTreeMap::new();
+    let (mut tags, mut own, mut others) = (Vec::new(), HashSet::from(["darktable", "format"]), HashSet::new());
+    let (mut list, mut steps) = ("", 0);
+    for r in text.split('<').skip(1) {
+        let name = r.split(|c: char| c.is_whitespace() || c == '>').next().unwrap_or_default();
+        if let Some(l) = LISTS.iter().find(|l| **l == name) {
+            list = if r.split('>').next().is_some_and(|t| t.ends_with('/')) { "" } else { l };
+        } else if name.strip_prefix('/') == Some(list) {
+            list = "";
+        }
+        if name != "rdf:li" {
+            continue;
+        }
+        let of = |k| value(r, k).unwrap_or_default();
+        let content = r.split_once('>').map_or("", |x| x.1).trim();
+        match list {
+            "darktable:history" => {
+                let at = of("darktable:num").parse().unwrap_or(steps);
+                steps += 1;
+                if !untouched && end.is_none_or(|e| at < e) {
+                    let state = ["darktable:enabled", "darktable:modversion", "darktable:params", "darktable:blendop_params"].map(of).join("|");
+                    out.insert(format!("step {} {}", of("darktable:operation"), of("darktable:multi_priority")), state);
+                }
+            }
+            "darktable:masks_history" if !untouched => {
+                out.insert(format!("mask {}", of("darktable:mask_id")), format!("{}|{}", of("darktable:mask_points"), of("darktable:mask_src")));
+            }
+            // The same tags with their place: darktable sets some by itself.
+            "lr:hierarchicalSubject" => match content.strip_prefix("darktable|") {
+                Some(t) => own.extend(t.split('|')),
+                None => others.extend(content.split('|')),
+            },
+            "dc:subject" => tags.push(content),
+            "" | "darktable:masks_history" => {}
+            _ if !content.is_empty() => _ = out.insert(format!("{list} {content}"), String::new()),
+            _ => {}
+        }
+    }
+    if !untouched && steps == 0 {
+        return None;
+    }
+    let by_itself = |t: &str| t.is_empty() || t.starts_with("darktable|") || own.contains(t) && !others.contains(t);
+    out.extend(tags.into_iter().filter(|t| !by_itself(t)).map(|t| (format!("tag {t}"), String::new())));
+    for k in ["exif:GPSLatitude", "exif:GPSLongitude"] {
+        out.extend(get(k).map(|v| (k.to_owned(), v.to_owned())));
+    }
+    out.extend(get("xmp:Rating").filter(|r| !matches!(*r, "0" | "1")).map(|r| ("stars".to_owned(), r.to_owned())));
+    Some(out)
+}
+
+fn plain(text: &str) -> bool {
+    work(text).is_some_and(|w| w.is_empty())
+}
+
+/// All that `less` holds is in `more` too.
+fn covers(more: &BTreeMap<String, String>, less: &BTreeMap<String, String>) -> bool {
+    less.iter().all(|(k, v)| more.get(k) == Some(v))
 }
 
 /// darktable counts microseconds since the year 1.
@@ -279,10 +348,10 @@ fn contents(p: &Path) -> io::Result<Vec<u8>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum There {
     Nothing,
-    /// The same edits, or `side` has none.
+    /// All edits of `side`, if it has any.
     Same,
-    /// A file that holds no edits. It can go to the bin.
-    Plain,
+    /// Nothing that `side` hasn't too. It can go to the bin.
+    Less,
     /// Others, last changed then.
     Others(Option<SystemTime>),
 }
@@ -298,11 +367,17 @@ pub fn there(side: &Path, to: &Path) -> io::Result<There> {
         return Ok(There::Others(m.modified().ok()));
     }
     let (new, old) = (contents(side)?, contents(to)?);
-    let none = |x: &[u8]| plain(&String::from_utf8_lossy(x));
-    Ok(if new == old || none(&new) {
+    let [mine, theirs] = [&new, &old].map(|x| work(&String::from_utf8_lossy(x)));
+    let less = |a: &Option<_>, b: &Option<BTreeMap<_, _>>| match (a, b) {
+        (Some(a), Some(b)) => covers(b, a),
+        // Without any edits it is less than whatever the other holds.
+        (Some(a), None) => a.is_empty(),
+        _ => false,
+    };
+    Ok(if new == old || less(&mine, &theirs) {
         There::Same
-    } else if none(&old) {
-        There::Plain
+    } else if less(&theirs, &mine) {
+        There::Less
     } else {
         There::Others(changed(to))
     })
@@ -376,7 +451,7 @@ impl Folders {
             let to = named(&name).and_then(|n| placed(&n, version_of(&n, &stem, |_| false)?, stays)).ok_or(io::ErrorKind::InvalidFilename)?;
             match there(&side, &to)? {
                 There::Nothing => free.push((side.clone(), to, false)),
-                There::Plain => free.push((side.clone(), to, true)),
+                There::Less => free.push((side.clone(), to, true)),
                 There::Others(t) if !decided => return Ok(Fate::Clash(changed, t)),
                 There::Same | There::Others(_) => {}
             }
@@ -498,16 +573,43 @@ mod tests {
     #[test]
     fn darktable_says_whether_there_are_edits() {
         assert!(plain(&darktable(BASIC, "")));
-        for t in [darktable("d3b092a3", ""), darktable(BASIC, "<dc:subject>"), darktable(BASIC, "").replace("Rating=\"1\"", "Rating=\"4\""), "<x/>".into(), r#"<x crs:Exposure2012="1"/>"#.into()] {
+        for t in [darktable("d3b092a3", ""), darktable(BASIC, "<dc:subject><rdf:Bag><rdf:li>Rome</rdf:li></rdf:Bag></dc:subject>"), darktable(BASIC, "").replace("Rating=\"1\"", "Rating=\"4\""), "<x/>".into(), r#"<x crs:Exposure2012="1"/>"#.into()] {
             assert!(!plain(&t), "{t}");
         }
         assert!(plain(r#"<x darktable:history_end="0"/>"#) && !plain(r#"<x darktable:history_end="4"/>"#));
+        // darktable's own tags are nobody's work.
+        let tags = |more: &str| darktable(BASIC, &format!("<dc:subject><rdf:Seq><rdf:li>darktable</rdf:li><rdf:li>format</rdf:li><rdf:li>raf</rdf:li>{more}</rdf:Seq></dc:subject><lr:hierarchicalSubject><rdf:Seq><rdf:li>darktable|format|raf</rdf:li></rdf:Seq></lr:hierarchicalSubject>"));
+        assert!(plain(&tags("")) && !plain(&tags("<rdf:li>Famiglia</rdf:li>")));
         let a = about_text("DSCF1_01.RAF.xmp", &darktable("d3b092a3", ""));
         assert_eq!((a.shot.fraction.as_str(), a.photo.as_deref(), a.ext.as_deref()), ("", Some("DSCF1"), Some("raf")));
         assert_eq!(a.edited.unwrap().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs(), 1_798_664_744);
         assert_eq!(about_text("a.xmp", r#"<x darktable:change_timestamp="-1"/>"#).edited, None);
         let shot = Shot { taken: "2026:08:26 10:00:01".into(), fraction: "53".into(), ..Shot::default() };
         assert!(a.is_of(&shot, "RAF"));
+    }
+
+    #[test]
+    fn the_fuller_file_wins() {
+        let d = std::env::temp_dir().join(format!("cb-fuller-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let step = |n: u8, op: &str, params: &str| format!(r#"<rdf:li darktable:num="{n}" darktable:operation="{op}" darktable:enabled="1" darktable:params="{params}" darktable:multi_priority="0"/>"#);
+        let file = |name: &str, steps: &[String], stars: u8| {
+            let t = darktable("mine", &format!("<darktable:history><rdf:Seq>{}</rdf:Seq></darktable:history>", steps.concat()));
+            std::fs::write(d.join(name), t.replace("Rating=\"1\"", &format!("Rating=\"{stars}\""))).unwrap();
+            d.join(name)
+        };
+        let (crop, look, other) = (step(0, "crop", "aa"), step(1, "sigmoid", "bb"), step(1, "sigmoid", "cc"));
+        let one = file("one", &[crop.clone()], 1);
+        let two = file("two", &[crop.clone(), look.clone()], 1);
+        let stars = file("stars", &[crop.clone(), look], 4);
+        let differs = file("differs", &[crop, other], 1);
+        assert_eq!((there(&one, &two).unwrap(), there(&two, &one).unwrap(), there(&stars, &two).unwrap()), (There::Same, There::Less, There::Less));
+        assert!(matches!(there(&two, &differs).unwrap(), There::Others(_)) && matches!(there(&differs, &stars).unwrap(), There::Others(_)));
+        // Of another program nothing is known.
+        std::fs::write(d.join("lr"), r#"<x crs:Exposure2012="1"/>"#).unwrap();
+        assert!(matches!(there(&one, &d.join("lr")).unwrap(), There::Others(_)));
+        assert_eq!((named("a.raf.orig.xmp"), named("a.orig.raf.xmp").map(|n| n.stem)), (None, Some("a.orig")));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
