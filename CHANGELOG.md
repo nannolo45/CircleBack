@@ -6,6 +6,13 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.68
+- If your network storage (NAS) has a recycle bin of its own that is turned on, deleted files now go straight there instead of into the CircleBack bin first. Ctrl+Z still brings them back
+- The CircleBack bin window shows which network drives have such a bin and opens it, because space there is only free once that bin is emptied
+- Deletions show how many GB are gone and of how many, where that is known
+- Deleting a large folder for good no longer stands still at one percentage: it shows the files gone, the current file and the time left, and says when the drive doesn't answer. Pause and Cancel work in the middle of a folder too
+- Deleting files inside the recycle bin of a network drive asks and deletes them for good, instead of moving them to another bin
+
 ## 0.17.67
 - Show in its folder now scrolls to the file, in the middle of the list, instead of stopping above it
 - Clicking a file in a long list no longer scrolls it out of sight. The arrow keys, Page Up and Page Down and dragging a box around files also match the rows you see

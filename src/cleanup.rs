@@ -595,8 +595,10 @@ const LINUX_TOP: [&str; 23] = [
 /// What network storage (Synology, QNAP, Samba, macOS) keeps for itself on its
 /// drives: recycle bins, snapshots, thumbnails. What lies in the bin was deleted
 /// already, and must not count as the copy that stays.
-const STORAGE_DIRS: [&str; 13] = [
+const STORAGE_DIRS: [&str; 15] = [
     ".circleback-bin",
+    ".recycle",
+    ".recycle.bin",
     "#recycle",
     "#snapshot",
     "@recycle",

@@ -40,6 +40,7 @@ struct Found {
     /// The same for every way to the drive.
     key: PathBuf,
     items: std::io::Result<Vec<Kept>>,
+    storage: Option<PathBuf>,
 }
 
 struct Bin {
@@ -47,6 +48,8 @@ struct Bin {
     items: Vec<Kept>,
     /// A network drive that didn't answer.
     away: bool,
+    /// The bin of the network storage itself.
+    storage: Option<PathBuf>,
 }
 
 pub(super) struct Bins {
@@ -70,7 +73,7 @@ pub(super) struct Bins {
     /// tried again every hour.
     tried: HashSet<PathBuf>,
     sizes: HashMap<PathBuf, Option<u64>>,
-    sized: (Sender<(PathBuf, u64)>, Receiver<(PathBuf, u64)>),
+    sized: (Sender<(PathBuf, Option<u64>)>, Receiver<(PathBuf, Option<u64>)>),
     picked: HashSet<PathBuf>,
     /// On its way out.
     sent: HashSet<PathBuf>,
@@ -132,7 +135,8 @@ impl Bins {
         let started = std::thread::Builder::new().name("bin".into()).spawn(move || {
             let key = r.canonicalize().map_or_else(|_| r.clone(), |p| PathBuf::from(p.to_string_lossy().to_lowercase()));
             let items = drivebin::list(&r);
-            let _ = tx.send(Found { root: r, key, items });
+            let storage = drivebin::storage_folder(&r);
+            let _ = tx.send(Found { root: r, key, items, storage });
             ctx.request_repaint();
         });
         if started.is_err() {
@@ -186,7 +190,7 @@ impl Bins {
             }
             // One bin reached in two ways is shown once, with the drive letter.
             if self.drives.get(&f.key).is_none_or(|b| b.root == f.root || b.root.as_os_str().len() > f.root.as_os_str().len()) {
-                self.drives.insert(f.key, Bin { root: f.root.clone(), items, away });
+                self.drives.insert(f.key, Bin { root: f.root.clone(), items, away, storage: f.storage });
             }
             self.collect();
             if self.again.remove(&f.root) {
@@ -194,9 +198,13 @@ impl Bins {
             }
         }
         while let Ok((p, n)) = self.sized.1.try_recv() {
-            self.sizes.insert(p, Some(n));
+            match n {
+                Some(n) => self.sizes.insert(p, Some(n)),
+                // A job came up: later again.
+                None => self.sizes.remove(&p),
+            };
         }
-        if open {
+        if open && idle {
             self.measure();
         }
         old
@@ -212,7 +220,7 @@ impl Bins {
         let (tx, ctx) = (self.sized.0.clone(), self.ctx.clone());
         let _ = std::thread::Builder::new().name("bin-sizes".into()).spawn(move || {
             for p in new {
-                let n = drivebin::folder_size(&p);
+                let n = crate::tally::idle_size(&p);
                 if tx.send((p, n)).is_err() {
                     return;
                 }
@@ -259,7 +267,7 @@ pub(super) fn settings(ui: &mut Ui, pal: &Palette, on: &mut bool, days: &mut u32
 }
 
 /// The window's content. Returns the operation to start.
-pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut bool) -> Option<Op> {
+pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut bool, act: &mut Option<Action>) -> Option<Op> {
     let screen = ui.ctx().content_rect();
     ui.set_width(780.0_f32.min(screen.width() - 80.0));
     ui.heading(tr!("CircleBack bin"));
@@ -324,6 +332,17 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
     for d in b.drives.values().filter(|d| d.away) {
         ui.label(RichText::new(trf!("{} can't be reached right now", fs::display_name(&d.root))).size(theme::TEXT_S).color(pal.muted));
     }
+    for d in b.drives.values() {
+        let Some(s) = &d.storage else { continue };
+        ui.horizontal(|ui| {
+            if ui.button(tr!("Open it")).clicked() {
+                *act = Some(Action::Navigate(s.clone()));
+                *close = true;
+            }
+            let t = trf!("{} has a recycle bin of its own ({}). If it is turned on, deleted files go there, and space is only free once it is emptied.", fs::display_name(&d.root), fs::display_name(s));
+            ui.add(egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).wrap());
+        });
+    }
     ui.add_space(theme::SP_S);
     let picked: Vec<Kept> = shown.iter().filter(|k| b.picked.contains(&k.path)).cloned().collect();
     let mut op = None;
@@ -348,7 +367,7 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
             if pressed && armed && !read {
                 // The rest of a double-click.
             } else if pressed && armed {
-                op = Some(Op::EmptyBin { paths: items.iter().map(|k| k.path.clone()).collect() });
+                op = Some(Op::EmptyBin { paths: items.iter().map(|k| k.path.clone()).collect(), sizes: items.iter().map(|k| b.size(k)).collect() });
             } else if pressed {
                 b.armed = Some((which, Instant::now()));
                 ui.ctx().request_repaint_after(ARMED_FOR);
@@ -365,7 +384,7 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, close: &mut b
     });
     match &op {
         Some(Op::PutBack { items }) => b.sent.extend(items.iter().map(|k| k.path.clone())),
-        Some(Op::EmptyBin { paths }) => b.sent.extend(paths.iter().cloned()),
+        Some(Op::EmptyBin { paths, .. }) => b.sent.extend(paths.iter().cloned()),
         _ => return None,
     }
     b.picked.clear();
@@ -481,7 +500,7 @@ impl App {
         let open = matches!(self.dialog, Some(Dialog::Bin));
         let old = self.bins.poll(self.ops.jobs.is_empty(), open);
         if !old.is_empty() {
-            self.ops.submit(Op::EmptyBin { paths: old });
+            self.ops.submit(Op::EmptyBin { paths: old, sizes: Vec::new() });
         }
     }
 }
