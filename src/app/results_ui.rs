@@ -1,7 +1,7 @@
 //! The columns of search results: their titles, which resize them, and rows.
 
 use super::*;
-use crate::search::ResultSort;
+use crate::search::{Levels, ResultSort, sort_first, sort_then};
 
 /// The narrowest a column can be dragged.
 const MIN_NAME: f32 = 120.0;
@@ -75,41 +75,40 @@ impl ResultCols {
     }
 }
 
-/// The titles above the results. Drag the line between two to resize them,
-/// double-click it for the automatic width. With `sort` (the order now), a
-/// click on a title sorts by it; the one clicked is returned.
-pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, sort: &[(ResultSort, bool)]) -> Option<ResultSort> {
+/// The titles above a list of files from different folders. Drag the line
+/// between two to resize them, double-click it for the automatic width. A click
+/// on a title sorts by it, Shift+click adds a level; true if that changed
+/// `sort`. `label` names the fields.
+pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, sort: &mut Levels, label: impl Fn(ResultSort) -> &'static str) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITLES_H), Sense::hover());
     let (left, right) = (rect.left(), rect.right());
     let [name, date, size] = cols.edges(left, right);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal.divider));
     let mut picked = None;
     let titles = [
-        (tr!("Name"), Some(ResultSort::Name), left + NAME_X - PAD, name, false),
-        (tr!("Folder"), Some(ResultSort::Folder), name, date, false),
-        (tr!("Date"), Some(ResultSort::Modified), date, size, true),
-        (tr!("Size"), Some(ResultSort::Size), size, right - PAD, true),
+        (ResultSort::Name, left + NAME_X - PAD, name, false),
+        (ResultSort::Folder, name, date, false),
+        (ResultSort::Modified, date, size, true),
+        (ResultSort::Size, size, right - PAD, true),
     ];
-    for (k, (label, by, l, r, at_right)) in titles.into_iter().enumerate() {
+    for (k, (by, l, r, at_right)) in titles.into_iter().enumerate() {
         let cell = Rect::from_min_max(egui::pos2(l, rect.top()), egui::pos2(r.max(l), rect.bottom()));
         let mut color = pal.muted;
         let mut arrow = None;
-        if let Some(by) = by.filter(|_| !sort.is_empty()) {
-            let resp = ui
-                .interact(cell, ui.scope_id().with(("result_title", k)), Sense::click())
-                .on_hover_text(tr!("Click to sort"));
-            if resp.hovered() {
-                color = pal.text;
-            }
-            if resp.clicked() {
-                picked = Some(by);
-            }
-            if let Some(level) = sort.iter().position(|l| l.0 == by) {
-                color = pal.text;
-                arrow = Some((level, sort[level].1));
-            }
+        let resp = ui
+            .interact(cell, ui.scope_id().with(("result_title", k)), Sense::click())
+            .on_hover_text(tr!("Click to sort, Shift+click to add as a further sort level"));
+        if resp.hovered() {
+            color = pal.text;
         }
-        let text = cell_text(ui, cell, label, theme::TEXT_S, color, at_right);
+        if resp.clicked() {
+            picked = Some(by);
+        }
+        if let Some(level) = sort.iter().position(|l| l.0 == by) {
+            color = pal.text;
+            arrow = Some((level, sort[level].1));
+        }
+        let text = cell_text(ui, cell, label(by), theme::TEXT_S, color, at_right);
         if let (Some((level, ascending)), Some(text)) = (arrow, text) {
             let x = if at_right { text.left() - 9.0 } else { text.right() + 9.0 };
             let at = Rect::from_center_size(egui::pos2(x, cell.center().y), vec2(9.0, 11.0));
@@ -145,7 +144,9 @@ pub(super) fn result_titles(ui: &mut Ui, pal: &Palette, cols: &mut ResultCols, s
         }
         g.on_hover_text(tr!("Drag to resize · Double-click: automatic width"));
     }
-    picked
+    let Some(by) = picked else { return false };
+    if ui.input(|i| i.modifiers.shift) { sort_then(sort, by) } else { sort_first(sort, by) }
+    true
 }
 
 /// One line of text in a column; what doesn't fit ends with "…". Returns

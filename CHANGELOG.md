@@ -6,6 +6,13 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.67
+- The CircleBack bin works like any other list: Ctrl+click, Shift+click, Shift+arrows and Ctrl+A select, a click on a column title sorts (Shift+click adds a level), columns can be resized, and Filter and Sort offer the same choices as elsewhere. Start typing to find a file
+- Search results, Recent, Starred, Search everywhere, Clean up and the bin now share the same Sort menu and the same way to select. Search results sort by up to three levels, and you can select several files in Search everywhere
+- Typing in Recent or Starred filters that list instead of starting a search
+- In Clean up, a click on a file only goes to it: tick with the box, Ctrl+click, Shift+click or Space
+- Typing over search results no longer enters the first letter twice
+
 ## 0.17.66
 - New Eject for USB drives, memory cards and discs: right-click the drive, or use the button on its card on the Drives page. CircleBack waits for running copies, closes what it has open there itself and tells you when it is safe to unplug
 - If another program still uses the drive, CircleBack says so and leaves the drive connected

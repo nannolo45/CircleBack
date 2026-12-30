@@ -319,8 +319,10 @@ until you press **Delete** or the button.
 matched and which copy stays, for a second opinion before you remove anything. It holds
 the names of your files, so mind where you paste it.
 
-In a list, **Up / Down** move, **Space** ticks, **Shift+arrows** tick several, **Ctrl+A**
-ticks all, **Enter** shows the file full screen, **Delete** moves the ticked ones, and
+In a list, the box or **Ctrl+click** ticks a file, **Shift+click** ticks all from the last
+click up to it, and a plain click only goes to it, so ticks are not lost by accident.
+**Up / Down** move, **Space** ticks, **Shift+arrows** tick several, **Ctrl+A**
+ticks all, **Ctrl+Shift+I** swaps ticked and unticked. Type to filter the list. **Enter** shows the file full screen, **Delete** moves the ticked ones, and
 **Esc** goes back. Right-click a file and choose **Show in its folder** to see it there
 in a new tab; Clean up stays open in its own tab, with your ticks.
 
@@ -423,9 +425,10 @@ and within each, **folders before files** and shallow before deep. So typing
 
 ![Search results in their own tab, grouped by type](img/15-search-tab.png)
 
-Above the results, **Sort** switches between Best match, Name, Type, Date and Size
-(click again to reverse; the Ctrl+Shift+1…4 sort keys work too, Ctrl+Shift+0 for
-best match) and **Group** splits them into sections by type (Folders, Images,
+Above the results, **Filter** narrows them by type, size or date, **Sort** orders them by
+Best match, Name, Folder, Type, Date or Size, by up to three levels (the Sort button in the
+top bar and Ctrl+Shift+S open the same menu; the Ctrl+Shift+1…4 sort keys work too,
+Ctrl+Shift+0 for best match) and **Group** splits them into sections by type (Folders, Images,
 Documents…) or by date (Today, Yesterday, Earlier this week…); **Ctrl+G** cycles
 the groups. Up/Down move through the results and the preview follows, **Enter**
 goes to the item in its folder (the tab becomes that folder), **Ctrl+Enter** opens
@@ -433,12 +436,15 @@ it, **Esc** closes the search tab.
 
 Drag the line between two column titles to make a column wider or narrower
 (**Ctrl+Shift+Right / Left** does it for the names); double-click the line for the
-automatic width. CircleBack remembers the widths. A click on a title sorts by it.
+automatic width. CircleBack remembers the widths. A click on a title sorts by it, **Shift+click** adds a level.
 
 Select several results with **Ctrl+click**, **Shift+click**, **Shift+Up / Down** or
-**Ctrl+A**, then copy, cut, rename, delete, star, zip or send them together. When a
+**Ctrl+A**, then copy, cut, rename, delete, star, zip or send them together. A click on
+blank space selects nothing. When a
 folder and things inside it are both selected, the folder brings them along: they are
 not copied or deleted a second time.
+
+**Recent** and **Starred** work the same way; typing there filters the list.
 
 Typing more refines the search. Turn off
 "Open searches in a new tab" in the **⋯** menu to search in place instead.
@@ -449,7 +455,9 @@ and then every drive. The chips under it add quick filters (Folders, Files, Docu
 Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
 **Up / Down** choose, **Enter** shows the item in its folder in a new tab,
 **Ctrl+Enter** opens it, **Shift+Enter** opens all the results in a tab (with sorting
-and groups), **Esc** closes.
+and groups), **Esc** closes. Sorting and selecting several work as in the results tab, and
+Shift+Enter keeps your selection. **Ctrl+A** selects all results once you have moved into the
+list; before that, it selects the text you typed.
 
 ![Searching everywhere](img/09-global.png)
 
@@ -637,8 +645,10 @@ moves deleted files into it. That is quick, because they stay on the same drive,
 also covers Clean up, folder rules and files you replace.
 
 **CircleBack bin** in the sidebar shows what is in there, from all drives; it is
-there when you have such a drive (or type "bin" after Ctrl+K). Tick files with the mouse or with the
-arrows and **Space**, then **Put back** or **Delete for good**.
+there when you have such a drive (or type "bin" after Ctrl+K). Select files as in any
+folder (**Ctrl+click**, **Shift+click**, **Shift+Up / Down**, **Ctrl+A**, or the boxes), then
+**Put back** or **Delete for good**. **Filter**, **Sort** and the column titles work as in
+search results, and you can just start typing to find a file.
 
 ![The CircleBack bin](img/35-bin.png)
 

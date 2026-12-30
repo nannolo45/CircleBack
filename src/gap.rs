@@ -28,6 +28,12 @@ impl Gap {
         open.then_some(Gap { before, after: None })
     }
 
+    /// Nothing is selected any more, but `item` is still there: one step in
+    /// either direction goes back to it.
+    pub fn at(item: PathBuf) -> Gap {
+        Gap { before: Some(item.clone()), after: Some(item) }
+    }
+
     /// The place in the list of the item that follows the gap (the length of
     /// the list when it is at the end). `find` gives an item's place.
     pub fn pos(&self, find: impl Fn(&Path) -> Option<usize>) -> Option<usize> {
