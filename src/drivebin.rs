@@ -370,6 +370,11 @@ pub fn storage_folder_of(kept: &Path) -> Option<PathBuf> {
     storage_folder(kept.ancestors().nth(3)?)
 }
 
+/// Something in our bin is on a network drive.
+pub fn on_network(kept: &Path) -> bool {
+    kept.ancestors().nth(3).is_some_and(is_network)
+}
+
 /// Move `paths`, all on the drive `root`, into its bin: the one the network
 /// storage has of its own if that works, else ours. Always a rename on the same
 /// drive, never a copy. One answer for each, in their order: where it is now.
@@ -476,7 +481,12 @@ pub fn list(root: &Path) -> io::Result<Vec<Kept>> {
         let secs = note.as_ref().and_then(|n| u64::try_from(n.deleted).ok()).or(named.map(|ms| ms / 1000));
         let deleted = secs.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s)));
         let places: HashMap<String, String> = note.into_iter().flat_map(|n| n.items).map(|i| (i.stored, i.from)).collect();
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        // One that can't be read must not look empty: it still takes up space.
+        let inside = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            r => r?,
+        };
+        for e in inside.flatten() {
             if e.file_name() == NOTE {
                 continue;
             }
@@ -532,12 +542,18 @@ pub fn purge(stored: &Path, each: &mut crate::tally::Each) -> io::Result<()> {
         r => r,
     };
     match r {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        // Gone already, unless its name is one that only the drive can find.
+        Err(e) if e.kind() != io::ErrorKind::NotFound || listed(stored) => return Err(e),
         _ => {}
     }
     batch.into_iter().for_each(tidy);
     changed();
     Ok(())
+}
+
+fn listed(p: &Path) -> bool {
+    let inside = p.parent().and_then(|d| std::fs::read_dir(d).ok());
+    inside.into_iter().flatten().flatten().any(|e| Some(e.file_name().as_os_str()) == p.file_name())
 }
 
 fn writable(p: &Path) {

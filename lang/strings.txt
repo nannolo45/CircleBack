@@ -5709,3 +5709,7 @@ the drive has not answered for {still} s
 	de=das Laufwerk antwortet seit {still} s nicht
 	ru=диск не отвечает уже {still} с
 	it=l'unità non risponde da {still} s
+{summary}: done. If the space isn't free, look for a recycle bin on the network drive's own web page
+	de={summary}: fertig. Falls der Platz nicht frei ist, suchen Sie auf der eigenen Webseite des Netzlaufwerks nach einem Papierkorb
+	ru={summary}: готово. Если место не освободилось, поищите корзину на собственной веб-странице сетевого диска
+	it={summary}: fatto. Se lo spazio non è libero, cerca un cestino nella pagina web dell'unità di rete
