@@ -13,6 +13,10 @@ which shows people where it is and what it is for.
 - Deleting a large folder for good no longer stands still at one percentage: it shows the files gone, the current file and the time left, and says when the drive doesn't answer. Pause and Cancel work in the middle of a folder too
 - Deleting files inside the recycle bin of a network drive asks and deletes them for good, instead of moving them to another bin
 
+## 0.17.67
+- Show in its folder now scrolls to the file, in the middle of the list, instead of stopping above it
+- Clicking a file in a long list no longer scrolls it out of sight. The arrow keys, Page Up and Page Down and dragging a box around files also match the rows you see
+
 ## 0.17.66
 - New Eject for USB drives, memory cards and discs: right-click the drive, or use the button on its card on the Drives page. CircleBack waits for running copies, closes what it has open there itself and tells you when it is safe to unplug
 - If another program still uses the drive, CircleBack says so and leaves the drive connected

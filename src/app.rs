@@ -507,6 +507,13 @@ struct Column {
     cache: Option<ViewCache>,
     /// Bring the selection into view on the next frame.
     scroll_to_sel: bool,
+    /// When that takes a scroll, put the selection in the middle ("Show in
+    /// its folder") instead of just inside the edge.
+    center_sel: bool,
+    /// The selection was in full view when the list was last drawn.
+    sel_in_view: bool,
+    /// Items per line when last drawn.
+    last_cols: usize,
     /// Select the first item once the listing arrives (used when entering a folder).
     select_first: bool,
     last_offset: f32,
@@ -532,6 +539,9 @@ impl Column {
             filter: String::new(),
             cache: None,
             scroll_to_sel: true,
+            center_sel: false,
+            sel_in_view: false,
+            last_cols: 1,
             select_first: false,
             last_offset: 0.0,
             last_view_h: 400.0,
@@ -542,7 +552,54 @@ impl Column {
     }
 }
 
+/// How a scrolled list lays out its items.
+#[derive(Clone, Copy)]
+struct Lines {
+    /// From the top of one line to the top of the next, spacing included.
+    pitch: f32,
+    item_h: f32,
+    /// Items per line.
+    cols: usize,
+}
+
+impl Lines {
+    /// Top of an item in the scrolled content.
+    fn top(&self, pos: usize) -> f32 {
+        (pos / self.cols) as f32 * self.pitch
+    }
+
+    fn in_view(&self, pos: usize, offset: f32, h: f32) -> bool {
+        let top = self.top(pos);
+        top >= offset - 0.5 && top + self.item_h <= offset + h + 0.5
+    }
+
+    /// Where to scroll so that an item is in full view; None when it is.
+    fn reveal(&self, pos: usize, offset: f32, h: f32, center: bool) -> Option<f32> {
+        if self.in_view(pos, offset, h) {
+            return None;
+        }
+        let top = self.top(pos);
+        let end = top + self.item_h - h;
+        // An item taller than the view shows its top.
+        Some(if center { (top + end) / 2.0 } else if top < offset { top } else { end.min(top) }.max(0.0))
+    }
+}
+
+/// Where egui has a list scrolled to. `salt` is the list's id_salt.
+fn scroll_state(ui: &Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> f32 {
+    let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+    egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.clamped_offset().y)
+}
+
 impl Column {
+    /// Remember how the list was just drawn.
+    fn drawn(&mut self, offset: f32, h: f32, sel_pos: Option<usize>, lines: Lines) {
+        self.last_offset = offset;
+        self.last_view_h = h;
+        self.last_cols = lines.cols;
+        self.sel_in_view = sel_pos.is_some_and(|p| lines.in_view(p, offset, h));
+    }
+
     /// Where the arrow keys go on after a delete, as a place in `view`.
     fn gap_pos(&self, view: &ColView) -> Option<usize> {
         self.gap.as_ref().filter(|_| self.selected.is_none())?.pos(|p| view.find(p))
@@ -2336,6 +2393,7 @@ impl App {
                 self.pending_select = None;
                 self.columns[a].select_first = false;
                 self.select(a, p, is_dir);
+                self.columns[a].center_sel = true;
                 return;
             }
         }
@@ -2393,7 +2451,7 @@ impl App {
         if self.view == ViewMode::Grid || self.at_overview() {
             return (self.grid_rows.saturating_sub(1).max(1)) * self.grid_cols.max(1);
         }
-        ((self.columns[self.active].last_view_h / self.row_h) as usize)
+        ((self.columns[self.active].last_view_h / (self.row_h + self.row_gap())) as usize)
             .saturating_sub(1)
             .max(1)
     }
@@ -2898,7 +2956,9 @@ impl App {
                 self.view = v;
                 self.columns[self.active].overview = false;
                 self.scroll_columns_to_active = true;
-                self.columns[self.active].scroll_to_sel = true;
+                for c in &mut self.columns {
+                    c.scroll_to_sel = true;
+                }
             }
             Action::ToggleHidden => self.show_hidden = !self.show_hidden,
             Action::SortIn(..) | Action::SortThen(..) | Action::SortDrop(..) => {
@@ -6984,6 +7044,8 @@ impl App {
                 let max_h = (screen.height() - 330.0 - results_ui::TITLES_H).max(160.0);
                 let root = s.root.clone();
                 let sel = s.sel;
+                // The scroll sums below count on rows without gaps.
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let mut sa = egui::ScrollArea::vertical()
                     .id_salt("global_results")
                     .max_height(max_h)
@@ -9399,14 +9461,20 @@ impl App {
             return;
         }
 
-        let offset = self.scroll_offset_for(i, view.sel_pos);
+        let lines = Lines { pitch: self.row_h + body_ui.spacing().item_spacing.y, item_h: self.row_h, cols: 1 };
+        let salt = ("col_scroll", i);
+        // The place in the window is shared by every folder shown there: go by
+        // what this column remembers, not by where the last folder was.
+        let drawn = scroll_state(&body_ui, salt);
+        let from = self.columns[i].last_offset;
+        let offset = self.scroll_offset_for(i, view.sel_pos, lines, from, body.height()).or((drawn != from).then_some(from));
         let fields = self.column_fields();
         // Widest name in this folder: the row packs name, fields and chevron
         // together and leaves any extra width empty at the end.
         // Rows pack to the widest name on screen right now, so a long name
         // further down doesn't push the fields of the visible rows to the edge.
         let mut sa = egui::ScrollArea::vertical()
-            .id_salt(("col_scroll", i))
+            .id_salt(salt)
             .auto_shrink([false, false]);
         if let Some(o) = offset {
             sa = sa.vertical_scroll_offset(o);
@@ -9454,16 +9522,14 @@ impl App {
             }
         });
         self.packed_name_w = None;
-        self.columns[i].last_offset = out.state.clamped_offset().y;
-        self.columns[i].last_view_h = out.inner_rect.height();
-        let rh = self.row_h;
+        self.columns[i].drawn(out.state.clamped_offset().y, out.inner_rect.height(), view.sel_pos, lines);
         let band_right = self.columns[i].vis_name_w.map(|w| {
             let fw: f32 = fields.iter().map(|f| f.width(true)).sum();
             40.0 + w + theme::SP_M + fw + 10.0
         });
         self.rubber_band(&body_ui, &bg, i, body, &view, |k| {
             let right = band_right.unwrap_or(body.width() - ROW_INSET).min(body.width() - ROW_INSET);
-            Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(right, (k + 1) as f32 * rh))
+            Rect::from_min_max(egui::pos2(ROW_INSET, lines.top(k)), egui::pos2(right, lines.top(k) + lines.item_h))
         });
     }
 
@@ -9537,26 +9603,27 @@ impl App {
         painter.rect_stroke(screen, 2.0, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
     }
 
-    /// If the column asked to scroll its selection into view, compute the offset.
-    fn scroll_offset_for(&mut self, i: usize, sel_pos: Option<usize>) -> Option<f32> {
-        let rh = self.row_h;
+    /// Blank space between the rows of a list.
+    fn row_gap(&self) -> f32 {
+        self.ctx.global_style().spacing.item_spacing.y
+    }
+
+    /// The offset to scroll to, when the column asked to bring its selection
+    /// into view. `from` is where the list is now, `h` how much of it shows.
+    fn scroll_offset_for(&mut self, i: usize, sel_pos: Option<usize>, lines: Lines, from: f32, h: f32) -> Option<f32> {
         let c = &mut self.columns[i];
         if let Some(o) = c.force_offset.take() {
             return Some(o);
         }
-        if !std::mem::take(&mut c.scroll_to_sel) {
+        // A panel that opens or a window that shrinks doesn't hide the selection.
+        let reshaped = (c.last_view_h - h).abs() > 0.5 || c.last_cols != lines.cols;
+        if !c.scroll_to_sel && !(reshaped && c.sel_in_view) {
             return None;
         }
+        // Not listed yet: wait for it.
+        c.scroll_to_sel = sel_pos.is_none() && c.selected.is_some();
         let pos = sel_pos?;
-        let top = pos as f32 * rh;
-        let (off, h) = (c.last_offset, c.last_view_h);
-        if top < off {
-            Some(top)
-        } else if top + rh > off + h {
-            Some(top + rh - h)
-        } else {
-            None
-        }
+        lines.reveal(pos, from, h, std::mem::take(&mut c.center_sel))
     }
 
     fn draw_row(
@@ -10357,9 +10424,12 @@ impl App {
             );
             return;
         }
-        let offset = self.scroll_offset_for(a, view.sel_pos);
+        let lines = Lines { pitch: self.row_h + body_ui.spacing().item_spacing.y, item_h: self.row_h, cols: 1 };
+        let salt = ("details_scroll", dir.clone());
+        let from = scroll_state(&body_ui, salt.clone());
+        let offset = self.scroll_offset_for(a, view.sel_pos, lines, from, body.height());
         let mut sa = egui::ScrollArea::vertical()
-            .id_salt(("details_scroll", dir.clone()))
+            .id_salt(salt)
             .auto_shrink([false, false]);
         if let Some(o) = offset {
             sa = sa.vertical_scroll_offset(o);
@@ -10381,12 +10451,10 @@ impl App {
                 self.draw_row(ui, a, e, selected, true, false, &fields);
             }
         });
-        self.columns[a].last_offset = out.state.clamped_offset().y;
-        self.columns[a].last_view_h = out.inner_rect.height();
-        let rh = self.row_h;
+        self.columns[a].drawn(out.state.clamped_offset().y, out.inner_rect.height(), view.sel_pos, lines);
         let w = body.width();
         self.rubber_band(&body_ui, &bg, a, body, &view, |k| {
-            Rect::from_min_max(egui::pos2(ROW_INSET, k as f32 * rh), egui::pos2(w - ROW_INSET, (k + 1) as f32 * rh))
+            Rect::from_min_max(egui::pos2(ROW_INSET, lines.top(k)), egui::pos2(w - ROW_INSET, lines.top(k) + lines.item_h))
         });
     }
 
@@ -10473,24 +10541,13 @@ impl App {
             self.grid_rows = ((body.height() / tile_h).floor() as usize).max(1);
         }
 
-        let mut sa = egui::ScrollArea::vertical()
-            .id_salt(("grid_scroll", dir.clone()))
-            .auto_shrink([false, false]);
-        {
-            let c = &mut self.columns[a];
-            if let Some(o) = c.force_offset.take() {
-                sa = sa.vertical_scroll_offset(o);
-            } else if std::mem::take(&mut c.scroll_to_sel) {
-                if let Some(pos) = view.sel_pos {
-                    let top = (pos / cols) as f32 * tile_h + 6.0;
-                    let (off, h) = (c.last_offset, c.last_view_h);
-                    if top < off {
-                        sa = sa.vertical_scroll_offset(top - 6.0);
-                    } else if top + tile_h > off + h {
-                        sa = sa.vertical_scroll_offset(top + tile_h - h);
-                    }
-                }
-            }
+        let lines = Lines { pitch: tile_h, item_h: tile_h, cols };
+        let salt = ("grid_scroll", dir.clone());
+        let from = scroll_state(&body_ui, salt.clone());
+        let offset = self.scroll_offset_for(a, view.sel_pos, lines, from, body.height());
+        let mut sa = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
+        if let Some(o) = offset {
+            sa = sa.vertical_scroll_offset(o);
         }
         let out = sa.show_rows(&mut body_ui, tile_h, rows + 1, |ui, range| {
             if range.start == 0 {
@@ -10520,8 +10577,7 @@ impl App {
                 }
             }
         });
-        self.columns[a].last_offset = out.state.clamped_offset().y;
-        self.columns[a].last_view_h = out.inner_rect.height();
+        self.columns[a].drawn(out.state.clamped_offset().y, out.inner_rect.height(), view.sel_pos, lines);
         self.rubber_band(&body_ui, &bg, a, body, &view, |k| {
             let (r, c) = (k / cols, k % cols);
             Rect::from_min_size(
@@ -12881,6 +12937,20 @@ fn looks_like_path(t: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reveal_counts_the_space_between_rows() {
+        let l = Lines { pitch: 30.0, item_h: 26.0, cols: 1 };
+        // Row 100 is at 3000: in view from 2900, so a click doesn't scroll.
+        assert_eq!(l.reveal(100, 2900.0, 400.0, false), None);
+        assert_eq!(l.reveal(100, 3100.0, 400.0, false), Some(3000.0));
+        assert_eq!(l.reveal(100, 0.0, 400.0, false), Some(2626.0));
+        assert_eq!(l.reveal(100, 0.0, 400.0, true), Some(2813.0));
+        assert_eq!(l.reveal(3, 500.0, 400.0, true), Some(0.0));
+        // Thumbnails: item 100 of 7 per line is on line 14.
+        let g = Lines { pitch: 200.0, item_h: 200.0, cols: 7 };
+        assert_eq!(g.reveal(100, 0.0, 500.0, false), Some(2500.0));
+    }
 
     fn dirs(columns: &[Column]) -> Vec<&str> {
         columns.iter().map(|c| c.dir.to_str().unwrap()).collect()
