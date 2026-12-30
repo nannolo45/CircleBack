@@ -76,8 +76,8 @@ Ctrl+C/X/V can be changed in Settings (F1).
 words it understands `ext:rs,toml`, `type:image|video|audio|doc|code|archive|program|folder`,
 `size:>10MB` (also `<`, `>=`, `<=`) and `date:today|yesterday|week|month|year|2026-11`.
 Press Enter to search every subfolder: results stream in while the search runs,
-↑ ↓ move through them (the preview follows), Enter jumps to the item in its folder,
-Ctrl+Enter opens it, Esc goes back. Typing more refines the search. If you type in a
+↑ ↓ move through them (the preview follows), Enter shows the item in its folder
+in a new tab, Ctrl+Enter opens it, Esc closes the search. Typing more refines the search. If you type in a
 column and nothing matches, Enter searches the subfolders too.
 
 **Look:** tabs sit in the title bar, one toolbar row holds navigation, the path,

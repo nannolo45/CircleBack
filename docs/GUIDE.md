@@ -431,8 +431,8 @@ top bar and Ctrl+Shift+S open the same menu; the Ctrl+Shift+1…4 sort keys work
 Ctrl+Shift+0 for best match) and **Group** splits them into sections by type (Folders, Images,
 Documents…) or by date (Today, Yesterday, Earlier this week…); **Ctrl+G** cycles
 the groups. Up/Down move through the results and the preview follows, **Enter**
-goes to the item in its folder (the tab becomes that folder), **Ctrl+Enter** opens
-it, **Esc** closes the search tab.
+shows the item in its folder in a new tab, **Ctrl+Enter** opens it. The search stays
+open in its own tab, on the same result, until **Esc** closes it.
 
 Drag the line between two column titles to make a column wider or narrower
 (**Ctrl+Shift+Right / Left** does it for the names); double-click the line for the
@@ -454,7 +454,8 @@ window and shows the best results while you type, searching your own folders fir
 and then every drive. The chips under it add quick filters (Folders, Files, Documents,
 Images, Music, Videos, This week, Over 100 MB); click one again to remove it.
 **Up / Down** choose, **Enter** shows the item in its folder in a new tab,
-**Ctrl+Enter** opens it, **Shift+Enter** opens all the results in a tab (with sorting
+with the search kept in the tab beside it, **Ctrl+Enter** opens it (after a file, the
+search bar stays), **Shift+Enter** opens all the results in a tab (with sorting
 and groups), **Esc** closes. Sorting and selecting several work as in the results tab, and
 Shift+Enter keeps your selection. **Ctrl+A** selects all results once you have moved into the
 list; before that, it selects the text you typed.
