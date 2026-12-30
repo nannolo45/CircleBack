@@ -5697,14 +5697,6 @@ Moved to the network drive's own recycle bin: {}
 	de={summary}: fertig. Das Netzlaufwerk behält sie vielleicht in seinem eigenen Papierkorb ({}): Der Platz ist erst frei, wenn auch der geleert ist
 	ru={summary}: готово. Сетевой диск может хранить их в собственной корзине ({}): место освободится, когда очистят и её
 	it={summary}: fatto. L'unità di rete potrebbe conservarli nel proprio cestino ({}): lo spazio si libera quando viene svuotato anche quello
-Open it
-	de=Öffnen
-	ru=Открыть
-	it=Apri
-{} has a recycle bin of its own ({}). If it is turned on, deleted files go there, and space is only free once it is emptied.
-	de={} hat einen eigenen Papierkorb ({}). Ist er eingeschaltet, kommen gelöschte Dateien dorthin, und der Platz ist erst frei, wenn er geleert ist.
-	ru=На {} есть собственная корзина ({}). Если она включена, удалённые файлы попадают туда, и место освободится только после её очистки.
-	it={} ha un cestino proprio ({}). Se è attivo, i file eliminati finiscono lì e lo spazio si libera solo quando viene svuotato.
 the drive has not answered for {still} s
 	de=das Laufwerk antwortet seit {still} s nicht
 	ru=диск не отвечает уже {still} с
@@ -5713,3 +5705,51 @@ the drive has not answered for {still} s
 	de={summary}: fertig. Falls der Platz nicht frei ist, suchen Sie auf der eigenen Webseite des Netzlaufwerks nach einem Papierkorb
 	ru={summary}: готово. Если место не освободилось, поищите корзину на собственной веб-странице сетевого диска
 	it={summary}: fatto. Se lo spazio non è libero, cerca un cestino nella pagina web dell'unità di rete
+{summary}: done. The network drive may still keep them in {}, even if that looks empty from here: empty the recycle bin on the drive's own web page
+	de={summary}: fertig. Das Netzlaufwerk behält sie vielleicht noch in {}, auch wenn der Ordner von hier leer aussieht: Leeren Sie den Papierkorb auf der eigenen Webseite des Laufwerks
+	ru={summary}: готово. Сетевой диск может всё ещё хранить их в {}, даже если отсюда там пусто: очистите корзину на собственной веб-странице диска
+	it={summary}: fatto. L'unità di rete potrebbe conservarli ancora in {}, anche se da qui sembra vuoto: svuota il cestino nella pagina web dell'unità
+{} has a recycle bin of its own ({}) that looks empty from here. It may still hold deleted files that only the drive's own web page shows. Empty it there to free the space.
+	de={} hat einen eigenen Papierkorb ({}), der von hier leer aussieht. Er kann trotzdem gelöschte Dateien enthalten, die nur die eigene Webseite des Laufwerks zeigt. Leeren Sie ihn dort, um den Platz freizugeben.
+	ru=На {} есть собственная корзина ({}), которая отсюда выглядит пустой. В ней всё ещё могут быть удалённые файлы, видимые только на собственной веб-странице диска. Очистите её там, чтобы освободить место.
+	it={} ha un cestino proprio ({}) che da qui sembra vuoto. Può comunque contenere file eliminati che solo la pagina web dell'unità mostra. Svuotalo lì per liberare lo spazio.
+{} has a recycle bin of its own ({}). What is in there takes up space too: see “The network drive's own” above.
+	de={} hat einen eigenen Papierkorb ({}). Auch was darin ist, belegt Platz: siehe oben „Der des Netzlaufwerks“.
+	ru=На {} есть собственная корзина ({}). То, что в ней, тоже занимает место: см. «Корзина сетевого диска» выше.
+	it={} ha un cestino proprio ({}). Anche ciò che contiene occupa spazio: vedi «Quello dell'unità di rete» in alto.
+CircleBack's own
+	de=Der von CircleBack
+	ru=Корзина CircleBack
+	it=Quello di CircleBack
+The network drive's own
+	de=Der des Netzlaufwerks
+	ru=Корзина сетевого диска
+	it=Quello dell'unità di rete
+What the network drive (NAS) keeps in its own recycle bin, with its hidden folders. It takes up space until it is deleted here or on the NAS. Things that others deleted can be among it.
+	de=Was das Netzlaufwerk (NAS) in seinem eigenen Papierkorb behält, samt versteckter Ordner. Es belegt Platz, bis es hier oder auf dem NAS gelöscht wird. Auch Dinge, die andere gelöscht haben, können dabei sein.
+	ru=То, что сетевой диск (NAS) хранит в собственной корзине, включая скрытые папки. Оно занимает место, пока не удалено здесь или на NAS. Там может быть и то, что удалили другие.
+	it=Ciò che l'unità di rete (NAS) conserva nel proprio cestino, comprese le cartelle nascoste. Occupa spazio finché non viene eliminato qui o sul NAS. Può contenere anche cose eliminate da altri.
+Nothing can be seen in it from here
+	de=Von hier ist darin nichts zu sehen
+	ru=Отсюда в ней ничего не видно
+	it=Da qui non si vede nulla al suo interno
+the network drive kept it: delete it on the drive's own web page
+	de=das Netzlaufwerk hat es behalten: Löschen Sie es auf der eigenen Webseite des Laufwerks
+	ru=сетевой диск сохранил его: удалите его на собственной веб-странице диска
+	it=l'unità di rete l'ha conservato: eliminalo dalla pagina web dell'unità
+Deleting {} from the network drive's recycle bin
+	de={} aus dem Papierkorb des Netzlaufwerks löschen
+	ru=Удаление из корзины сетевого диска: {}
+	it=Eliminazione di {} dal cestino dell'unità di rete
+Your NAS's own recycle bin
+	de=Der eigene Papierkorb Ihres NAS
+	ru=Собственная корзина вашего NAS
+	it=Il cestino del tuo NAS
+Many network drives keep deleted files in a bin of their own, where they still take up space. Now you can see them, put them back or delete them for good.
+	de=Viele Netzlaufwerke behalten gelöschte Dateien in einem eigenen Papierkorb, wo sie weiter Platz belegen. Jetzt können Sie sie sehen, zurücklegen oder endgültig löschen.
+	ru=Многие сетевые диски хранят удалённые файлы в собственной корзине, где они по-прежнему занимают место. Теперь их можно увидеть, вернуть на место или удалить навсегда.
+	it=Molte unità di rete conservano i file eliminati in un proprio cestino, dove occupano ancora spazio. Ora puoi vederli, rimetterli a posto o eliminarli definitivamente.
+Click CircleBack bin, then The network drive's own at the top. It is there if your network drive has such a bin.
+	de=Klicken Sie auf den CircleBack-Papierkorb, dann oben auf „Der des Netzlaufwerks“. Das gibt es, wenn Ihr Netzlaufwerk so einen Papierkorb hat.
+	ru=Нажмите на корзину CircleBack, затем вверху «Корзина сетевого диска». Она есть, если у вашего сетевого диска такая корзина имеется.
+	it=Fai clic sul cestino di CircleBack, poi in alto su «Quello dell'unità di rete». C'è se la tua unità di rete ha un cestino simile.

@@ -45,7 +45,13 @@ struct Found {
     /// The same for every way to the drive.
     key: PathBuf,
     items: std::io::Result<Vec<Kept>>,
-    storage: Option<PathBuf>,
+    storage: Option<(Option<PathBuf>, PathBuf)>,
+}
+
+/// What is in the bin of a network storage.
+struct FoundThere {
+    root: PathBuf,
+    items: std::io::Result<Vec<Kept>>,
 }
 
 struct Bin {
@@ -53,8 +59,9 @@ struct Bin {
     items: Vec<Kept>,
     /// A network drive that didn't answer.
     away: bool,
-    /// The bin of the network storage itself.
-    storage: Option<PathBuf>,
+    /// The bin of the network storage itself, and first the folder
+    /// to look at, if anything can be seen there.
+    storage: Option<(Option<PathBuf>, PathBuf)>,
 }
 
 pub(super) struct Bins {
@@ -64,6 +71,13 @@ pub(super) struct Bins {
     /// There is a drive that can have one.
     possible: bool,
     drives: HashMap<PathBuf, Bin>,
+    /// The window shows the bins of the network storage, not ours.
+    there: bool,
+    /// What is in those, by drive, and the drives being asked.
+    theirs: HashMap<PathBuf, Vec<Kept>>,
+    found_there: (Sender<FoundThere>, Receiver<FoundThere>),
+    asking_there: HashSet<PathBuf>,
+    again_there: HashSet<PathBuf>,
     /// All of it, newest first.
     rows: Vec<Kept>,
     found: (Sender<Found>, Receiver<Found>),
@@ -102,6 +116,11 @@ impl Bins {
             days,
             possible: false,
             drives: HashMap::new(),
+            there: false,
+            theirs: HashMap::new(),
+            found_there: unbounded(),
+            asking_there: HashSet::new(),
+            again_there: HashSet::new(),
             rows: Vec::new(),
             found: unbounded(),
             asking: HashSet::new(),
@@ -126,7 +145,7 @@ impl Bins {
     }
 
     pub fn count(&self) -> usize {
-        self.rows.len()
+        self.drives.values().map(|b| b.items.len()).sum()
     }
 
     pub fn possible(&self) -> bool {
@@ -151,13 +170,47 @@ impl Bins {
         let started = std::thread::Builder::new().name("bin".into()).spawn(move || {
             let key = r.canonicalize().map_or_else(|_| r.clone(), |p| PathBuf::from(p.to_string_lossy().to_lowercase()));
             let items = drivebin::list(&r);
-            let storage = drivebin::storage_folder(&r);
+            let storage = drivebin::storage_folder(&r).map(|s| (drivebin::seen_in(&s), s));
             let _ = tx.send(Found { root: r, key, items, storage });
             ctx.request_repaint();
         });
         if started.is_err() {
             self.asking.remove(&root);
         }
+    }
+
+    /// The same for the bin of the storage. That can be a lot, so only once
+    /// somebody wants to see it.
+    fn ask_there(&mut self, root: PathBuf) {
+        if !self.asking_there.insert(root.clone()) {
+            self.again_there.insert(root);
+            return;
+        }
+        let (tx, ctx, r) = (self.found_there.0.clone(), self.ctx.clone(), root.clone());
+        let started = std::thread::Builder::new().name("bin-there".into()).spawn(move || {
+            let items = drivebin::list_storage(&r);
+            let _ = tx.send(FoundThere { root: r, items });
+            ctx.request_repaint();
+        });
+        if started.is_err() {
+            self.asking_there.remove(&root);
+        }
+    }
+
+    fn look_there(&mut self) {
+        let roots: Vec<PathBuf> = self.drives.values().filter(|b| b.storage.is_some()).map(|b| b.root.clone()).collect();
+        self.theirs.retain(|r, _| roots.contains(r));
+        roots.into_iter().for_each(|r| self.ask_there(r));
+    }
+
+    fn show_there(&mut self, there: bool) {
+        self.there = there;
+        self.picks.clear();
+        self.armed = None;
+        if there {
+            self.look_there();
+        }
+        self.collect();
     }
 
     fn look(&mut self) {
@@ -172,11 +225,14 @@ impl Bins {
     }
 
     fn collect(&mut self) {
-        self.rows = self.drives.values().flat_map(|b| &b.items).cloned().collect();
+        let ours = self.drives.values().flat_map(|b| &b.items);
+        let theirs = self.theirs.values().flatten();
+        // Adding up again takes long: sizes stay while the other list is shown.
+        let there: HashSet<&PathBuf> = ours.clone().chain(theirs.clone()).map(|k| &k.path).collect();
+        self.sizes.retain(|p, _| there.contains(p));
+        self.rows = if self.there { theirs.cloned().collect() } else { ours.cloned().collect() };
         // Drive by drive they are in order already, by name within a delete.
         self.rows.sort_by(|a, b| b.deleted.cmp(&a.deleted));
-        let there: HashSet<&PathBuf> = self.rows.iter().map(|k| &k.path).collect();
-        self.sizes.retain(|p, _| there.contains(p));
         self.rev += 1;
     }
 
@@ -188,6 +244,9 @@ impl Bins {
             self.sent.clear();
             self.rev += 1;
             self.look();
+            if open && self.there {
+                self.look_there();
+            }
         }
         if self.days > 0 {
             if Instant::now() >= self.due {
@@ -212,6 +271,15 @@ impl Bins {
             self.collect();
             if self.again.remove(&f.root) {
                 self.ask(f.root);
+            }
+        }
+        while let Ok(f) = self.found_there.1.try_recv() {
+            self.asking_there.remove(&f.root);
+            // What can't be read is told below the list.
+            self.theirs.insert(f.root.clone(), f.items.unwrap_or_default());
+            self.collect();
+            if self.again_there.remove(&f.root) {
+                self.ask_there(f.root);
             }
         }
         while let Ok((p, n)) = self.sized.1.try_recv() {
@@ -315,14 +383,30 @@ pub(super) fn settings(ui: &mut Ui, pal: &Palette, on: &mut bool, days: &mut u32
 }
 
 /// The window's content. Returns the operation to start.
-pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut ResultCols, keys: &Keymap, selection_mode: bool, close: &mut bool, act: &mut Option<Action>) -> Option<Op> {
+pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut ResultCols, keys: &Keymap, selection_mode: bool, close: &mut bool) -> Option<Op> {
     // An open menu has the keyboard: Esc closes only that.
     let menu = egui::Popup::is_any_open(ui.ctx());
     let screen = ui.ctx().content_rect();
     ui.set_width(780.0_f32.min(screen.width() - 80.0));
     ui.heading(tr!("CircleBack bin"));
+    if b.drives.values().any(|d| d.storage.is_some()) {
+        ui.horizontal(|ui| {
+            for (there, text) in [(false, tr!("CircleBack's own")), (true, tr!("The network drive's own"))] {
+                if ui.selectable_label(b.there == there, text).clicked() && b.there != there {
+                    b.show_there(there);
+                }
+            }
+        });
+    } else if b.there && b.asking.is_empty() {
+        b.show_there(false);
+    }
+    let about = if b.there {
+        tr!("What the network drive (NAS) keeps in its own recycle bin, with its hidden folders. It takes up space until it is deleted here or on the NAS. Things that others deleted can be among it.")
+    } else {
+        tr!("What you deleted on drives without a Recycle Bin, such as network drives and USB sticks. It still takes up space there until it is deleted for good.")
+    };
     ui.add(
-        egui::Label::new(RichText::new(tr!("What you deleted on drives without a Recycle Bin, such as network drives and USB sticks. It still takes up space there until it is deleted for good.")).color(pal.muted))
+        egui::Label::new(RichText::new(about).color(pal.muted))
             .wrap(),
     );
     ui.add_space(theme::SP_XS);
@@ -331,6 +415,9 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut Re
         filter_menu(ui, pal, &mut b.query, |_, _| {});
         sort_menu_button(ui, pal, &mut b.sort, &ResultSort::ALL[1..], label, std::mem::take(&mut b.open_sort));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if b.there {
+                return;
+            }
             let mut d = b.days;
             days_choice(ui, "bin_days", &mut d);
             b.set_days(d);
@@ -361,15 +448,16 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut Re
         ui.label(RichText::new(trf!("{} can't be reached right now", fs::display_name(&d.root))).size(theme::TEXT_S).color(pal.muted));
     }
     for d in b.drives.values() {
-        let Some(s) = &d.storage else { continue };
-        ui.horizontal(|ui| {
-            if ui.button(tr!("Open it")).clicked() {
-                *act = Some(Action::Navigate(s.clone()));
-                *close = true;
-            }
-            let t = trf!("{} has a recycle bin of its own ({}). If it is turned on, deleted files go there, and space is only free once it is emptied.", fs::display_name(&d.root), fs::display_name(s));
-            ui.add(egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).wrap());
-        });
+        let Some((seen, s)) = &d.storage else { continue };
+        let (drive, bin) = (fs::display_name(&d.root), fs::display_name(s));
+        let t = if seen.is_none() {
+            trf!("{} has a recycle bin of its own ({}) that looks empty from here. It may still hold deleted files that only the drive's own web page shows. Empty it there to free the space.", drive, bin)
+        } else if !b.there {
+            trf!("{} has a recycle bin of its own ({}). What is in there takes up space too: see \u{201c}The network drive's own\u{201d} above.", drive, bin)
+        } else {
+            continue;
+        };
+        ui.add(egui::Label::new(RichText::new(t).size(theme::TEXT_S).color(pal.muted)).wrap());
     }
     ui.add_space(theme::SP_S);
     let picked: Vec<Kept> = shown.iter().filter(|k| b.picks.has(&k.path)).cloned().collect();
@@ -381,7 +469,8 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut Re
         let what = [(Armed::Picked, tr!("Delete for good"), &picked), (Armed::All, tr!("Empty the bin"), &shown)];
         for (which, text, items) in what {
             // With a search, "all" could be misread.
-            if which == Armed::All && !b.query.trim().is_empty() {
+            // And in the other bin are things of others.
+            if which == Armed::All && (b.there || !b.query.trim().is_empty()) {
                 continue;
             }
             let armed = b.armed.is_some_and(|a| a.0 == which) && !items.is_empty();
@@ -402,7 +491,7 @@ pub(super) fn bin_dialog(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut Re
             }
         }
         *close |= ui.button(tr!("Close")).clicked();
-        if !b.asking.is_empty() {
+        if !b.asking.is_empty() || b.there && !b.asking_there.is_empty() {
             ui.spinner();
         }
         let sum = if picked.is_empty() { b.sum(shown.iter()) } else { trf!("Selected: {}", b.sum(picked.iter())) };
@@ -539,7 +628,9 @@ fn list(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut ResultCols, selecti
             if shown.is_empty() {
                 let t = if !b.query.trim().is_empty() {
                     tr!("Nothing found")
-                } else if b.asking.is_empty() {
+                } else if b.there && b.asking_there.is_empty() {
+                    tr!("Nothing can be seen in it from here")
+                } else if !b.there && b.asking.is_empty() {
                     tr!("The bin is empty")
                 } else {
                     tr!("Looking through the drives…")
@@ -592,8 +683,10 @@ fn list(ui: &mut Ui, pal: &Palette, b: &mut Bins, cols: &mut ResultCols, selecti
 
 impl App {
     pub(super) fn bin_open(&mut self) {
+        self.bins.there = false;
         self.bins.look();
         self.bins.query.clear();
+        self.bins.collect();
         self.bins.picks.clear();
         self.bins.armed = None;
         self.dialog = Some(Dialog::Bin);

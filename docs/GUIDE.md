@@ -657,10 +657,16 @@ search results, and you can just start typing to find a file.
 - **If your network storage (NAS) has a recycle bin of its own** that is turned on, such as
   `#recycle` (Synology) or `@Recycle` (QNAP), deleted files go straight there and not into the
   CircleBack bin. Ctrl+Z still brings them back. The NAS empties that bin by its own settings;
-  until then the files take up space. The window shows where it is, with a button to open it.
+  until then the files take up space. Choose **The network drive's own** at the top of the window
+  to see what is in it, hidden folders too, to put it back or to delete it for good. It can hold
+  things that others deleted, so CircleBack never deletes from it by itself.
   To find out whether it is on, CircleBack deletes a small test file on the drive.
-- A NAS can also hide its bin, or keep old files in snapshots. Then space stays used after you
-  empty the CircleBack bin, until the NAS lets go of them.
+- What you delete from the CircleBack bin, a NAS may catch once more: it is then in
+  the NAS's own bin and takes up space until you delete it there too.
+- A NAS can also hide its bin or what is in it, so that its folder looks empty in Windows,
+  or keep old files in snapshots. CircleBack then uses its own bin, so that
+  Ctrl+Z works. After you empty that, space stays used until you empty the bin on the NAS's own
+  web page.
 - **Delete for good by itself** removes files that have been in the bin for 1 to 90 days.
   It is off at first. CircleBack does this while it is running, for the first time 10
   minutes after you change the setting. It is also in **Settings (F1) → General**, where

@@ -106,6 +106,7 @@ impl Op {
             Op::Extract { archive, .. } => trf!("Extracting {}", crate::archive::whole_name(archive)),
             Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
             Op::PutBack { items } => trf!("Putting back {}", n(items.len())),
+            Op::EmptyBin { paths, .. } if paths.first().is_some_and(|p| crate::drivebin::by_storage(p)) => trf!("Deleting {} from the network drive's recycle bin", n(paths.len())),
             Op::EmptyBin { paths, .. } => trf!("Deleting {} from the CircleBack bin", n(paths.len())),
             Op::Eject { roots } => trf!("Ejecting {}", drive_names(roots)),
             Op::Undo(u) => trf!("Undoing: {}", u.label),
@@ -921,10 +922,9 @@ impl<'a> Worker<'a> {
         let mut in_bin = 0;
         // And to the bin of the network storage.
         let mut in_storage = 0;
-        // That bin, where files deleted from ours may have ended up.
-        let mut second_bin: Option<PathBuf> = None;
-        // It can't be seen from here, but may be there.
-        let mut unseen_bin = false;
+        // The network drive where files were deleted for good: it may keep them.
+        let mut kept_on: Option<PathBuf> = None;
+        let from_ours = matches!(op, Op::EmptyBin { .. });
         // What is missing in a new zip, and why.
         let mut left_out: Vec<String> = Vec::new();
         match op {
@@ -999,6 +999,7 @@ impl<'a> Worker<'a> {
             }
             Op::DeletePermanently { paths } => {
                 undoable = false;
+                kept_on = paths.iter().find_map(|p| crate::drivebin::may_be_kept(p));
                 self.update(|p| p.total_items = paths.len() as u64);
                 self.tally = Some(Tally::new(&paths, &[], true));
                 for (k, p) in paths.into_iter().enumerate() {
@@ -1027,8 +1028,7 @@ impl<'a> Worker<'a> {
                 let _quiet = tally::quiet();
                 self.tally = Some(Tally::new(&paths, &sizes, true));
                 self.update(|p| p.total_items = paths.len() as u64);
-                second_bin = paths.first().and_then(|p| crate::drivebin::storage_folder_of(p));
-                unseen_bin = second_bin.is_none() && paths.first().is_some_and(|p| crate::drivebin::on_network(p));
+                kept_on = paths.first().and_then(|p| crate::drivebin::may_be_kept(p));
                 let mut stayed = Vec::new();
                 for (k, p) in paths.iter().enumerate() {
                     if self.checkpoint().is_err() {
@@ -1206,10 +1206,16 @@ impl<'a> Worker<'a> {
                     trf!("Moved to the CircleBack bin: {}", count(in_bin))
                 } else if in_storage > 0 && in_storage == moved {
                     trf!("Moved to the network drive's own recycle bin: {}", count(in_storage))
-                } else if let Some(d) = &second_bin {
-                    trf!("{summary}: done. The network drive may keep them in its own recycle bin ({}): the space is free once that is emptied too", d.display())
-                } else if unseen_bin {
-                    trf!("{summary}: done. If the space isn't free, look for a recycle bin on the network drive's own web page")
+                } else if let Some(root) = &kept_on {
+                    let bin = crate::drivebin::storage_folder(root);
+                    let seen = bin.as_ref().and_then(|b| crate::drivebin::ours_in(b).filter(|_| from_ours).or_else(|| crate::drivebin::seen_in(b)));
+                    match seen.map(|s| (true, s)).or(bin.map(|b| (false, b))) {
+                        Some((true, d)) => {
+                            trf!("{summary}: done. The network drive may keep them in its own recycle bin ({}): the space is free once that is emptied too", d.display())
+                        }
+                        Some((false, d)) => trf!("{summary}: done. The network drive may still keep them in {}, even if that looks empty from here: empty the recycle bin on the drive's own web page", d.display()),
+                        None => trf!("{summary}: done. If the space isn't free, look for a recycle bin on the network drive's own web page"),
+                    }
                 } else if in_bin > 0 {
                     trf!("{summary}: done. In the CircleBack bin: {}", count(in_bin))
                 } else {

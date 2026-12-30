@@ -6,6 +6,11 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.72
+- New view of your NAS's own recycle bin: the CircleBack bin window also shows what your network drive keeps in its own recycle bin, hidden folders too, with sizes: choose The network drive's own at the top. You can put things back or delete them for good there, which frees the space. Nothing in it is ever deleted by itself
+- Some network drives have a recycle bin that looks empty from Windows but still holds deleted files. CircleBack now says so in the CircleBack bin window and after deleting for good, and that the space is free once you empty it on the drive's own web page
+- Files only go into a network drive's own recycle bin if CircleBack can see them there afterwards, so that Ctrl+Z can always bring them back
+
 ## 0.17.71
 - Going to a search result with Enter or a double-click no longer closes the search: the file's folder opens in a new tab, and the search stays in the tab beside it, on the same result
 - Search everywhere is kept in a tab in the same way, and its window stays open when Ctrl+Enter opens a file
