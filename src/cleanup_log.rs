@@ -94,6 +94,15 @@ pub fn text(r: &Report, places: &Places, known: &Known) -> String {
         let seen = known.picture(i).map_or("not compared yet".into(), |a| format!("difference {:.1}, at most {:.1} of 255, {}", a.mean, a.spot, if a.same() { "same" } else { "NOT the same" }));
         let _ = writeln!(o, "- {} | stays {} | {seen}", i.path.display(), k.path.display());
     }
+    let _ = writeln!(o, "\nEDITS (XMP) WITHOUT THEIR PHOTO");
+    let _ = writeln!(o, "Found: {}, of which the same edits are next to the photo already: {}", t.sidecars, t.sidecars_same);
+    let _ = writeln!(o, "The photo is the one with the same name, time and camera, in any folder.");
+    let lone = || r.group(Kind::Sidecars).into_iter().flat_map(|g| &g.items);
+    let _ = writeln!(o, "Photo found, nothing next to it: {}, photo has other edits: {}, no photo found: {}", lone().filter(|i| i.keep.is_some() && !i.clash).count(), lone().filter(|i| i.clash).count(), lone().filter(|i| i.keep.is_none()).count());
+    for i in lone().take(200) {
+        let to = i.keep.as_ref().map_or("no photo found".into(), |k| k.path.display().to_string());
+        let _ = writeln!(o, "- {}{} | {to}", if i.clash { "OTHER EDITS THERE: " } else { "" }, i.path.display());
+    }
     if !t.left_alone.is_empty() {
         let _ = writeln!(o, "\nLEFT ALONE, because the full comparison found a difference: {}", t.left_alone.len());
         for p in t.left_alone.iter().take(200) {

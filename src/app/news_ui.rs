@@ -132,6 +132,15 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
+            since: "0.17.74",
+            icon: Glyph::Picture,
+            title: tr!("Edits back to their photos"),
+            why: tr!("Finds XMP files that were left behind when their photo was removed or moved, and puts them next to the photo. Edits that are there already are never written over."),
+            steps: vec![Step { spot: Spot::Cleanup, say: tr!("Click Clean up, scan the drives with your photos and open Edits without their photo."), go: Some(Action::Cleanup(None)) }],
+            menu: None,
+            key: Some(keymap::Command::Cleanup),
+        },
+        Tip {
             since: "0.17.72",
             icon: Glyph::Delete,
             title: tr!("Your NAS's own recycle bin"),

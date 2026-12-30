@@ -45,12 +45,14 @@ pub enum Kind {
     Installers,
     Leftovers,
     RawJpg,
+    /// Edits (XMP) whose photo is in another folder.
+    Sidecars,
     Screenshots,
     Empty,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Trash,
         Kind::Temp,
         Kind::Thumbs,
@@ -60,6 +62,7 @@ impl Kind {
         Kind::Installers,
         Kind::Leftovers,
         Kind::RawJpg,
+        Kind::Sidecars,
         Kind::Screenshots,
         Kind::Empty,
     ];
@@ -87,6 +90,7 @@ impl Kind {
             Kind::Installers => tr!("Installers"),
             Kind::Leftovers => tr!("Unfinished downloads"),
             Kind::RawJpg => tr!("JPGs of raw photos"),
+            Kind::Sidecars => tr!("Edits without their photo (XMP)"),
             Kind::Screenshots => tr!("Old screenshots"),
             Kind::Empty => tr!("Empty folders"),
         }
@@ -103,6 +107,7 @@ impl Kind {
             Kind::Installers => tr!("Setup files and packages, usually not needed after installing"),
             Kind::Leftovers => tr!("Parts of downloads and temporary files, older than a week"),
             Kind::RawJpg => tr!("The same shot is there as a raw file. The pictures are compared before a JPG is removed."),
+            Kind::Sidecars => tr!("XMP files whose photo is in another folder. They move next to it. Nothing is deleted."),
             Kind::Screenshots => tr!("Screenshots and screen recordings older than 30 days"),
             Kind::Empty => tr!("Folders with nothing in them, at any depth"),
         }
@@ -133,6 +138,18 @@ pub struct Item {
     pub managed: bool,
     /// Its id in the Recycle Bin.
     pub trash_id: Option<OsString>,
+    /// The photo that stays has other edits (XMP) than this one, or, for edits
+    /// without their photo, there are others next to it.
+    pub clash: bool,
+    /// The user knows that, and chose.
+    pub decided: bool,
+}
+
+impl Item {
+    /// Whether it can be ticked, by itself or together with many others.
+    pub fn can_go(&self, kind: Kind, many: bool) -> bool {
+        kind != Kind::Sidecars || self.keep.is_some() && !(many && self.clash)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +202,12 @@ pub struct Trace {
     pub jpgs: usize,
     pub jpg_names: usize,
     pub jpg_shots: usize,
+    /// Edits (XMP) without their photo, and those of them that are the same as
+    /// what lies next to it.
+    pub sidecars: usize,
+    pub sidecars_same: usize,
+    /// When edits that differ were changed, by the path of the photo.
+    pub edits: HashMap<PathBuf, SystemTime>,
     /// Not removed, because the full comparison found a difference.
     pub left_alone: Vec<PathBuf>,
     /// What is known about the files listed as copies, and those that stay.
@@ -270,6 +293,7 @@ impl Report {
         for i in &mut g.items {
             if let Some(new) = i.keep.as_ref().and_then(|k| change.get(&k.path)) {
                 i.keep = Some(new.clone());
+                i.decided = false;
             }
         }
     }
@@ -289,9 +313,13 @@ impl Report {
                 to.entry(k.path.clone()).or_insert_with(|| Kept { path: i.path.clone(), raw: None, modified: i.modified });
             }
         }
+        // Choosing one photo, and knowing that their edits differ, decides about
+        // those too. Choosing a folder for many does not.
+        let clash: HashSet<PathBuf> = g.items.iter().filter(|i| i.clash).filter_map(|i| i.keep.as_ref()).map(|k| k.path.clone()).collect();
         for i in &mut g.items {
             let Some(old) = i.keep.clone() else { continue };
             let Some(new) = to.get(&old.path) else { continue };
+            i.decided = paths.len() == 1 && clash.contains(&old.path);
             if i.path == new.path {
                 i.name = file_name(&old.path);
                 (i.path, i.modified) = (old.path, old.modified);
@@ -308,7 +336,9 @@ impl Report {
         let Some(g) = self.group_mut(Kind::Duplicates) else { return };
         let Some(new) = g.items.iter().find(|i| i.path == path).map(|i| Kept { path: i.path.clone(), raw: None, modified: i.modified }) else { return };
         let Some(old) = g.items.iter().find(|i| i.path == path).and_then(|i| i.keep.clone()) else { return };
+        let clash = g.items.iter().any(|i| i.clash && i.keep.as_ref() == Some(&old));
         for i in g.items.iter_mut().filter(|i| i.keep.as_ref() == Some(&old)) {
+            i.decided = clash;
             if i.path == path {
                 i.path = old.path.clone();
                 i.name = file_name(&old.path);
@@ -540,6 +570,16 @@ enum Photo {
     No,
     Raw,
     Jpg,
+    /// Edits (XMP) whose photo is not in the same folder.
+    Edits,
+    /// Perhaps such: there is a JPG of that name.
+    EditsMaybe,
+}
+
+impl Photo {
+    fn edits(self) -> bool {
+        matches!(self, Photo::Edits | Photo::EditsMaybe)
+    }
 }
 
 #[derive(Default)]
@@ -624,7 +664,7 @@ const PROGRAM_DIRS: [&str; 9] =
 const PROJECT_MARKS: [&str; 6] = [".git", ".svn", ".hg", "cargo.toml", "package.json", "cmakelists.txt"];
 /// Folders that are one document to their program (photo libraries, catalogs).
 const BUNDLES: [&str; 8] = ["lrdata", "lrlibrary", "photoslibrary", "app", "sparsebundle", "fcpbundle", "cocatalog", "cosessiondb"];
-const RAW: [&str; 14] = ["dng", "raf", "cr2", "cr3", "nef", "arw", "orf", "rw2", "pef", "srw", "x3f", "3fr", "nrw", "raw"];
+pub const RAW: [&str; 14] = ["dng", "raf", "cr2", "cr3", "nef", "arw", "orf", "rw2", "pef", "srw", "x3f", "3fr", "nrw", "raw"];
 const LEFTOVER: [&str; 6] = ["crdownload", "partial", "opdownload", "aria2", "tmp", "temp"];
 /// These also have other uses, and are only leftovers in Downloads.
 const LEFTOVER_DOWNLOADS: [&str; 2] = ["part", "download"];
@@ -924,9 +964,26 @@ impl Walk<'_> {
             let ext = ext_of(&name);
             files.push((e.path(), ext, meta));
         }
+        // Photos by name, to see which edits have none here.
+        let mut beside: HashMap<String, Vec<String>> = HashMap::new();
+        if files.iter().any(|f| f.1 == "xmp") {
+            for name in files.iter().filter(|f| f.1 != "xmp").map(|f| file_name(&f.0)) {
+                let stem = name.rsplit_once('.').map_or(name.as_str(), |x| x.0).to_lowercase();
+                beside.entry(stem).or_default().push(name);
+            }
+        }
         for (path, ext, meta) in files {
             let modified = meta.modified().ok();
             let photo = match ext.as_str() {
+                "xmp" => {
+                    let name = file_name(&path);
+                    let stem = crate::sidecars::named(&name).map(|n| n.stem.to_lowercase()).unwrap_or_default();
+                    match crate::sidecars::alone(&name, beside.get(&stem).into_iter().flatten().map(String::as_str)) {
+                        Some(true) => Photo::Edits,
+                        Some(false) => Photo::No,
+                        None => Photo::EditsMaybe,
+                    }
+                }
                 "jpg" | "jpeg" => Photo::Jpg,
                 e if RAW.contains(&e) => Photo::Raw,
                 _ => Photo::No,
@@ -1055,7 +1112,7 @@ pub fn scan(places: &Places, progress: &Progress, memory: &Memory, now: SystemTi
     report.set(Kind::Leftovers, leftovers);
     report.set(Kind::Installers, installers);
 
-    let pool = |taken: &[bool]| -> Vec<usize> { (0..files.len()).filter(|&k| !taken[k] && !files[k].managed && files[k].size >= DUPE_MIN).collect() };
+    let pool = |taken: &[bool]| -> Vec<usize> { (0..files.len()).filter(|&k| !taken[k] && !files[k].managed && files[k].size >= DUPE_MIN && ext_of(&file_name(&files[k].path)) != "xmp").collect() };
     let photos = Photos::new(&files, &taken);
     // How much there is to read: a bit less in the end, as JPGs of raw photos
     // are not looked at again as copies.
@@ -1063,7 +1120,16 @@ pub fn scan(places: &Places, progress: &Progress, memory: &Memory, now: SystemTi
     for (w, more) in work.iter_mut().zip(per_drive(&files, &same_size(&files, pool(&taken)), places.roots.len(), |f| memory.of(f.now(), |m| m.ends).is_none().into())) {
         *w += more;
     }
+    let edits = Edits::new(&files);
+    for (w, more) in work.iter_mut().zip(per_drive(&files, &edits.list, places.roots.len(), |f| memory.of(f.now(), |m| m.shot.clone()).is_none().into())) {
+        *w += more;
+    }
     progress.begin(Step::Sampling, work);
+    let edits = edits.find(&files, places, progress, memory, &mut report.trace);
+    for (k, _) in &edits {
+        taken[*k] = true;
+    }
+    report.set(Kind::Sidecars, edits.into_iter().map(|(_, i)| i).collect());
     let raw = photos.find(&files, places, progress, memory, &mut report.trace);
     let mut jpgs: Vec<Item> = Vec::new();
     for (k, raw) in raw {
@@ -1126,11 +1192,13 @@ fn file_item(f: &File) -> Item {
         keep: None,
         managed: f.managed,
         trash_id: None,
+        clash: false,
+        decided: false,
     }
 }
 
 fn folder_item(p: &Path, modified: Option<SystemTime>, bytes: u64, ticked: bool) -> Item {
-    Item { name: file_name(p), path: p.to_path_buf(), is_dir: true, bytes, modified, ticked, keep: None, managed: false, trash_id: None }
+    Item { name: file_name(p), path: p.to_path_buf(), is_dir: true, bytes, modified, ticked, keep: None, managed: false, trash_id: None, clash: false, decided: false }
 }
 
 // ----------------------------------------------------------------------
@@ -1361,18 +1429,7 @@ impl Photos {
         trace.raws = files.iter().filter(|f| f.photo == Photo::Raw).count();
         trace.jpgs = files.iter().filter(|f| f.photo == Photo::Jpg).count();
         trace.jpg_names = self.pairs.len();
-        let shots = on_each(files, &self.list, progress.lanes(Step::Sampling), progress, |d| places.sampling_threads(d), |f, lane, _| {
-            if let Some(s) = memory.of(f.now(), |m| m.shot.clone()) {
-                return s;
-            }
-            let s = crate::photos::shot(&f.path);
-            lane.done.fetch_add(1, Ordering::Relaxed);
-            // Nothing in it, or no answer from the drive? The second may be better next time.
-            if s.is_some() || std::fs::File::open(&f.path).is_ok_and(|mut f| f.read_exact(&mut [0]).is_ok()) {
-                memory.note(f.now(), |m| m.shot = Some(s.clone()));
-            }
-            s
-        });
+        let shots = on_each(files, &self.list, progress.lanes(Step::Sampling), progress, |d| places.sampling_threads(d), |f, lane, _| shot_of(f, lane, memory));
         let shots: HashMap<usize, crate::photos::Shot> = self.list.iter().zip(shots).filter_map(|(k, s)| Some((*k, s?))).collect();
         let mut out = Vec::new();
         for (k, raws) in self.pairs {
@@ -1386,6 +1443,135 @@ impl Photos {
         trace.jpg_shots = out.len();
         out
     }
+}
+
+/// Edits (XMP) that lie in a folder without their photo, as happens when the
+/// photo was removed as a copy or moved without them.
+struct Edits {
+    /// Each with the photos that go by its name, wherever they are.
+    pairs: Vec<(usize, Vec<usize>)>,
+    list: Vec<usize>,
+}
+
+impl Edits {
+    fn new(files: &[File]) -> Self {
+        use crate::sidecars::{base, named};
+        /// With so many of one name it says nothing.
+        const MANY: usize = 200;
+        let mut out = Self { pairs: Vec::new(), list: Vec::new() };
+        if !files.iter().any(|f| f.photo.edits()) {
+            return out;
+        }
+        let mut photos: HashMap<String, Vec<usize>> = HashMap::new();
+        for (k, f) in files.iter().enumerate().filter(|(_, f)| matches!(f.photo, Photo::Raw | Photo::Jpg) && !f.managed) {
+            let stem = f.path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            photos.entry(base(&stem).to_owned()).or_default().push(k);
+        }
+        for (k, f) in files.iter().enumerate().filter(|(_, f)| f.photo.edits() && !f.managed) {
+            let name = file_name(&f.path).to_lowercase();
+            let Some(n) = named(&name) else { continue };
+            let exact = |p: usize| files[p].path.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == n.stem);
+            let mut like = photos.get(base(n.stem)).cloned().unwrap_or_default();
+            if like.len() > MANY {
+                like.retain(|&p| exact(p));
+            }
+            out.list.push(k);
+            out.list.extend(&like);
+            out.pairs.push((k, like));
+        }
+        out.list.sort_unstable();
+        out.list.dedup();
+        out
+    }
+
+    fn find(self, files: &[File], places: &Places, progress: &Progress, memory: &Memory, trace: &mut Trace) -> Vec<(usize, Item)> {
+        use crate::sidecars::{There, about, beside, there};
+        let lanes = progress.lanes(Step::Sampling);
+        let workers = |d: usize| places.sampling_threads(d);
+        let photos: Vec<usize> = self.list.iter().copied().filter(|&k| !files[k].photo.edits()).collect();
+        let shots = on_each(files, &photos, lanes, progress, workers, |f, lane, _| shot_of(f, lane, memory));
+        let shots: HashMap<usize, crate::photos::Shot> = photos.iter().zip(shots).filter_map(|(k, s)| Some((*k, s?))).collect();
+        let photo_of: HashMap<usize, Vec<usize>> = self.pairs.into_iter().collect();
+        let edits: Vec<usize> = self.list.into_iter().filter(|&k| files[k].photo.edits()).collect();
+        // Which photo, and what lies next to it already.
+        enum Is {
+            /// Next to its photo after all.
+            Home,
+            Lost,
+            Of(usize, PathBuf, There),
+        }
+        let place: HashMap<&Path, usize> = edits.iter().map(|&k| (files[k].path.as_path(), k)).collect();
+        let found = on_each(files, &edits, lanes, progress, workers, |f, lane, _| {
+            lane.done.fetch_add(1, Ordering::Relaxed);
+            let k = place[f.path.as_path()];
+            let a = about(&f.path);
+            let raw = a.as_ref().and_then(|a| a.ext.as_deref()).is_some_and(|e| RAW.contains(&e));
+            if f.photo == Photo::EditsMaybe && !raw {
+                return Some(Is::Home);
+            }
+            let Some(a) = a else { return Some(Is::Lost) };
+            let of = photo_of[&k].iter().copied().filter(|p| shots.get(p).is_some_and(|s| a.is_of(s, &ext_of(&file_name(&files[*p].path)))));
+            let Some(p) = of.min_by(|a, b| stays_first(&files[*a], places).cmp(&stays_first(&files[*b], places))) else { return Some(Is::Lost) };
+            let to = beside(&file_name(&f.path), &files[p].path)?;
+            // No answer from the drive: better listed as lost than moved blindly.
+            Some(there(&f.path, &to).map_or(Is::Lost, |t| Is::Of(p, to, t)))
+        });
+        let mut out: Vec<(usize, Item)> = Vec::new();
+        let mut by_place: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        for (&k, is) in edits.iter().zip(found) {
+            let mut i = file_item(&files[k]);
+            match is {
+                None | Some(Is::Home) => continue,
+                Some(Is::Lost) => {}
+                Some(Is::Of(_, _, There::Same)) => {
+                    trace.sidecars += 1;
+                    trace.sidecars_same += 1;
+                    continue;
+                }
+                Some(Is::Of(p, to, t)) => {
+                    let p = &files[p];
+                    i.keep = Some(Kept { path: p.path.clone(), raw: None, modified: p.modified });
+                    i.ticked = t == There::Nothing;
+                    if let There::Others(changed) = t {
+                        i.clash = true;
+                        trace.edits.extend(changed.map(|c| (p.path.clone(), c)));
+                    }
+                    by_place.entry(to).or_default().push(out.len());
+                }
+            }
+            trace.sidecars += 1;
+            out.push((k, i));
+        }
+        // Several for one photo, from several copies of it: the last edits go
+        // there, and the others are for the user to look at.
+        for mut same in by_place.into_values().filter(|s| s.len() > 1) {
+            same.sort_by_key(|&n| (std::cmp::Reverse(out[n].1.modified), n));
+            for &n in &same[1..] {
+                (out[n].1.clash, out[n].1.ticked) = (true, false);
+            }
+            let first = &out[same[0]].1;
+            if let (false, Some(p), Some(t)) = (first.clash, first.keep.clone(), first.modified) {
+                trace.edits.insert(p.path, t);
+            }
+        }
+        // What can move first, then what clashes, then what has no photo.
+        out.sort_by_key(|(k, i)| (i.keep.is_none(), i.clash, *k));
+        out
+    }
+}
+
+/// What the camera noted in a photo, remembered from earlier or read.
+fn shot_of(f: &File, lane: &Lane, memory: &Memory) -> Option<crate::photos::Shot> {
+    if let Some(s) = memory.of(f.now(), |m| m.shot.clone()) {
+        return s;
+    }
+    let s = crate::photos::shot(&f.path);
+    lane.done.fetch_add(1, Ordering::Relaxed);
+    // Nothing in it, or no answer from the drive? The second may be better next time.
+    if s.is_some() || std::fs::File::open(&f.path).is_ok_and(|mut f| f.read_exact(&mut [0]).is_ok()) {
+        memory.note(f.now(), |m| m.shot = Some(s.clone()));
+    }
+    s
 }
 
 /// Extra copies among `pool` (indexes into `files`): the same size, then the
@@ -1592,6 +1778,8 @@ pub fn trash_items(places: &Places) -> Vec<Item> {
                 keep: None,
                 managed: false,
                 trash_id: Some(t.id),
+                clash: false,
+                decided: false,
                 path,
             })
         })
@@ -1695,6 +1883,11 @@ pub struct Checked {
     /// No copies, but the file that stays itself, reached by another path (or
     /// that could not be ruled out).
     pub same_file: HashSet<PathBuf>,
+    /// Copies with other edits (XMP) than the photo that stays: left where they
+    /// are, with when the edits of both were changed.
+    pub clash: HashMap<PathBuf, [Option<SystemTime>; 2]>,
+    /// Edits that are safe next to the photo that stays, and go with the copy.
+    pub along: Vec<PathBuf>,
     /// Stopped before the end: then nothing is `fine`.
     pub stopped: bool,
 }
@@ -1811,7 +2004,32 @@ pub fn still_true(items: Vec<Item>, places: &Places, progress: &Progress, known:
             out.fine.push(i);
         }
     }
-    out.changed = count - out.fine.len() - out.differ.len() - out.same_file.len();
+    // Of several copies with edits the last ones come first.
+    let mut folders = crate::sidecars::Folders::default();
+    let mut order: Vec<(Option<SystemTime>, Item)> = std::mem::take(&mut out.fine)
+        .into_iter()
+        .map(|i| {
+            let edited = i.keep.as_ref().and_then(|_| folders.of(&i.path).ok()).into_iter().flatten().filter_map(|(s, _)| s.metadata().ok()?.modified().ok()).max();
+            (edited, i)
+        })
+        .collect();
+    order.sort_by_key(|x| std::cmp::Reverse(x.0));
+    for (_, i) in order {
+        let Some(k) = &i.keep else {
+            out.fine.push(i);
+            continue;
+        };
+        match folders.bring(&i.path, &k.path, i.decided, k.raw.is_none()) {
+            Ok(crate::sidecars::Fate::Goes(with)) => {
+                out.along.extend(with);
+                out.fine.push(i);
+            }
+            Ok(crate::sidecars::Fate::Clash(a, b)) => _ = out.clash.insert(i.path, [a, b]),
+            // Counts as changed: without a look at its edits it stays.
+            Err(e) => crate::crash::log(&format!("edits of {}: {e}", i.path.display())),
+        }
+    }
+    out.changed = count - out.fine.len() - out.differ.len() - out.same_file.len() - out.clash.len();
     out
 }
 
@@ -1926,6 +2144,91 @@ mod tests {
         let pr = Progress::default();
         assert_eq!(still_true(items, &t.places(), &pr, &known).fine.len(), 2);
         assert!(pr.stages[2].get().unwrap().lanes.iter().all(|l| l.done.load(Ordering::Relaxed) == 0));
+    }
+
+    /// A raw photo taken at `second`, large enough to be looked at for copies.
+    fn raw(t: &Tree, p: &str, second: u32) -> PathBuf {
+        use crate::photos::tests::{jpg, picture, raf};
+        let p = t.file(p, 0, 0);
+        let i = picture(60, 40);
+        fs::write(&p, raf(&jpg(&i, 80, &format!("2026:08:26 10:00:{second:02}"), "X-T5"), BIG)).unwrap();
+        p
+    }
+
+    fn xmp(t: &Tree, p: &str, second: u32, edits: &str, days: u32) -> PathBuf {
+        let p = t.file(p, 0, 0);
+        fs::write(&p, format!(r#"<x tiff:Model="X-T5" exif:DateTimeOriginal="2026-08-26T10:00:{second:02}" crs:RawFileName="1.RAF" crs:Exposure2012="{edits}"/>"#)).unwrap();
+        fs::File::options().write(true).open(&p).unwrap().set_modified(SystemTime::now() - DAY * days).unwrap();
+        p
+    }
+
+    #[test]
+    fn edits_left_behind_find_their_photo() {
+        let t = Tree::new("lone");
+        let photo = raw(&t, "foto/2026/1.RAF", 1);
+        // Another shot of the same name.
+        let other = raw(&t, "foto/2025/1.RAF", 2);
+        let old = xmp(&t, "foto/new/1.xmp", 1, "+1", 9);
+        let last = xmp(&t, "foto/pick/1.xmp", 1, "+2", 1);
+        // Another program's name for it, and the photo beside it is only a JPG.
+        t.file("foto/jpgs/1.jpg", 5, 100);
+        let raws = xmp(&t, "foto/jpgs/1.xmp", 2, "+3", 1);
+        let nobody = xmp(&t, "foto/new/2.xmp", 1, "+1", 1);
+        let late = xmp(&t, "foto/late/1.xmp", 7, "+1", 1);
+        // At home.
+        xmp(&t, "foto/2025/1.xmp", 2, "0", 1);
+        let r = run(&t.places(), 0);
+        let of = |p: &PathBuf| r.group(Kind::Sidecars).unwrap().items.iter().find(|i| i.path == *p).unwrap_or_else(|| panic!("{p:?}")).clone();
+        assert_eq!(paths(&r, Kind::Sidecars).len(), 5);
+        let to = |p| of(p).keep.map(|k| k.path);
+        assert_eq!((to(&old), to(&last), to(&raws)), (Some(photo.clone()), Some(photo.clone()), Some(other.clone())));
+        assert_eq!((to(&nobody), to(&late)), (None, None));
+        // The last edits are ticked. The older ones, and those for a photo that has some, are not.
+        assert_eq!((of(&last).ticked, of(&last).clash), (true, false));
+        assert_eq!((of(&old).ticked, of(&old).clash), (false, true));
+        assert_eq!((of(&raws).ticked, of(&raws).clash), (false, true));
+        assert!(!of(&nobody).can_go(Kind::Sidecars, false) && !of(&old).can_go(Kind::Sidecars, true) && of(&old).can_go(Kind::Sidecars, false));
+        // Once they are there, they are not listed again.
+        fs::copy(&last, t.at("foto/2026/1.xmp")).unwrap();
+        let r = run(&t.places(), 0);
+        assert_eq!((r.trace.sidecars_same, paths(&r, Kind::Sidecars).len()), (1, 4));
+    }
+
+    #[test]
+    fn copies_go_with_their_edits() {
+        let t = Tree::new("edits");
+        let keep = raw(&t, "foto/2026/1.RAF", 1);
+        let copy = raw(&t, "foto/new/1.RAF", 1);
+        let more = raw(&t, "foto/pick/1.RAF", 1);
+        fs::File::options().write(true).open(&keep).unwrap().set_modified(SystemTime::now() - DAY).unwrap();
+        let side = xmp(&t, "foto/new/1.xmp", 1, "+1", 3);
+        let last = xmp(&t, "foto/pick/1.xmp", 1, "+2", 1);
+        let mut r = run(&t.places(), 0);
+        let items = |r: &Report| r.group(Kind::Duplicates).unwrap().items.clone();
+        let find = |v: &[Item], p: &Path| v.iter().find(|i| i.path == *p).cloned().unwrap();
+        let k = find(&items(&r), &copy).keep.unwrap().path;
+        if k != keep {
+            r.keep_instead(&keep);
+        }
+        let look = |v: Vec<Item>| still_true(v, &t.places(), &Progress::default(), &Known::default());
+        let c = look(items(&r));
+        // The last edits are now with the photo that stays; the copy with others stays too.
+        assert_eq!(c.fine.iter().map(|i| &i.path).collect::<Vec<_>>(), [&more]);
+        assert_eq!((c.along.clone(), c.changed), (vec![last.clone()], 0));
+        assert_eq!(c.clash.keys().collect::<Vec<_>>(), [&copy]);
+        assert_eq!(fs::read(t.at("foto/2026/1.xmp")).unwrap(), fs::read(&last).unwrap());
+        assert!(side.exists() && last.exists());
+        // Choosing one without having seen the difference decides nothing, choosing after does.
+        r.stay(&HashSet::from([keep.clone()]));
+        assert!(!find(&items(&r), &copy).decided);
+        r.group_mut(Kind::Duplicates).unwrap().items.iter_mut().filter(|i| i.path == copy).for_each(|i| i.clash = true);
+        r.stay(&HashSet::from([keep.clone(), t.at("foto/2026/9.RAF")]));
+        assert!(!find(&items(&r), &copy).decided);
+        r.stay(&HashSet::from([keep.clone()]));
+        assert!(find(&items(&r), &copy).decided);
+        let c = look(vec![find(&items(&r), &copy)]);
+        assert_eq!((c.fine.len(), c.along, c.clash.len()), (1, vec![side], 0));
+        assert_eq!(fs::read(t.at("foto/2026/1.xmp")).unwrap(), fs::read(&last).unwrap());
     }
 
     #[test]
