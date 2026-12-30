@@ -977,8 +977,10 @@ impl Walk<'_> {
             let photo = match ext.as_str() {
                 "xmp" => {
                     let name = file_name(&path);
-                    let stem = crate::sidecars::named(&name).map(|n| n.stem.to_lowercase()).unwrap_or_default();
-                    match crate::sidecars::alone(&name, beside.get(&stem).into_iter().flatten().map(String::as_str)) {
+                    let n = crate::sidecars::named(&name);
+                    let stems = n.iter().flat_map(|n| [Some(n.stem), crate::sidecars::version(n).map(|v| v.0)]).flatten();
+                    let like = stems.filter_map(|s| beside.get(&s.to_lowercase())).flatten();
+                    match crate::sidecars::alone(&name, like.map(String::as_str)) {
                         Some(true) => Photo::Edits,
                         Some(false) => Photo::No,
                         None => Photo::EditsMaybe,
@@ -1455,7 +1457,7 @@ struct Edits {
 
 impl Edits {
     fn new(files: &[File]) -> Self {
-        use crate::sidecars::{base, named};
+        use crate::sidecars::{base, named, version};
         /// With so many of one name it says nothing.
         const MANY: usize = 200;
         let mut out = Self { pairs: Vec::new(), list: Vec::new() };
@@ -1470,8 +1472,9 @@ impl Edits {
         for (k, f) in files.iter().enumerate().filter(|(_, f)| f.photo.edits() && !f.managed) {
             let name = file_name(&f.path).to_lowercase();
             let Some(n) = named(&name) else { continue };
-            let exact = |p: usize| files[p].path.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == n.stem);
-            let mut like = photos.get(base(n.stem)).cloned().unwrap_or_default();
+            let stems: Vec<&str> = [Some(n.stem), version(&n).map(|v| v.0)].into_iter().flatten().collect();
+            let exact = |p: usize| files[p].path.file_stem().is_some_and(|s| stems.contains(&s.to_string_lossy().to_lowercase().as_str()));
+            let mut like: Vec<usize> = stems.iter().filter_map(|s| photos.get(base(s))).flatten().copied().collect();
             if like.len() > MANY {
                 like.retain(|&p| exact(p));
             }
@@ -1485,7 +1488,7 @@ impl Edits {
     }
 
     fn find(self, files: &[File], places: &Places, progress: &Progress, memory: &Memory, trace: &mut Trace) -> Vec<(usize, Item)> {
-        use crate::sidecars::{There, about, beside, there};
+        use crate::sidecars::{There, about, base, beside, there};
         let lanes = progress.lanes(Step::Sampling);
         let workers = |d: usize| places.sampling_threads(d);
         let photos: Vec<usize> = self.list.iter().copied().filter(|&k| !files[k].photo.edits()).collect();
@@ -1498,7 +1501,8 @@ impl Edits {
             /// Next to its photo after all.
             Home,
             Lost,
-            Of(usize, PathBuf, There),
+            /// Also when the edits were made, if there are any.
+            Of(usize, PathBuf, There, Option<SystemTime>),
         }
         let place: HashMap<&Path, usize> = edits.iter().map(|&k| (files[k].path.as_path(), k)).collect();
         let found = on_each(files, &edits, lanes, progress, workers, |f, lane, _| {
@@ -1511,49 +1515,59 @@ impl Edits {
             }
             let Some(a) = a else { return Some(Is::Lost) };
             let of = photo_of[&k].iter().copied().filter(|p| shots.get(p).is_some_and(|s| a.is_of(s, &ext_of(&file_name(&files[*p].path)))));
-            let Some(p) = of.min_by(|a, b| stays_first(&files[*a], places).cmp(&stays_first(&files[*b], places))) else { return Some(Is::Lost) };
+            // "1_01.RAF.xmp" can be of 1.RAF or of 1_01.RAF: the name in it says so.
+            let noted = a.photo.as_deref().map(|n| base(n).to_lowercase());
+            let other = |p: usize| noted.as_ref().is_some_and(|n| files[p].path.file_stem().is_none_or(|s| base(&s.to_string_lossy()).to_lowercase() != *n));
+            let Some(p) = of.min_by(|a, b| (other(*a), stays_first(&files[*a], places)).cmp(&(other(*b), stays_first(&files[*b], places)))) else { return Some(Is::Lost) };
             let to = beside(&file_name(&f.path), &files[p].path)?;
             // No answer from the drive: better listed as lost than moved blindly.
-            Some(there(&f.path, &to).map_or(Is::Lost, |t| Is::Of(p, to, t)))
+            let when = if a.plain { None } else { a.edited.or(f.modified) };
+            Some(there(&f.path, &to).map_or(Is::Lost, |t| Is::Of(p, to, t, when)))
         });
         let mut out: Vec<(usize, Item)> = Vec::new();
-        let mut by_place: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        let mut by_place: HashMap<PathBuf, Vec<(Option<SystemTime>, usize)>> = HashMap::new();
         for (&k, is) in edits.iter().zip(found) {
             let mut i = file_item(&files[k]);
             match is {
                 None | Some(Is::Home) => continue,
                 Some(Is::Lost) => {}
-                Some(Is::Of(_, _, There::Same)) => {
+                Some(Is::Of(_, _, There::Same, _)) => {
                     trace.sidecars += 1;
                     trace.sidecars_same += 1;
                     continue;
                 }
-                Some(Is::Of(p, to, t)) => {
+                Some(Is::Of(p, to, t, when)) => {
                     let p = &files[p];
                     i.keep = Some(Kept { path: p.path.clone(), raw: None, modified: p.modified });
-                    i.ticked = t == There::Nothing;
+                    i.ticked = matches!(t, There::Nothing | There::Plain);
                     if let There::Others(changed) = t {
                         i.clash = true;
                         trace.edits.extend(changed.map(|c| (p.path.clone(), c)));
                     }
-                    by_place.entry(to).or_default().push(out.len());
+                    by_place.entry(to).or_default().push((when, out.len()));
                 }
             }
             trace.sidecars += 1;
             out.push((k, i));
         }
         // Several for one photo, from several copies of it: the last edits go
-        // there, and the others are for the user to look at.
+        // there, and the others are for the user to look at. Those without any
+        // edits are not needed then.
+        let mut idle: HashSet<usize> = HashSet::new();
         for mut same in by_place.into_values().filter(|s| s.len() > 1) {
-            same.sort_by_key(|&n| (std::cmp::Reverse(out[n].1.modified), n));
-            for &n in &same[1..] {
+            same.sort_by_key(|&(when, n)| (std::cmp::Reverse(when), n));
+            idle.extend(same[1..].iter().filter(|x| x.0.is_none()).map(|x| x.1));
+            for &(_, n) in &same[1..] {
                 (out[n].1.clash, out[n].1.ticked) = (true, false);
             }
-            let first = &out[same[0]].1;
-            if let (false, Some(p), Some(t)) = (first.clash, first.keep.clone(), first.modified) {
+            let first = &out[same[0].1].1;
+            if let (false, Some(p), Some(t)) = (first.clash, first.keep.clone(), same[0].0) {
                 trace.edits.insert(p.path, t);
             }
         }
+        trace.sidecars_same += idle.len();
+        let mut at = 0..;
+        out.retain(|_| !idle.contains(&at.next().unwrap()));
         // What can move first, then what clashes, then what has no photo.
         out.sort_by_key(|(k, i)| (i.keep.is_none(), i.clash, *k));
         out
@@ -2009,7 +2023,7 @@ pub fn still_true(items: Vec<Item>, places: &Places, progress: &Progress, known:
     let mut order: Vec<(Option<SystemTime>, Item)> = std::mem::take(&mut out.fine)
         .into_iter()
         .map(|i| {
-            let edited = i.keep.as_ref().and_then(|_| folders.of(&i.path).ok()).into_iter().flatten().filter_map(|(s, _)| s.metadata().ok()?.modified().ok()).max();
+            let edited = i.keep.as_ref().and_then(|_| folders.of(&i.path).ok()).into_iter().flatten().filter_map(|(s, _)| crate::sidecars::changed(&s)).max();
             (edited, i)
         })
         .collect();
@@ -2192,6 +2206,39 @@ mod tests {
         fs::copy(&last, t.at("foto/2026/1.xmp")).unwrap();
         let r = run(&t.places(), 0);
         assert_eq!((r.trace.sidecars_same, paths(&r, Kind::Sidecars).len()), (1, 4));
+    }
+
+    #[test]
+    fn darktable_edits_find_their_photo() {
+        let t = Tree::new("lone-dt");
+        let photo = raw(&t, "foto/2026/1.RAF", 1);
+        // Another photo has the name of a version, and the same time.
+        let named_so = raw(&t, "foto/2026/1_02.RAF", 1);
+        let put = |p: &str, of: &str, now: &str| {
+            let p = t.file(p, 0, 0);
+            fs::write(
+                &p,
+                format!(r#"<x exif:DateTimeOriginal="2026:08:26 10:00:01.000" xmpMM:DerivedFrom="{of}" darktable:change_timestamp="63934261544231016" darktable:history_basic_hash="0" darktable:history_current_hash="{now}"/>"#),
+            )
+            .unwrap();
+            p
+        };
+        let edits = put("foto/new/1.RAF.xmp", "1.RAF", "a");
+        let second = put("foto/new/1_01.RAF.xmp", "1.RAF", "b");
+        let theirs = put("foto/new/1_02.RAF.xmp", "1_02.RAF", "c");
+        // Without edits: neither in the way nor worth a line.
+        put("foto/2026/1.RAF.xmp", "1.RAF", "0");
+        put("foto/pick/1.RAF.xmp", "1.RAF", "0");
+        put("foto/pick/1_01.RAF.xmp", "1.RAF", "0");
+        let r = run(&t.places(), 0);
+        let g = r.group(Kind::Sidecars).unwrap();
+        let mut got: Vec<_> = g.items.iter().map(|i| (i.path.clone(), i.keep.clone().unwrap().path, i.ticked, i.clash)).collect();
+        got.sort();
+        assert_eq!(got, [(edits, photo.clone(), true, false), (second.clone(), photo, true, false), (theirs, named_so, true, false)]);
+        assert_eq!(r.trace.sidecars_same, 2);
+        // Next to its photo a version is at home.
+        fs::copy(&second, t.at("foto/2026/1_01.RAF.xmp")).unwrap();
+        assert!(!paths(&run(&t.places(), 0), Kind::Sidecars).contains(&t.at("foto/2026/1_01.RAF.xmp")));
     }
 
     #[test]

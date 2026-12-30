@@ -310,7 +310,15 @@ photos** puts the XMP file next to it; **Ctrl+Z** moves it back. If the photo al
 edits, the line says so and is not ticked, not even with **Select all**. Tick it yourself to use
 these edits: the others then go to the Recycle Bin. If no photo is found, the file stays where it is.
 
-When you remove duplicates or JPGs, Clean up looks for such files too (`.xmp`, `.dop`, `.pp3`).
+darktable writes an XMP file for every photo, also for those you never edited. Clean up can tell:
+a file without edits, stars, labels, tags or texts doesn't count as other edits and goes to the
+Recycle Bin when edited ones take its place. Further versions of a photo (`DSCF1_01.RAF.xmp`) and
+darktable's masks (`.dtdata`) come along. Close darktable before you move XMP files. Afterwards
+turn on **look for updated XMP files on startup** (preferences > storage) in darktable and start
+it again: in the list that opens choose **select all**, then **keep the XMP edit**. To see further
+versions, import the folder again.
+
+When you remove duplicates or JPGs, Clean up looks for such files too (`.xmp`, `.dop`, `.pp3`, `.dtdata`).
 Edits that only the removed copy has are copied next to the photo that stays. If both have
 edits and they differ, the copy is left alone and marked **Edits (XMP) differ**: click the one
 to keep, then remove the other, which goes to the Recycle Bin together with its edits.

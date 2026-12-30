@@ -1,5 +1,6 @@
 //! Files that hold the edits of a photo and lie next to it under its name
 //! ("DSCF1.xmp" or "DSCF1.RAF.xmp"): Lightroom, darktable, DxO, RawTherapee.
+//! darktable keeps several versions of a photo, as "DSCF1_01.RAF.xmp".
 //! Without them the edits are lost to the program, so they stay with their photo.
 
 use crate::cleanup::RAW;
@@ -9,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const EXT: [&str; 3] = ["xmp", "dop", "pp3"];
+const EXT: [&str; 4] = ["xmp", "dop", "pp3", "dtdata"];
 /// Photos and videos that programs keep such files for, besides raw photos.
 const PICTURES: [&str; 13] = ["jpg", "jpeg", "tif", "tiff", "heic", "heif", "png", "psd", "webp", "avif", "jxl", "mp4", "mov"];
 /// More than this is no such file.
@@ -49,12 +50,27 @@ fn same(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
 
+/// The photo's name and the number of the version in "DSCF1_01" of
+/// "DSCF1_01.RAF.xmp". A photo can also be called that itself.
+pub fn version<'a>(n: &Named<'a>) -> Option<(&'a str, &'a str)> {
+    n.photo_ext?;
+    let at = n.stem.rfind('_').filter(|&k| k > 0)?;
+    let (stem, v) = n.stem.split_at(at);
+    ((3..=5).contains(&v.len()) && v[1..].bytes().all(|b| b.is_ascii_digit())).then_some((stem, v))
+}
+
 /// Where the file called `side` goes when its photo is `photo`.
 pub fn beside(side: &str, photo: &Path) -> Option<PathBuf> {
     let n = named(side)?;
-    let name = photo.file_name()?.to_str()?;
-    let base = if n.photo_ext.is_some() { name } else { cut(name)?.0 };
-    Some(photo.with_file_name(format!("{base}.{}", n.ext)))
+    let like = |s: &str| photo.file_stem().and_then(|p| p.to_str()).is_some_and(|p| same(base(p), base(s)));
+    let v = version(&n).filter(|v| !like(n.stem) && like(v.0)).map_or("", |v| v.1);
+    placed(&n, v, photo)
+}
+
+fn placed(n: &Named, version: &str, photo: &Path) -> Option<PathBuf> {
+    let (stem, ext) = cut(photo.file_name()?.to_str()?)?;
+    let ext = if n.photo_ext.is_some() { format!(".{ext}") } else { String::new() };
+    Some(photo.with_file_name(format!("{stem}{version}{ext}.{}", n.ext)))
 }
 
 /// Whether nothing in the folder with these `names` is the photo of `side`.
@@ -68,7 +84,7 @@ pub fn alone<'a>(side: &str, names: impl IntoIterator<Item = &'a str>) -> Option
             continue;
         }
         let Some((stem, ext)) = cut(x) else { continue };
-        if !same(stem, n.stem) {
+        if !same(stem, n.stem) && !version(&n).is_some_and(|v| same(stem, v.0)) {
             continue;
         }
         match n.photo_ext {
@@ -81,6 +97,15 @@ pub fn alone<'a>(side: &str, names: impl IntoIterator<Item = &'a str>) -> Option
     if other { None } else { Some(true) }
 }
 
+/// The version that `n` holds the edits of, if its photo is called `stem`.
+/// `photos`: whether there is a photo of a name.
+fn version_of<'a>(n: &Named<'a>, stem: &str, photos: impl Fn(&str) -> bool) -> Option<&'a str> {
+    if same(n.stem, stem) {
+        return Some("");
+    }
+    version(n).filter(|v| same(v.0, stem) && !photos(&format!("{}.{}", n.stem, n.photo_ext.unwrap_or_default()))).map(|v| v.1)
+}
+
 /// Those of `names` that hold the edits of `photo`, which is one of them, and
 /// whether they are only that one's.
 pub fn of<'a>(photo: &str, names: &'a [String]) -> Vec<(&'a str, bool)> {
@@ -89,7 +114,7 @@ pub fn of<'a>(photo: &str, names: &'a [String]) -> Vec<(&'a str, bool)> {
     let raws = names.iter().filter(|x| **x != photo && cut(x).is_some_and(|(s, e)| same(s, stem) && is_raw(e))).count();
     let mut out = Vec::new();
     for x in names {
-        let Some(n) = named(x).filter(|n| same(n.stem, stem)) else { continue };
+        let Some(n) = named(x).filter(|n| version_of(n, stem, |p| names.iter().any(|x| same(x, p))).is_some()) else { continue };
         match n.photo_ext {
             Some(p) if same(p, ext) => out.push((x.as_str(), true)),
             Some(_) => {}
@@ -134,6 +159,12 @@ pub struct About {
     pub shot: Shot,
     /// The extension of the photo, in small letters.
     pub ext: Option<String>,
+    /// The name of the photo without its extension, if that is noted.
+    pub photo: Option<String>,
+    /// Nobody has worked on it yet.
+    pub plain: bool,
+    /// When somebody last did, if that is noted.
+    pub edited: Option<SystemTime>,
 }
 
 impl About {
@@ -196,12 +227,41 @@ fn time(s: &str) -> Option<(String, String)> {
 fn about_text(name: &str, text: &str) -> About {
     let mut a = About::default();
     if let Some((t, f)) = ["exif:DateTimeOriginal", "photoshop:DateCreated", "xmp:CreateDate"].iter().find_map(|k| time(value(text, k)?)) {
-        (a.shot.taken, a.shot.fraction) = (t, f);
+        // darktable writes ".000" when the camera doesn't say.
+        (a.shot.taken, a.shot.fraction) = (t, if f.bytes().all(|b| b == b'0') { String::new() } else { f });
     }
     a.shot.model = value(text, "tiff:Model").unwrap_or_default().to_owned();
-    let inside = ["crs:RawFileName", "xmpMM:DerivedFrom"].iter().find_map(|k| cut(value(text, k)?)).map(|x| x.1).filter(|e| is_raw(e));
-    a.ext = named(name).and_then(|n| n.photo_ext).or(inside).map(str::to_lowercase);
+    let inside = ["crs:RawFileName", "xmpMM:DerivedFrom"].iter().find_map(|k| cut(value(text, k)?)).filter(|x| is_raw(x.1));
+    a.ext = named(name).and_then(|n| n.photo_ext).or(inside.map(|x| x.1)).map(str::to_lowercase);
+    a.photo = inside.map(|x| x.0.replace("&amp;", "&").replace("&apos;", "'"));
+    a.plain = plain(text);
+    a.edited = edited(text);
     a
+}
+
+/// darktable writes an XMP file for every photo, also when nobody has edited it.
+/// It notes a hash of the edits, and which one it is with only what darktable
+/// does by itself. Stars, labels, tags and texts are work too.
+fn plain(text: &str) -> bool {
+    let get = |k| value(text, k);
+    let untouched = match get("darktable:history_current_hash") {
+        Some(now) => [get("darktable:history_basic_hash"), get("darktable:history_auto_hash")].contains(&Some(now)),
+        None => get("darktable:history_end") == Some("0"),
+    };
+    let work = ["<darktable:colorlabels", "<dc:subject", "<dc:title", "<dc:description", "<acdsee:notes"];
+    untouched && matches!(get("xmp:Rating"), None | Some("0" | "1")) && !work.iter().any(|w| text.contains(w))
+}
+
+/// darktable counts microseconds since the year 1.
+fn edited(text: &str) -> Option<SystemTime> {
+    let t = value(text, "darktable:change_timestamp")?.parse::<u64>().ok()?;
+    let since_1970 = t.checked_sub(62_135_596_800_000_000).filter(|t| *t < 1 << 53)?;
+    Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_micros(since_1970))
+}
+
+/// When the edits in `p` were made: the file's own date says when it was put there.
+pub fn changed(p: &Path) -> Option<SystemTime> {
+    about(p).and_then(|a| a.edited).or_else(|| p.metadata().ok()?.modified().ok())
 }
 
 pub fn about(p: &Path) -> Option<About> {
@@ -219,8 +279,10 @@ fn contents(p: &Path) -> io::Result<Vec<u8>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum There {
     Nothing,
-    /// The same edits.
+    /// The same edits, or `side` has none.
     Same,
+    /// A file that holds no edits. It can go to the bin.
+    Plain,
     /// Others, last changed then.
     Others(Option<SystemTime>),
 }
@@ -232,15 +294,31 @@ pub fn there(side: &Path, to: &Path) -> io::Result<There> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(There::Nothing),
         m => m?,
     };
-    let equal = m.is_file() && m.len() == side.metadata()?.len() && contents(side)? == contents(to)?;
-    Ok(if equal { There::Same } else { There::Others(m.modified().ok()) })
+    if !m.is_file() {
+        return Ok(There::Others(m.modified().ok()));
+    }
+    let (new, old) = (contents(side)?, contents(to)?);
+    let none = |x: &[u8]| plain(&String::from_utf8_lossy(x));
+    Ok(if new == old || none(&new) {
+        There::Same
+    } else if none(&old) {
+        There::Plain
+    } else {
+        There::Others(changed(to))
+    })
 }
 
-/// Put a copy of `side` at `to`, where nothing may be, with its date.
+/// Give a file that was put somewhere today's date: darktable, at its start,
+/// only looks at XMP files that are newer than what it has in its library.
+pub fn date_now(p: &Path) -> io::Result<()> {
+    std::fs::File::options().write(true).open(p)?.set_modified(SystemTime::now())
+}
+
+/// Put a copy of `side` at `to`, where nothing may be, with today's date.
 pub fn copy_new(side: &Path, to: &Path) -> io::Result<()> {
-    let (data, modified) = (contents(side)?, side.metadata()?.modified()?);
+    let data = contents(side)?;
     let mut f = std::fs::File::create_new(to)?;
-    let done = io::Write::write_all(&mut f, &data).and_then(|_| f.set_modified(modified)).and_then(|_| f.sync_all());
+    let done = io::Write::write_all(&mut f, &data).and_then(|_| f.sync_all());
     drop(f);
     let done = done.and_then(|_| if contents(to)? == data { Ok(()) } else { Err(io::ErrorKind::InvalidData.into()) });
     if done.is_err() {
@@ -284,15 +362,21 @@ impl Folders {
     pub fn bring(&mut self, copy: &Path, stays: &Path, decided: bool, same_kind: bool) -> io::Result<Fate> {
         let mut free = Vec::new();
         let mut goes = Vec::new();
+        let stem = copy.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         for (side, own) in self.of(copy)? {
-            let changed = side.metadata()?.modified().ok();
+            let changed = changed(&side);
             if !same_kind {
+                if about(&side).is_some_and(|a| a.plain) {
+                    goes.extend(own.then_some(side));
+                    continue;
+                }
                 return Ok(Fate::Clash(changed, None));
             }
             let name = side.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let to = beside(&name, stays).ok_or(io::ErrorKind::InvalidFilename)?;
+            let to = named(&name).and_then(|n| placed(&n, version_of(&n, &stem, |_| false)?, stays)).ok_or(io::ErrorKind::InvalidFilename)?;
             match there(&side, &to)? {
-                There::Nothing => free.push((side.clone(), to)),
+                There::Nothing => free.push((side.clone(), to, false)),
+                There::Plain => free.push((side.clone(), to, true)),
                 There::Others(t) if !decided => return Ok(Fate::Clash(changed, t)),
                 There::Same | There::Others(_) => {}
             }
@@ -301,7 +385,10 @@ impl Folders {
             }
         }
         // Only once nothing speaks against it.
-        for (side, to) in free {
+        for (side, to, plain) in free {
+            if plain {
+                crate::recycle::one_or_kept(&to)?;
+            }
             copy_new(&side, &to)?;
         }
         Ok(Fate::Goes(goes))
@@ -374,11 +461,13 @@ mod tests {
         let bring = |decided, kind| Folders::default().bring(&copy, &stays, decided, kind).unwrap();
         assert_eq!(bring(false, true), Fate::Goes(vec![]));
         let side = put("new/a (1).xmp", "mine");
+        std::fs::File::options().write(true).open(&side).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
         assert!(matches!(bring(false, false), Fate::Clash(..)));
         assert!(!d.join("old/a.xmp").exists());
         assert_eq!(bring(false, true), Fate::Goes(vec![side.clone()]));
         assert_eq!(std::fs::read_to_string(d.join("old/a.xmp")).unwrap(), "mine");
-        assert_eq!(side.metadata().unwrap().modified().unwrap(), d.join("old/a.xmp").metadata().unwrap().modified().unwrap());
+        // darktable passes over files with an old date.
+        assert!(d.join("old/a.xmp").metadata().unwrap().modified().unwrap() > side.metadata().unwrap().modified().unwrap());
         // Once more: they are the same now.
         assert_eq!(bring(false, true), Fate::Goes(vec![side.clone()]));
         let other = put("old/a.xmp", "others");
@@ -388,6 +477,81 @@ mod tests {
         assert_eq!(std::fs::read_to_string(other).unwrap(), "others");
         assert!(copy_new(&copy, &stays).is_err());
         assert_eq!(std::fs::read_to_string(&stays).unwrap(), "photo");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// As darktable 4.6 writes them, without what is of no matter here.
+    fn darktable(hash: &str, more: &str) -> String {
+        format!(
+            r#"<rdf:Description rdf:about=""
+   exif:DateTimeOriginal="2026:08:26 10:00:01.000"
+   xmp:Rating="1"
+   xmpMM:DerivedFrom="DSCF1.RAF"
+   darktable:change_timestamp="63934261544231016"
+   darktable:history_end="5"
+   darktable:history_basic_hash="8921fe8edb66aeacff411f85c52c8f4a"
+   darktable:history_current_hash="{hash}">{more}</rdf:Description>"#
+        )
+    }
+    const BASIC: &str = "8921fe8edb66aeacff411f85c52c8f4a";
+
+    #[test]
+    fn darktable_says_whether_there_are_edits() {
+        assert!(plain(&darktable(BASIC, "")));
+        for t in [darktable("d3b092a3", ""), darktable(BASIC, "<dc:subject>"), darktable(BASIC, "").replace("Rating=\"1\"", "Rating=\"4\""), "<x/>".into(), r#"<x crs:Exposure2012="1"/>"#.into()] {
+            assert!(!plain(&t), "{t}");
+        }
+        assert!(plain(r#"<x darktable:history_end="0"/>"#) && !plain(r#"<x darktable:history_end="4"/>"#));
+        let a = about_text("DSCF1_01.RAF.xmp", &darktable("d3b092a3", ""));
+        assert_eq!((a.shot.fraction.as_str(), a.photo.as_deref(), a.ext.as_deref()), ("", Some("DSCF1"), Some("raf")));
+        assert_eq!(a.edited.unwrap().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs(), 1_798_664_744);
+        assert_eq!(about_text("a.xmp", r#"<x darktable:change_timestamp="-1"/>"#).edited, None);
+        let shot = Shot { taken: "2026:08:26 10:00:01".into(), fraction: "53".into(), ..Shot::default() };
+        assert!(a.is_of(&shot, "RAF"));
+    }
+
+    #[test]
+    fn versions_of_a_photo_are_its_own() {
+        assert_eq!(alone("a_01.raf.xmp", ["a.RAF"]), Some(false));
+        assert_eq!(alone("a_01.raf.xmp", ["a_01.raf"]), Some(false));
+        assert_eq!(alone("a_01.raf.xmp", ["a_02.raf", "a.jpg", "a.raf.xmp"]), Some(true));
+        // Only darktable's kind of name has versions.
+        assert_eq!(alone("a_01.xmp", ["a.raf"]), Some(true));
+        let names: Vec<String> = ["a.raf", "a.raf.xmp", "a_01.raf.xmp", "a_02.raf.xmp", "a_02.raf", "a_1.raf.xmp", "a_01.raf.dtdata"].map(String::from).into();
+        assert_eq!(of("a.raf", &names), [("a.raf.xmp", true), ("a_01.raf.xmp", true), ("a_01.raf.dtdata", true)]);
+        assert_eq!(of("a_02.raf", &names), [("a_02.raf.xmp", true)]);
+        for (side, photo, to) in [("a_01.RAF.xmp", "a.RAF", "a_01.RAF.xmp"), ("a_01.RAF.xmp", "a_01.RAF", "a_01.RAF.xmp"), ("a_01.RAF.xmp", "a (1).RAF", "a (1)_01.RAF.xmp"), ("a.RAF.xmp", "a.RAF", "a.RAF.xmp")] {
+            assert_eq!(beside(side, &Path::new("/x").join(photo)), Some(Path::new("/x").join(to)));
+        }
+    }
+
+    #[test]
+    fn files_without_edits_make_room() {
+        let d = crate::ops::trash_fallback::no_bin_drive("plain");
+        let put = |p: &str, text: &str| {
+            let p = d.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        // The copy's own name looks like a version.
+        let (copy, stays) = (put("new/a_01.raf", "photo"), put("old/a.raf", "photo"));
+        let side = put("new/a_01.raf.xmp", &darktable("mine", ""));
+        let second = put("new/a_01_01.raf.xmp", &darktable("second", ""));
+        let old = put("old/a.raf.xmp", &darktable(BASIC, ""));
+        let bring = |a: &Path, b: &Path| Folders::default().bring(a, b, false, true).unwrap();
+        // One without edits is no reason to stop, and doesn't replace anything.
+        assert_eq!(bring(&stays, &copy), Fate::Goes(vec![old.clone()]));
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), darktable("mine", ""));
+        let Fate::Goes(mut v) = bring(&copy, &stays) else { panic!() };
+        v.sort();
+        assert_eq!(v, [side, second]);
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), darktable("mine", ""));
+        assert_eq!(std::fs::read_to_string(d.join("old/a_01.raf.xmp")).unwrap(), darktable("second", ""));
+        // It is in the bin.
+        assert_eq!(crate::drivebin::list(&d).unwrap().iter().map(|k| k.from.clone().unwrap()).collect::<Vec<_>>(), [old.clone()]);
+        std::fs::write(&old, darktable("others", "")).unwrap();
+        assert!(matches!(bring(&copy, &stays), Fate::Clash(Some(_), Some(_))));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

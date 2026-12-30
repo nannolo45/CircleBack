@@ -1581,7 +1581,8 @@ impl<'a> Worker<'a> {
             Err(e) => Err(e),
         };
         if taken(&i.to)? {
-            if !i.over {
+            // One without edits makes room, others only if the user said so.
+            if !i.over && crate::sidecars::there(&i.from, &i.to)? != crate::sidecars::There::Plain {
                 return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tr!("other edits are already next to the photo")));
             }
             let mut now = None;
@@ -1593,6 +1594,14 @@ impl<'a> Worker<'a> {
         }
         if self.rename_item(&i.from, &i.to)? {
             steps.push(UndoStep::MoveBack { now: i.to.clone(), was: i.from.clone() });
+            if let Err(e) = crate::sidecars::date_now(&i.to) {
+                crate::crash::log(&format!("date of {}: {e}", i.to.display()));
+            }
+            // darktable's masks for these edits.
+            let [from, to] = [&i.from, &i.to].map(|p| p.with_extension("dtdata"));
+            if taken(&from)? && !taken(&to)? && self.rename_item(&from, &to)? {
+                steps.push(UndoStep::MoveBack { now: to, was: from });
+            }
             return Ok(());
         }
         // On another drive: a copy there, and the first one stays where it is.
@@ -3040,7 +3049,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod trash_fallback {
+pub mod trash_fallback {
     use super::*;
 
     /// Through the network name of the drive; skipped where that is off limits.
@@ -3087,7 +3096,7 @@ mod trash_fallback {
     }
 
     /// A folder that stands for a drive without a Recycle Bin.
-    fn no_bin_drive(name: &str) -> PathBuf {
+    pub fn no_bin_drive(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("cb-ops-bin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -3099,20 +3108,25 @@ mod trash_fallback {
     #[test]
     fn edits_move_to_their_photo_and_back() {
         let d = no_bin_drive("reunite");
-        for (p, text) in [("a/1.xmp", "one"), ("a/2.xmp", "two"), ("a/3.xmp", "three"), ("b/2.xmp", "old two"), ("b/3.xmp", "old three")] {
+        for (p, text) in [("a/1.xmp", "one"), ("a/2.xmp", "two"), ("a/3.xmp", "three"), ("b/2.xmp", "old two"), ("b/3.xmp", "old three"), ("a/4.raf.xmp", "four"), ("a/4.raf.dtdata", "masks"), ("b/4.raf.xmp", r#"<x darktable:history_end="0"/>"#)] {
             std::fs::create_dir_all(d.join(p).parent().unwrap()).unwrap();
             std::fs::write(d.join(p), text).unwrap();
         }
         let read = |p: &str| std::fs::read_to_string(d.join(p)).unwrap_or_default();
         let one = |n: &str, over| Beside { from: d.join("a").join(n), to: d.join("b").join(n), over };
-        let r = tests::run(Op::Reunite { items: vec![one("1.xmp", false), one("2.xmp", true), one("3.xmp", false)] });
+        let r = tests::run(Op::Reunite { items: vec![one("1.xmp", false), one("2.xmp", true), one("3.xmp", false), one("4.raf.xmp", false)] });
         // What wasn't chosen over the others stays, and that is said.
         assert!(r.is_error && r.message.contains("already next to the photo"), "{}", r.message);
         assert_eq!((read("b/1.xmp"), read("b/2.xmp"), read("b/3.xmp"), read("a/3.xmp")), ("one".into(), "two".into(), "old three".into(), "three".into()));
-        assert_eq!(crate::drivebin::list(&d).unwrap().iter().map(|k| k.from.clone().unwrap()).collect::<Vec<_>>(), [d.join("b/2.xmp")]);
+        // One without edits makes room by itself, and darktable's masks come along.
+        assert_eq!((read("b/4.raf.xmp"), read("b/4.raf.dtdata"), read("a/4.raf.dtdata")), ("four".into(), "masks".into(), String::new()));
+        let mut binned: Vec<_> = crate::drivebin::list(&d).unwrap().iter().map(|k| k.from.clone().unwrap()).collect();
+        binned.sort();
+        assert_eq!(binned, [d.join("b/2.xmp"), d.join("b/4.raf.xmp")]);
         let r = tests::run(Op::Undo(r.undo.unwrap()));
         assert!(!r.is_error, "{}", r.message);
         assert_eq!((read("a/1.xmp"), read("a/2.xmp"), read("b/1.xmp"), read("b/2.xmp")), ("one".into(), "two".into(), String::new(), "old two".into()));
+        assert_eq!((read("a/4.raf.xmp"), read("a/4.raf.dtdata"), read("b/4.raf.xmp").contains("history_end")), ("four".into(), "masks".into(), true));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -10,6 +10,7 @@ which shows people where it is and what it is for.
 - New list in Clean up, Edits without their photo (XMP): it finds XMP files that were left behind when their photo was removed or moved, and puts them next to the photo. The photo is found by its name, time and camera, in any folder. Ctrl+Z moves them back
 - Clean up now looks after the XMP files when it removes copies of a photo: edits that only the removed copy has are kept with the photo that stays
 - Where both photos have different edits, the copy is left alone and marked, and you choose which one to keep. Before this, Clean up didn't look at XMP files at all and left them behind
+- Made to fit darktable: further versions of a photo come along, XMP files without any edits are not taken for other edits, and darktable notices the files at its next start (turn on "look for updated XMP files on startup" in its preferences)
 
 ## 0.17.73
 - Searches show how far they are: a progress bar, how many folders are read and how many there are, the current folder, the speed and the time so far
