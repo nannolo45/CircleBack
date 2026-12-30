@@ -443,7 +443,13 @@ impl Clock {
         if s.step != self.step {
             *self = Clock { step: s.step, ..Clock::default() };
         }
-        let raw = s.left?.as_secs_f64();
+        let left = self.calm(s.left?.as_secs_f64(), s.spent.as_secs_f64(), now);
+        Duration::try_from_secs_f64(left).ok()
+    }
+
+    /// The same for any work: `raw` seconds left by the latest estimate, after
+    /// `spent`.
+    pub fn calm(&mut self, raw: f64, spent: f64, now: Instant) -> f64 {
         let left = match self.left {
             None => raw,
             Some((old, at)) => {
@@ -454,9 +460,8 @@ impl Clock {
             }
         };
         self.left = Some((left, now));
-        let spent = s.spent.as_secs_f64();
         self.fraction = self.fraction.max((spent / (spent + left)).min(0.99) as f32);
-        Duration::try_from_secs_f64(left).ok()
+        left
     }
 }
 

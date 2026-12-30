@@ -464,10 +464,22 @@ list; before that, it selects the text you typed.
 
 **Why it is fast:** CircleBack keeps a list of the names of all files and folders on
 your built-in drives. It is made in the background the first time, saved on your
-computer only, and checked for changes each time you search. Memory cards and network
-drives are not in the list; they are read while you wait. **Settings (F1) → Search**
+computer only, and checked for changes each time you search. Memory cards and USB sticks
+are not in the list; they are read while you wait. **Settings (F1) → Search**
 shows how far the list is, a checkmark when it is ready, and what CircleBack is doing
 with it.
+
+**On a network drive** (NAS) the first search reads every folder, which can take minutes.
+CircleBack keeps the names it read, on your computer only, so later searches there show
+what they know at once. Then every folder is read again, because a network drive doesn't
+tell what changed: new files are added while you look. Only your searches read the
+drive, nothing runs in the background.
+
+**How long it takes:** while a search runs, a bar under its title shows how many folders
+are read, and the title how much time is left. Until there are results you also see the
+current folder, the speed and the time so far. The time left needs to know how many
+folders there are. In the first search of a place nobody knows that yet, so the bar is
+gray and counts the folders found so far.
 
 **Smart filters** work in both the filter and searches, and can be combined with
 words:

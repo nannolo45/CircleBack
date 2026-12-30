@@ -1961,7 +1961,7 @@ Up/Down move   Enter go to   Ctrl+Enter open   Ctrl+G groups   Esc close
 	de=\s   Keine Treffer
 	ru=\s   Ничего не найдено
 	it=\s   Nessun risultato
-\s   Looking…
+Looking…
 	de=\s   Suche läuft…
 	ru=\s   Идёт поиск…
 	it=\s   Ricerca in corso…
@@ -3313,10 +3313,10 @@ List of file names
 	de=Liste der Dateinamen
 	ru=Список имён файлов
 	it=Elenco dei nomi dei file
-CircleBack keeps a list of the names of all files and folders on your built-in drives, so that searches answer at once. It makes the list by itself.
-	de=CircleBack führt eine Liste der Namen aller Dateien und Ordner auf Ihren eingebauten Laufwerken, damit Suchen sofort antworten. Die Liste entsteht von selbst.
-	ru=CircleBack хранит список имён всех файлов и папок на встроенных дисках, чтобы поиск отвечал сразу. Список создаётся сам.
-	it=CircleBack tiene un elenco dei nomi di tutti i file e le cartelle delle unità interne, così le ricerche rispondono subito. L'elenco si crea da solo.
+CircleBack keeps a list of the names of all files and folders on your built-in drives, so that searches answer at once. It makes the list by itself. A network drive gets a list when you search it.
+	de=CircleBack führt eine Liste der Namen aller Dateien und Ordner auf Ihren eingebauten Laufwerken, damit Suchen sofort antworten. Die Liste entsteht von selbst. Ein Netzlaufwerk bekommt eine Liste, wenn Sie darin suchen.
+	ru=CircleBack хранит список имён всех файлов и папок на встроенных дисках, чтобы поиск отвечал сразу. Список создаётся сам. Для сетевого диска список появляется, когда вы в нём ищете.
+	it=CircleBack tiene un elenco dei nomi di tutti i file e le cartelle delle unità interne, così le ricerche rispondono subito. L'elenco si crea da solo. Un'unità di rete riceve un elenco quando vi fai una ricerca.
 Getting ready…
 	de=Wird vorbereitet…
 	ru=Подготовка…
@@ -3325,10 +3325,10 @@ None of your drives can have a list. Searches read them directly.
 	de=Keines Ihrer Laufwerke kann eine Liste haben. Suchen lesen sie direkt.
 	ru=Ни для одного диска нельзя создать список. Поиск читает их напрямую.
 	it=Nessuna delle tue unità può avere un elenco. Le ricerche le leggono direttamente.
-Each search checks the list for changes. Memory cards, USB sticks and network drives are not in it; they are read while you search. The list stays on this computer.
-	de=Jede Suche prüft die Liste auf Änderungen. Speicherkarten, USB-Sticks und Netzlaufwerke sind nicht darin; sie werden beim Suchen gelesen. Die Liste bleibt auf diesem Computer.
-	ru=Каждый поиск проверяет, что изменилось. Карт памяти, флешек и сетевых дисков в списке нет: они читаются во время поиска. Список остаётся на этом компьютере.
-	it=Ogni ricerca controlla se l'elenco è cambiato. Schede di memoria, chiavette USB e unità di rete non ne fanno parte; si leggono durante la ricerca. L'elenco resta su questo computer.
+Each search checks the list for changes. On network drives you see what the list knows first, then every folder is read again. Memory cards and USB sticks are not in the list; they are read while you search. The list stays on this computer.
+	de=Jede Suche prüft die Liste auf Änderungen. Bei Netzlaufwerken sehen Sie zuerst, was die Liste kennt, dann wird jeder Ordner neu gelesen. Speicherkarten und USB-Sticks sind nicht in der Liste; sie werden beim Suchen gelesen. Die Liste bleibt auf diesem Computer.
+	ru=Каждый поиск проверяет, что изменилось. На сетевых дисках сначала видно то, что есть в списке, затем каждая папка читается заново. Карт памяти и флешек в списке нет: они читаются во время поиска. Список остаётся на этом компьютере.
+	it=Ogni ricerca controlla se l'elenco è cambiato. Sulle unità di rete vedi prima ciò che l'elenco conosce, poi ogni cartella viene riletta. Schede di memoria e chiavette USB non sono nell'elenco; si leggono durante la ricerca. L'elenco resta su questo computer.
 {} files and folders
 	de={} Dateien und Ordner
 	ru=Файлов и папок: {}
@@ -5753,3 +5753,47 @@ Click CircleBack bin, then The network drive's own at the top. It is there if yo
 	de=Klicken Sie auf den CircleBack-Papierkorb, dann oben auf „Der des Netzlaufwerks“. Das gibt es, wenn Ihr Netzlaufwerk so einen Papierkorb hat.
 	ru=Нажмите на корзину CircleBack, затем вверху «Корзина сетевого диска». Она есть, если у вашего сетевого диска такая корзина имеется.
 	it=Fai clic sul cestino di CircleBack, poi in alto su «Quello dell'unità di rete». C'è se la tua unità di rete ha un cestino simile.
+{done} of about {total} items
+	de={done} von etwa {total} Elementen
+	ru={done} из примерно {total} элементов
+	it={done} di circa {total} elementi
+{done} of {total} folders
+	de={done} von {total} Ordnern
+	ru=Папок: {done} из {total}
+	it={done} di {total} cartelle
+{done} of {total} folders found so far
+	de={done} von {total} bisher gefundenen Ordnern
+	ru=Папок: {done} из {total} найденных на данный момент
+	it={done} di {total} cartelle trovate finora
+Looking through {name} ({n} of {of})…
+	de={name} wird durchsucht ({n} von {of})…
+	ru=Просматривается {name} ({n} из {of})…
+	it=Ricerca in {name} ({n} di {of})…
+Looking through {name}…
+	de={name} wird durchsucht…
+	ru=Просматривается {name}…
+	it=Ricerca in {name}…
+{} items checked
+	de={} Elemente geprüft
+	ru=Проверено: {}
+	it={} elementi controllati
+{} folders a second
+	de={} Ordner pro Sekunde
+	ru=Папок в секунду: {}
+	it={} cartelle al secondo
+{} so far
+	de=seit {}
+	ru=прошло {}
+	it=da {}
+{count} so far
+	de=Bisher {count}
+	ru=Пока {count}
+	it=Finora {count}
+Not all of it was read yet. The next search here goes on.
+	de=Noch nicht alles wurde gelesen. Die nächste Suche hier macht weiter.
+	ru=Прочитано ещё не всё. Следующий поиск здесь продолжит.
+	it=Non è stato ancora letto tutto. La prossima ricerca qui continua.
+This is the first full search here, so nobody knows yet how many folders there are. The next ones answer at once from what was read, and show the time left.
+	de=Dies ist die erste vollständige Suche hier, daher ist noch nicht bekannt, wie viele Ordner es gibt. Die nächsten antworten sofort aus dem bereits Gelesenen und zeigen die verbleibende Zeit.
+	ru=Это первый полный поиск здесь, поэтому пока неизвестно, сколько всего папок. Следующие сразу ответят по уже прочитанному и покажут оставшееся время.
+	it=È la prima ricerca completa qui, quindi non si sa ancora quante cartelle ci sono. Le prossime rispondono subito con ciò che è già stato letto e mostrano il tempo rimanente.

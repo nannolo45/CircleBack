@@ -52,6 +52,73 @@ pub fn threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8)
 }
 
+/// Network drives take long to answer, but several questions at once.
+const NETWORK_THREADS: usize = 16;
+/// So long before a search starts, what was read from a network drive still
+/// counts for it: while someone types, searches follow each other closely.
+const FRESH: Duration = Duration::from_secs(15);
+/// Lists of places on network drives that are kept.
+const MAX_FAR: usize = 20;
+
+/// Nanoseconds since 1970.
+fn nanos(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
+}
+
+/// How far the reading of folders is that a search waits for.
+#[derive(Default)]
+pub struct Reading {
+    at: Mutex<Option<At>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct At {
+    /// The drive or folder whose contents are read, and which it is of how many.
+    pub root: PathBuf,
+    pub nth: (usize, usize),
+    pub started: Instant,
+    /// The folder read last.
+    pub folder: PathBuf,
+    /// Folders read, and how many there are; if `items`, names instead.
+    pub done: usize,
+    pub total: usize,
+    pub items: bool,
+    /// The total is (about) known; else it is what was found so far.
+    pub sure: bool,
+    /// A network drive: what is read is kept for the next search.
+    pub far: bool,
+}
+
+impl Reading {
+    pub fn begin(&self, root: &Path, nth: (usize, usize), far: bool) {
+        *self.at.lock().unwrap() = Some(At {
+            root: root.to_path_buf(),
+            nth,
+            started: Instant::now(),
+            folder: root.to_path_buf(),
+            done: 0,
+            total: 0,
+            items: false,
+            sure: false,
+            far,
+        });
+    }
+
+    pub fn set(&self, f: impl FnOnce(&mut At)) {
+        if let Some(at) = &mut *self.at.lock().unwrap() {
+            f(at);
+        }
+    }
+
+    pub fn end(&self) {
+        *self.at.lock().unwrap() = None;
+    }
+
+    pub fn get(&self) -> Option<At> {
+        self.at.lock().unwrap().clone()
+    }
+}
+
 pub fn os_bytes(s: &OsStr) -> std::borrow::Cow<'_, [u8]> {
     #[cfg(unix)]
     {
@@ -235,6 +302,28 @@ impl Index {
         }
     }
 
+    /// The folders under `under` that a search enters, with their stamps.
+    fn reach(&self, under: u32, hidden: bool) -> Vec<(u32, i64)> {
+        let mut open = vec![false; self.len()];
+        open[under as usize] = true;
+        let mut out = Vec::new();
+        for (&d, &stamp) in self.dirs.iter().zip(&self.stamps).skip_while(|(d, _)| **d < under) {
+            let (i, f) = (d as usize, self.flags[d as usize]);
+            open[i] |= open[self.parent[i] as usize] && f & (GONE | SKIP) == 0 && (hidden || f & HIDDEN == 0);
+            if open[i] {
+                out.push((d, stamp));
+            }
+        }
+        out
+    }
+
+    /// Those of them that were never read.
+    fn unread(&self, under: u32, hidden: bool) -> Vec<(u32, i64)> {
+        let mut v = self.reach(under, hidden);
+        v.retain(|d| d.1 == NEVER);
+        v
+    }
+
     /// Which nodes can be reached from the root.
     fn alive(&self) -> Vec<bool> {
         let mut ok = vec![false; self.len()];
@@ -410,10 +499,16 @@ impl Live {
         })
     }
 
+    /// Names so far, and about how many there will be (0: no idea).
+    pub fn grown(&self) -> (usize, usize) {
+        (self.names.load(Ordering::Relaxed), self.expected.load(Ordering::Relaxed))
+    }
+
     /// Read everything under the root, once.
-    pub fn fill(&self, skip: &Skip, cancel: &AtomicBool) {
+    pub fn fill(&self, skip: &Skip, hidden: bool, cancel: &AtomicBool, reading: &Reading) {
         let root = self.index.read().unwrap().root.clone();
-        crawl(self, vec![(0, root)], HashMap::new(), skip, cancel, false);
+        let how = Crawl { hidden, reading: Some(reading), ..Crawl::new(skip, cancel) };
+        crawl(self, vec![(0, root)], HashMap::new(), how);
         self.done.store(true, Ordering::Release);
     }
 }
@@ -502,12 +597,16 @@ fn stamp_of(_path: &Path) -> Option<i64> {
     Some(LISTED)
 }
 
-fn list(node: u32, path: PathBuf) -> Listing {
+fn list(node: u32, path: PathBuf, far: bool, root: &Path) -> Listing {
     // The time is read first: a change during the listing then shows later.
     // One that just changed can change again within the clock's grain, so it
     // is not trusted.
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
-    let stamp = stamp_of(&path).filter(|&s| s < now - 2_000_000_000).unwrap_or(LISTED);
+    let now = nanos(SystemTime::now());
+    // Change times on network drives can't be relied on: there the stamp is
+    // when the folder was read.
+    let stamp = if far { now } else { stamp_of(&path).filter(|&s| s < now - 2_000_000_000).unwrap_or(LISTED) };
+    #[cfg(test)]
+    std::thread::sleep(Duration::from_micros(tests::DELAY.load(Ordering::Relaxed)));
     let (mut pool, mut items) = (Vec::new(), Vec::new());
     let r = fs::list_names(&path, |name, is_dir, is_link, hidden| {
         pool.extend_from_slice(&os_bytes(name));
@@ -516,26 +615,56 @@ fn list(node: u32, path: PathBuf) -> Listing {
     });
     let readable = match r {
         Ok(()) => true,
-        Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory),
+        Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory)
+            // A lost connection also says "not found", for every folder.
+            && (!far || !gone_away(root)),
     };
     Listing { node, path, items: readable.then_some((pool, items)), stamp }
+}
+
+/// Whether a place can't be reached at all right now.
+pub fn gone_away(root: &Path) -> bool {
+    std::fs::read_dir(root).is_err()
+}
+
+/// How to go through folders.
+#[derive(Clone, Copy)]
+struct Crawl<'a> {
+    skip: &'a Skip,
+    cancel: &'a AtomicBool,
+    /// In the background.
+    gentle: bool,
+    /// Enter hidden folders too.
+    hidden: bool,
+    /// On a network drive.
+    far: bool,
+    reading: Option<&'a Reading>,
+}
+
+impl<'a> Crawl<'a> {
+    fn new(skip: &'a Skip, cancel: &'a AtomicBool) -> Self {
+        Self { skip, cancel, gentle: false, hidden: true, far: false, reading: None }
+    }
 }
 
 /// List `jobs` (folders in the list) and every new folder found in them, on
 /// several threads. `kids` holds what was known to be in folders that are
 /// listed again.
-fn crawl(live: &Live, jobs: Vec<(u32, PathBuf)>, kids: HashMap<u32, Vec<u32>>, skip: &Skip, cancel: &AtomicBool, gentle: bool) {
+fn crawl(live: &Live, jobs: Vec<(u32, PathBuf)>, kids: HashMap<u32, Vec<u32>>, how: Crawl) {
+    let Crawl { skip, cancel, gentle, hidden, far, reading } = how;
+    let root = live.index.read().unwrap().root.clone();
+    let root = &root;
     let (job_tx, job_rx) = unbounded::<(u32, PathBuf)>();
     let (tx, rx) = unbounded::<Listing>();
     std::thread::scope(|s| {
-        for _ in 0..threads() {
+        for _ in 0..if far { NETWORK_THREADS } else { threads() } {
             let (job_rx, tx) = (job_rx.clone(), tx.clone());
             s.spawn(move || {
                 if gentle {
                     lower_priority();
                 }
                 for (node, path) in job_rx {
-                    if cancel.load(Ordering::Relaxed) || tx.send(list(node, path)).is_err() {
+                    if cancel.load(Ordering::Relaxed) || tx.send(list(node, path, far, root)).is_err() {
                         break;
                     }
                 }
@@ -553,18 +682,26 @@ fn crawl(live: &Live, jobs: Vec<(u32, PathBuf)>, kids: HashMap<u32, Vec<u32>>, s
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => break,
             };
+            let mut last = None;
             let mut ix = live.index.write().unwrap();
             for l in std::iter::once(first).chain(rx.try_iter().take(255)) {
                 waiting -= 1;
                 listed += 1;
                 let known = kids.get(&l.node).map_or(&[][..], |v| v);
-                apply(&mut ix, l, known, skip, |job| {
+                if reading.is_some() {
+                    last = Some(l.path.clone());
+                }
+                apply(&mut ix, l, known, skip, hidden, |job| {
                     waiting += 1;
                     let _ = job_tx.send(job);
                 });
             }
             live.names.store(ix.len(), Ordering::Relaxed);
             live.progress.fetch_max(how_far(ix.len(), live.expected.load(Ordering::Relaxed), listed, waiting), Ordering::Relaxed);
+            drop(ix);
+            if let (Some(r), Some(p)) = (reading, last) {
+                r.set(|at| (at.done, at.total, at.folder) = (listed, listed + waiting, p));
+            }
         }
         drop(job_tx);
     });
@@ -583,7 +720,7 @@ fn how_far(names: usize, expected: usize, listed: usize, waiting: usize) -> usiz
 }
 
 /// Bring one folder in line with what was found on the disk.
-fn apply(ix: &mut Index, l: Listing, known: &[u32], skip: &Skip, mut job: impl FnMut((u32, PathBuf))) {
+fn apply(ix: &mut Index, l: Listing, known: &[u32], skip: &Skip, hidden: bool, mut job: impl FnMut((u32, PathBuf))) {
     let Some((pool, items)) = l.items else { return };
     let mut start = 0usize;
     let mut found: Vec<(&[u8], u8)> = Vec::with_capacity(items.len());
@@ -597,7 +734,9 @@ fn apply(ix: &mut Index, l: Listing, known: &[u32], skip: &Skip, mut job: impl F
             let i = kid as usize;
             let old = ix.flags[i];
             match by_name.get(ix.names.get(ix.name[i])) {
-                Some(&f) if (f ^ old) & (DIR | LINK) == 0 => {
+                // A folder that is no longer hidden may never have been read:
+                // it counts as a new one.
+                Some(&f) if (f ^ old) & (DIR | LINK) == 0 && !(f & DIR != 0 && old & !f & HIDDEN != 0) => {
                     ix.flags[i] = f | (old & SKIP);
                     by_name.remove(ix.names.get(ix.name[i]));
                 }
@@ -612,7 +751,7 @@ fn apply(ix: &mut Index, l: Listing, known: &[u32], skip: &Skip, mut job: impl F
             let p = l.path.join(os_string(name));
             if skip.has(&p) {
                 flags |= SKIP;
-            } else {
+            } else if hidden || flags & HIDDEN == 0 {
                 path = Some(p);
             }
         }
@@ -739,6 +878,10 @@ pub struct Slot {
     checking: AtomicUsize,
     saving: AtomicUsize,
     last_check: Mutex<Option<SystemTime>>,
+    /// On a network drive: only searches read it, never the background.
+    far: bool,
+    /// Every folder of it was read at least once.
+    whole: AtomicBool,
 }
 
 /// Counts something as going on for as long as it lives.
@@ -767,6 +910,8 @@ pub enum Doing {
     Checking,
     Saving,
     Ready,
+    /// Not everything was read yet; searches do that (network drives).
+    Partly,
 }
 
 #[derive(Clone, Debug)]
@@ -776,6 +921,8 @@ pub struct Status {
     pub names: usize,
     /// When the list was last compared with the disk.
     pub checked: Option<SystemTime>,
+    /// On a network drive.
+    pub far: bool,
 }
 
 /// The list can't be brought up to date; a new one is needed.
@@ -785,8 +932,26 @@ pub struct Lost;
 impl Slot {
     fn new(root: PathBuf, dir: &Path) -> Arc<Self> {
         let tag: String = root.to_string_lossy().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        Self::at(root, dir.join(format!("names{}{tag}.idx", if tag.is_empty() { "" } else { "-" })), false)
+    }
+
+    /// The list of a place on a network drive: empty, or the saved one.
+    fn new_far(root: PathBuf, dir: &Path) -> Arc<Self> {
+        let file = dir.join(format!("far-{:016x}.idx", hash(&os_bytes(root.as_os_str()))));
+        let saved = Index::load(&file).filter(|ix| ix.root == root);
+        let slot = Self::at(root, file, true);
+        let whole = saved.as_ref().is_some_and(|ix| ix.unread(0, false).is_empty());
+        slot.whole.store(whole, Ordering::Relaxed);
+        let live = saved.map_or_else(|| Live::new(slot.root.clone()), Live::finished);
+        *slot.current.lock().unwrap() = Some(live);
+        slot
+    }
+
+    fn at(root: PathBuf, file: PathBuf, far: bool) -> Arc<Self> {
         Arc::new(Self {
-            file: dir.join(format!("names{}{tag}.idx", if tag.is_empty() { "" } else { "-" })),
+            far,
+            whole: AtomicBool::new(false),
+            file,
             root,
             current: Mutex::new(None),
             next: Mutex::new(None),
@@ -810,6 +975,7 @@ impl Slot {
             (None, None) => Doing::Waiting,
             _ if on(&self.checking) => Doing::Checking,
             _ if on(&self.saving) => Doing::Saving,
+            _ if self.far && !self.whole.load(Ordering::Relaxed) => Doing::Partly,
             _ => Doing::Ready,
         };
         Status {
@@ -818,6 +984,7 @@ impl Slot {
             // The first node is the drive itself.
             names: live.map_or(0, |l| l.names.load(Ordering::Relaxed).saturating_sub(1)),
             checked: *self.last_check.lock().unwrap(),
+            far: self.far,
         }
     }
 
@@ -845,7 +1012,7 @@ impl Slot {
         let (slot, l) = (self.clone(), live.clone());
         std::thread::spawn(move || {
             let jobs = vec![(0, slot.root.clone())];
-            crawl(&l, jobs, HashMap::new(), &Skip::whole_disk(), &AtomicBool::new(false), true);
+            crawl(&l, jobs, HashMap::new(), Crawl { gentle: true, ..Crawl::new(&Skip::whole_disk(), &AtomicBool::new(false)) });
             *slot.current.lock().unwrap() = Some(l.clone());
             l.progress.store(1000, Ordering::Relaxed);
             *slot.last_check.lock().unwrap() = Some(SystemTime::now());
@@ -907,7 +1074,7 @@ impl Slot {
         if !stale.is_empty() {
             let kids = kids_of(&live.index.read().unwrap(), &stale);
             let before = live.index.read().unwrap().len();
-            crawl(live, stale, kids, &Skip::whole_disk(), cancel, gentle);
+            crawl(live, stale, kids, Crawl { gentle, ..Crawl::new(&Skip::whole_disk(), cancel) });
             self.dirty.store(true, Ordering::Relaxed);
             let ix = live.index.read().unwrap();
             // Much of the list is about things that are gone: tidy up.
@@ -933,6 +1100,39 @@ impl Slot {
             *self.last_check.lock().unwrap() = Some(SystemTime::now());
         }
         Ok(())
+    }
+
+    /// Read the folders under `under` again (network drives), those never read
+    /// first. What was read after `started`, or shortly before, is current.
+    pub fn reread(&self, live: &Arc<Live>, under: &Path, hidden: bool, started: SystemTime, cancel: &AtomicBool, reading: &Reading) {
+        let Some(_work) = self.claim(cancel) else { return };
+        let _busy = Busy::new(&self.checking);
+        let (jobs, kids, sure) = {
+            let ix = live.index.read().unwrap();
+            let Some(under) = ix.find(under) else { return };
+            let (from, now) = (nanos(started - FRESH), nanos(SystemTime::now()));
+            let mut dirs = ix.reach(under, hidden);
+            dirs.retain(|&(_, stamp)| !(from..=now).contains(&stamp));
+            dirs.sort_by_key(|d| d.1);
+            let sure = dirs.first().is_none_or(|d| d.1 != NEVER);
+            let jobs: Vec<_> = dirs.iter().map(|&(d, _)| (d, ix.path(d))).collect();
+            let kids = kids_of(&ix, &jobs);
+            (jobs, kids, sure)
+        };
+        reading.set(|at| (at.total, at.sure, at.started) = (jobs.len(), sure, Instant::now()));
+        if !jobs.is_empty() {
+            let skip = Skip::whole_disk();
+            crawl(live, jobs, kids, Crawl { hidden, far: true, reading: Some(reading), ..Crawl::new(&skip, cancel) });
+            self.dirty.store(true, Ordering::Relaxed);
+        }
+        if cancel.load(Ordering::Relaxed) || under != self.root {
+            return;
+        }
+        *self.last_check.lock().unwrap() = Some(SystemTime::now());
+        // Folders that didn't answer are still to be read.
+        if live.index.read().unwrap().unread(0, hidden).is_empty() && !self.whole.swap(true, Ordering::Relaxed) {
+            self.save();
+        }
     }
 
     fn save(&self) {
@@ -1041,7 +1241,99 @@ fn kids_of(ix: &Index, dirs: &[(u32, PathBuf)]) -> HashMap<u32, Vec<u32>> {
     out
 }
 
+/// The lists of places on network drives. There is one for each place that was
+/// searched, filled by those searches alone: nothing else wakes the drive.
+pub struct Far {
+    dir: PathBuf,
+    /// Last used last.
+    slots: Mutex<Vec<Arc<Slot>>>,
+    is_far: fn(&Path) -> bool,
+}
+
+impl Far {
+    pub fn new(dir: PathBuf, is_far: fn(&Path) -> bool) -> Arc<Self> {
+        Arc::new(Self { dir, slots: Mutex::default(), is_far })
+    }
+
+    fn load(&self) {
+        let mut files: Vec<_> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("far-") && e.path().extension().is_some_and(|x| x == "idx"))
+            .map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e.path()))
+            .collect();
+        files.sort();
+        let slots = files.into_iter().filter_map(|(_, f)| Index::load(&f)).map(|ix| Slot::new_far(ix.root, &self.dir));
+        *self.slots.lock().unwrap() = slots.collect();
+    }
+
+    pub fn has(&self, p: &Path) -> bool {
+        (self.is_far)(p)
+    }
+
+    /// The list that knows `root`, or a new one for it.
+    pub fn slot(&self, root: &Path) -> Arc<Slot> {
+        let mut slots = self.slots.lock().unwrap();
+        let knows = |s: &Arc<Slot>| {
+            root.starts_with(&s.root) && s.current().is_some_and(|l| l.index.read().unwrap().find(root).is_some())
+        };
+        let slot = match slots.iter().position(knows) {
+            Some(k) => slots.remove(k),
+            None => Slot::new_far(root.to_path_buf(), &self.dir),
+        };
+        slots.push(slot.clone());
+        if slots.len() > MAX_FAR {
+            let _ = std::fs::remove_file(&slots.remove(0).file);
+        }
+        slot
+    }
+
+    /// Lists of folders that the finished list `by` has as well are not needed.
+    pub fn tidy(&self, by: &Slot) {
+        if !by.whole.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(live) = by.current() else { return };
+        self.slots.lock().unwrap().retain(|s| {
+            let twice = s.root != by.root && live.index.read().unwrap().find(&s.root).is_some();
+            if twice {
+                s.dirty.store(false, Ordering::Relaxed);
+                let _ = std::fs::remove_file(&s.file);
+            }
+            !twice
+        });
+    }
+}
+
+/// Whether `p` is on a network drive.
+fn is_far(p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        match p.components().next() {
+            Some(Component::Prefix(x)) if matches!(x.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)) => !fs::is_unc_server(p),
+            _ => fs::remote_drives().iter().any(|d| p.starts_with(d)),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        network_mounts().iter().any(|m| p.starts_with(m))
+    }
+}
+
+/// The lists for network drives. They are only kept in memory when `start` was
+/// not called.
+pub fn far() -> Arc<Far> {
+    static NONE: OnceLock<Arc<Far>> = OnceLock::new();
+    match SERVICE.get() {
+        Some(s) => s.far.clone(),
+        None => NONE.get_or_init(|| Far::new(std::env::temp_dir().join("circleback-none"), is_far)).clone(),
+    }
+}
+
 struct Service {
+    far: Arc<Far>,
     dir: PathBuf,
     slots: Mutex<Vec<Arc<Slot>>>,
     /// The drives were looked for at least once.
@@ -1094,17 +1386,20 @@ pub fn slots() -> Vec<Arc<Slot>> {
 pub fn status() -> Option<Vec<Status>> {
     let s = SERVICE.get()?;
     let slots = s.slots.try_lock().ok().filter(|_| s.looked.load(Ordering::Relaxed))?;
-    Some(slots.iter().filter(|s| s.present.load(Ordering::Relaxed)).map(|s| s.status()).collect())
+    let far = s.far.slots.try_lock().ok()?;
+    let near = slots.iter().filter(|s| s.present.load(Ordering::Relaxed));
+    Some(near.chain(far.iter()).map(|s| s.status()).collect())
 }
 
 /// Read the saved lists, then bring them up to date in the background (or
 /// make them, the first time). `dir` is where they are saved.
 pub fn start(dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
-    if SERVICE.set(Service { dir, slots: Mutex::new(Vec::new()), looked: AtomicBool::new(false) }).is_err() {
+    if SERVICE.set(Service { far: Far::new(dir.clone(), is_far), dir, slots: Mutex::new(Vec::new()), looked: AtomicBool::new(false) }).is_err() {
         return;
     }
     std::thread::spawn(|| {
+        far().load();
         let slots = slots();
         // Let the window come up first.
         std::thread::sleep(Duration::from_secs(2));
@@ -1132,7 +1427,8 @@ pub fn default_dir() -> Option<PathBuf> {
 pub fn stop() {
     let Some(s) = SERVICE.get() else { return };
     let Ok(slots) = s.slots.try_lock() else { return };
-    for slot in slots.iter().filter(|s| s.dirty.load(Ordering::Relaxed)) {
+    let far = s.far.slots.try_lock().map(|v| v.clone()).unwrap_or_default();
+    for slot in slots.iter().chain(&far).filter(|s| s.dirty.load(Ordering::Relaxed)) {
         slot.save();
     }
 }
@@ -1342,6 +1638,14 @@ impl Slot {
         Self::new(root, dir)
     }
 
+    /// As if everything had been read an hour ago; saved.
+    pub fn age(&self) {
+        for s in &mut self.current().unwrap().index.write().unwrap().stamps {
+            *s -= if *s == NEVER { 0 } else { 3_600_000_000_000 };
+        }
+        self.save();
+    }
+
     pub fn wait_built(self: &Arc<Self>) -> Arc<Live> {
         let l = self.building();
         while !l.done.load(Ordering::Acquire) {
@@ -1352,8 +1656,11 @@ impl Slot {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// Microseconds each folder takes longer, for a slow drive.
+    pub static DELAY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn all(live: &Live) -> Vec<String> {
         let ix = live.index.read().unwrap();
