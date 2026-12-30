@@ -10,24 +10,47 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// What the operations panel shows: bytes gone, and of how many if known.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the operations panel shows of a deletion.
+#[derive(Clone, Copy, Debug)]
 pub struct Freed {
-    pub done: u64,
+    /// Bytes gone, and of how many. None: not known (yet).
+    pub done: Option<u64>,
     pub total: Option<u64>,
+    /// The same in files, only where they go one by one.
+    pub files: u64,
+    pub all_files: Option<u64>,
+    /// How long removing those files took, without pauses.
+    pub busy: Duration,
+    /// Since when nothing has moved.
+    pub last: Option<Instant>,
+}
+
+impl Freed {
+    /// Seconds left, from the time per file so far: what a file takes hardly
+    /// depends on its size.
+    pub fn left(&self) -> Option<f64> {
+        let (all, busy) = (self.all_files?, self.busy.as_secs_f64());
+        (self.files >= 5 && busy > 3.0 && all > self.files).then(|| busy / self.files as f64 * (all - self.files) as f64)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Size {
+    bytes: Option<u64>,
+    files: Option<u64>,
 }
 
 struct Sizes {
-    of: Mutex<Vec<Option<u64>>>,
+    of: Mutex<Vec<Size>>,
     /// The item the job is at, and the one the thread is at.
     job: AtomicIsize,
     at: AtomicIsize,
 }
 
 impl Sizes {
-    fn lock(&self) -> MutexGuard<'_, Vec<Option<u64>>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<Size>> {
         self.of.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -39,16 +62,16 @@ impl Sizes {
             if over() {
                 break;
             }
-            if self.lock()[k as usize].is_none() {
+            let now = self.lock()[k as usize];
+            if now.bytes.is_none() || folders && now.files.is_none() {
                 let n = match p.symlink_metadata() {
-                    Ok(m) if m.is_dir() => if folders { folder_size(p, &over) } else { None },
-                    Ok(m) => Some(m.len()),
+                    Ok(m) if m.is_dir() => if folders { measure(p, &over) } else { None },
+                    Ok(m) => Some((m.len(), 1)),
                     Err(_) => None,
                 };
                 // Never over what the job found out itself.
-                let mut of = self.lock();
-                if of[k as usize].is_none() {
-                    of[k as usize] = n;
+                if let Some((bytes, files)) = n.filter(|_| !over()) {
+                    self.lock()[k as usize] = Size { bytes: Some(bytes), files: Some(files) };
                 }
             }
         }
@@ -59,7 +82,14 @@ impl Sizes {
 pub struct Tally {
     sizes: Arc<Sizes>,
     index: HashMap<PathBuf, usize>,
-    done: u64,
+    /// Of files that go one by one: what is gone, and of the item being
+    /// removed.
+    bytes: u64,
+    files: u64,
+    item: (u64, u64),
+    busy: Duration,
+    next: Option<Instant>,
+    last: Option<Instant>,
     /// Something went whose size nobody knows.
     unsure: bool,
 }
@@ -68,40 +98,57 @@ impl Tally {
     /// `known`: sizes that are known already, in the order of `paths`, or
     /// nothing. `folders`: folders are removed bit by bit, not moved.
     pub fn new(paths: &[PathBuf], known: &[Option<u64>], folders: bool) -> Self {
-        let of = (0..paths.len()).map(|k| known.get(k).copied().flatten()).collect();
+        let of = (0..paths.len()).map(|k| Size { bytes: known.get(k).copied().flatten(), files: None }).collect();
         let sizes = Arc::new(Sizes { of: Mutex::new(of), job: AtomicIsize::new(-1), at: AtomicIsize::new(-1) });
         let index = paths.iter().cloned().enumerate().map(|(k, p)| (p, k)).collect();
         let (s, all) = (sizes.clone(), paths.to_vec());
         let _ = std::thread::Builder::new().name("tally".into()).spawn(move || s.count(&all, folders));
-        Self { sizes, index, done: 0, unsure: false }
+        Self { sizes, index, bytes: 0, files: 0, item: (0, 0), busy: Duration::ZERO, next: None, last: None, unsure: false }
     }
 
     /// The job gets to item `k` and removes it and what is in it.
-    pub fn begin(&self, k: usize) {
+    pub fn begin(&mut self, k: usize) {
         self.sizes.job.store(k as isize, SeqCst);
         while self.sizes.at.load(SeqCst) == k as isize {
             std::thread::sleep(Duration::from_millis(2));
         }
+        self.item = (0, 0);
+        self.last = Some(Instant::now());
     }
 
-    /// Bytes gone, of an item that is being removed.
-    pub fn add(&mut self, n: u64) {
-        self.done += n;
+    /// How the removal of item `k` goes on.
+    pub fn step(&mut self, k: usize, s: &Step) {
+        let now = Instant::now();
+        self.last = Some(now);
+        match *s {
+            Step::Looking => {}
+            // After a second try some of it is gone already.
+            Step::Found { bytes, files } => {
+                self.sizes.lock()[k] = Size { bytes: Some(self.item.0 + bytes), files: Some(self.item.1 + files) }
+            }
+            Step::Next(_) => self.next = Some(now),
+            Step::Gone(n) => {
+                self.busy += self.next.take().map_or(Duration::ZERO, |t| now - t);
+                self.bytes += n;
+                self.files += 1;
+                self.item = (self.item.0 + n, self.item.1 + 1);
+            }
+        }
     }
 
-    /// Item `k` is through, and had `n` bytes.
-    pub fn end(&self, k: usize, n: u64) {
-        self.sizes.lock()[k] = Some(n);
+    /// Item `k` is through. What stayed no longer counts.
+    pub fn end(&mut self, k: usize) {
+        self.sizes.lock()[k] = Size { bytes: Some(self.item.0), files: Some(self.item.1) };
     }
 
     /// Before `p` is moved as a whole: a file's size is asked if it isn't
     /// known yet.
     pub fn look(&self, p: &Path) {
         let Some(&k) = self.index.get(p) else { return };
-        if self.sizes.lock()[k].is_none()
+        if self.sizes.lock()[k].bytes.is_none()
             && let Some(m) = p.symlink_metadata().ok().filter(|m| !m.is_dir())
         {
-            self.sizes.lock()[k] = Some(m.len());
+            self.sizes.lock()[k].bytes = Some(m.len());
         }
     }
 
@@ -110,17 +157,26 @@ impl Tally {
         let Some(&k) = self.index.get(p) else { return };
         let mut of = self.sizes.lock();
         if !ok {
-            of[k] = Some(0);
-        } else if let Some(n) = of[k] {
-            self.done += n;
+            of[k].bytes = Some(0);
+        } else if let Some(n) = of[k].bytes {
+            self.bytes += n;
         } else {
             self.unsure = true;
         }
     }
 
-    pub fn freed(&self) -> Option<Freed> {
-        let total = self.sizes.lock().iter().copied().sum::<Option<u64>>().map(|t| t.max(self.done));
-        (!self.unsure).then_some(Freed { done: self.done, total })
+    pub fn freed(&self) -> Freed {
+        let of = self.sizes.lock();
+        let total = of.iter().map(|s| s.bytes).sum::<Option<u64>>().filter(|_| !self.unsure);
+        let all = of.iter().map(|s| s.files).sum::<Option<u64>>();
+        Freed {
+            done: (!self.unsure).then_some(self.bytes),
+            total: total.map(|t| t.max(self.bytes)),
+            files: self.files,
+            all_files: all.map(|n| n.max(self.files)),
+            busy: self.busy,
+            last: self.last,
+        }
     }
 }
 
@@ -130,9 +186,9 @@ impl Drop for Tally {
     }
 }
 
-/// The size of a folder with all that is in it. None: `stop` said so.
-pub fn folder_size(p: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
-    let (mut sum, mut stack) = (0, vec![p.to_path_buf()]);
+/// Bytes and files in a folder with all that is in it. None: `stop` said so.
+fn measure(p: &Path, stop: &dyn Fn() -> bool) -> Option<(u64, u64)> {
+    let (mut sum, mut files, mut stack) = (0, 0, vec![p.to_path_buf()]);
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
             if stop() {
@@ -140,38 +196,70 @@ pub fn folder_size(p: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
             }
             match e.metadata() {
                 Ok(m) if m.is_dir() => stack.push(e.path()),
-                Ok(m) if m.is_file() => sum += m.len(),
+                Ok(m) => {
+                    sum += if m.is_file() { m.len() } else { 0 };
+                    files += 1;
+                }
                 _ => {}
             }
         }
     }
-    (!stop()).then_some(sum)
+    (!stop()).then_some((sum, files))
 }
 
-/// Remove `p` with all that is in it, and tell the size of each file that is
-/// gone. Links are removed, not followed. Ends at the first problem, or when
-/// `each` says so.
-pub fn remove(p: &Path, each: &mut dyn FnMut(u64) -> std::io::Result<()>) -> std::io::Result<()> {
+/// What [`remove`] is doing. An error as the answer ends it there.
+pub enum Step<'a> {
+    /// Reading what is in a folder.
+    Looking,
+    /// All that will go.
+    Found { bytes: u64, files: u64 },
+    /// This file is next.
+    Next(&'a Path),
+    /// It is gone, and had so many bytes.
+    Gone(u64),
+}
+
+pub type Each<'a> = dyn FnMut(Step) -> std::io::Result<()> + 'a;
+
+/// Remove `p` with all that is in it. Links are removed, not followed. Ends at
+/// the first problem. Every folder is read once, as any removal has to, but
+/// all of them before the first file goes: so it is known how much there is.
+pub fn remove(p: &Path, each: &mut Each) -> std::io::Result<()> {
     let m = p.symlink_metadata()?;
-    if m.file_type().is_symlink() {
-        return crate::copy::remove_link(p);
-    }
-    if !m.is_dir() {
-        std::fs::remove_file(p)?;
-        return each(m.len());
-    }
-    // Read to the end first: the folder must not be open when it goes.
-    let inside: Vec<std::fs::DirEntry> = std::fs::read_dir(p)?.collect::<Result<_, _>>()?;
-    for e in inside {
-        let m = e.metadata()?;
-        if m.is_file() {
-            std::fs::remove_file(e.path())?;
-            each(m.len())?;
-        } else {
-            remove(&e.path(), each)?;
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    if m.is_dir() {
+        dirs.push(p.to_path_buf());
+        let mut k = 0;
+        while k < dirs.len() {
+            for (n, e) in std::fs::read_dir(&dirs[k])?.enumerate() {
+                if n % 256 == 0 {
+                    each(Step::Looking)?;
+                }
+                let e = e?;
+                let m = e.metadata()?;
+                if m.is_dir() {
+                    dirs.push(e.path());
+                } else {
+                    files.push((e.path(), if m.is_file() { m.len() } else { 0 }, m.file_type().is_symlink()));
+                }
+            }
+            k += 1;
         }
+    } else {
+        files.push((p.to_path_buf(), if m.is_file() { m.len() } else { 0 }, m.file_type().is_symlink()));
     }
-    std::fs::remove_dir(p)
+    each(Step::Found { bytes: files.iter().map(|f| f.1).sum(), files: files.len() as u64 })?;
+    for (f, n, link) in &files {
+        each(Step::Next(f))?;
+        if *link { crate::copy::remove_link(f)? } else { std::fs::remove_file(f)? }
+        each(Step::Gone(*n))?;
+    }
+    // The innermost first.
+    for d in dirs.iter().rev() {
+        each(Step::Looking)?;
+        std::fs::remove_dir(d)?;
+    }
+    Ok(())
 }
 
 /// Threads that only look at sizes keep out of the way of jobs meanwhile.
@@ -195,11 +283,11 @@ impl Drop for Quiet {
     }
 }
 
-/// `folder_size` for showing it only. None: a job is running.
+/// The size of a folder, only to show it. None: a job is running.
 pub fn idle_size(p: &Path) -> Option<u64> {
     let _here = LOOKING.lock();
     LEAVE.store(false, SeqCst);
-    folder_size(p, &|| HOLD.load(SeqCst) > 0 || LEAVE.load(SeqCst))
+    measure(p, &|| HOLD.load(SeqCst) > 0 || LEAVE.load(SeqCst)).map(|n| n.0)
 }
 
 #[cfg(test)]
@@ -216,36 +304,71 @@ mod tests {
         d
     }
 
-    fn settled(t: &Tally) -> Freed {
+    fn settled(t: &Tally) -> (Option<u64>, Option<u64>, u64, Option<u64>) {
         for _ in 0..500 {
-            if t.freed().is_some_and(|f| f.total.is_some()) {
+            if t.freed().all_files.is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        t.freed().unwrap()
+        now(t)
+    }
+
+    fn now(t: &Tally) -> (Option<u64>, Option<u64>, u64, Option<u64>) {
+        let f = t.freed();
+        (f.done, f.total, f.files, f.all_files)
     }
 
     #[test]
     fn removes_and_counts() {
         let d = dir("remove");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(d.join("f"), d.join("a/link")).unwrap();
         let paths = [d.join("f"), d.join("a")];
         let mut t = Tally::new(&paths, &[], true);
-        assert_eq!(settled(&t), Freed { done: 0, total: Some(123) });
-        let mut n = 0;
+        assert_eq!(settled(&t), (Some(0), Some(123), 0, Some(3)));
         t.begin(1);
-        remove(&paths[1], &mut |b| { n += b; t.add(b); Ok(()) }).unwrap();
-        t.end(1, n);
-        assert_eq!(t.freed(), Some(Freed { done: 120, total: Some(123) }));
+        let mut halfway = Vec::new();
+        remove(&paths[1], &mut |s| {
+            t.step(1, &s);
+            if let Step::Gone(_) = s {
+                halfway.push(now(&t));
+            }
+            Ok(())
+        })
+        .unwrap();
+        t.end(1);
+        // It moves within a folder.
+        assert_eq!(halfway, [(Some(100), Some(123), 1, Some(3)), (Some(120), Some(123), 2, Some(3))]);
         assert!(!paths[1].exists() && d.join("f").exists());
-        // Stopped halfway, the rest stays.
-        let d2 = dir("stop");
-        assert!(remove(&d2.join("a"), &mut |_| Err(std::io::ErrorKind::Interrupted.into())).is_err());
-        assert!(d2.join("a").exists());
         std::fs::remove_dir_all(&d).unwrap();
-        std::fs::remove_dir_all(&d2).unwrap();
+    }
+
+    #[test]
+    fn stops_in_the_middle_and_follows_no_links() {
+        let (d, other) = (dir("stop"), dir("other"));
+        let mut gone = 0;
+        let r = remove(&d.join("a"), &mut |s| match s {
+            Step::Next(_) if gone == 1 => Err(std::io::ErrorKind::Interrupted.into()),
+            Step::Gone(_) => {
+                gone += 1;
+                Ok(())
+            }
+            _ => Ok(()),
+        });
+        assert!(r.is_err() && gone == 1 && !d.join("a/x").exists() && d.join("a/b/y").exists());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(other.join("a"), d.join("a/link")).unwrap();
+        remove(&d.join("a"), &mut |_| Ok(())).unwrap();
+        assert!(!d.join("a").exists() && other.join("a/x").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&other).unwrap();
+    }
+
+    #[test]
+    fn time_left_goes_by_files() {
+        let f = Freed { done: None, total: None, files: 100, all_files: Some(400), busy: Duration::from_secs(10), last: None };
+        assert_eq!(f.left(), Some(30.0));
+        assert_eq!(Freed { all_files: None, ..f }.left(), None);
+        assert_eq!(Freed { busy: Duration::from_secs(1), ..f }.left(), None);
     }
 
     #[test]
@@ -254,14 +377,14 @@ mod tests {
         let mut t = Tally::new(&[d.join("f"), d.join("a")], &[], false);
         t.look(&d.join("f"));
         t.moved(&d.join("f"), true);
-        assert_eq!(t.freed(), Some(Freed { done: 3, total: None }));
+        assert_eq!((t.freed().done, t.freed().total), (Some(3), None));
         t.moved(&d.join("a"), true);
-        assert_eq!(t.freed(), None);
+        assert_eq!((t.freed().done, t.freed().total), (None, None));
         // One that stays doesn't count.
         let mut t = Tally::new(&[d.join("f"), d.join("a")], &[Some(3), Some(120)], false);
         t.moved(&d.join("a"), false);
         t.moved(&d.join("f"), true);
-        assert_eq!(t.freed(), Some(Freed { done: 3, total: Some(3) }));
+        assert_eq!((t.freed().done, t.freed().total), (Some(3), Some(3)));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

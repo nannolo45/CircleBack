@@ -515,8 +515,8 @@ pub fn take_out(stored: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Delete something in a bin for good.
-/// `each` hears the size of every file that is gone, and can end it.
-pub fn purge(stored: &Path, each: &mut dyn FnMut(u64) -> io::Result<()>) -> io::Result<()> {
+/// `each` hears how it goes on, and can end it.
+pub fn purge(stored: &Path, each: &mut crate::tally::Each) -> io::Result<()> {
     // Only ever what is in a bin: <drive>/DIR/<delete>/<item>.
     let mut up = stored.ancestors().skip(1);
     let batch = up.next();

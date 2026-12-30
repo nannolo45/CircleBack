@@ -5709,3 +5709,7 @@ Open it
 	de={} hat einen eigenen Papierkorb ({}). Ist er eingeschaltet, kommen gelöschte Dateien dorthin, und der Platz ist erst frei, wenn er geleert ist.
 	ru=На {} есть собственная корзина ({}). Если она включена, удалённые файлы попадают туда, и место освободится только после её очистки.
 	it={} ha un cestino proprio ({}). Se è attivo, i file eliminati finiscono lì e lo spazio si libera solo quando viene svuotato.
+the drive has not answered for {still} s
+	de=das Laufwerk antwortet seit {still} s nicht
+	ru=диск не отвечает уже {still} с
+	it=l'unità non risponde da {still} s

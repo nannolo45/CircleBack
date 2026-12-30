@@ -17,7 +17,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::claims::{Claims, Collect};
 use crate::watches::Watches;
 use crate::copy;
-use crate::tally::{self, Freed, Tally};
+use crate::tally::{self, Freed, Step, Tally};
 use crate::elevate::{self, Cmd};
 use crate::fs;
 use crate::zipper::{self, Item};
@@ -265,7 +265,7 @@ pub struct Progress {
     pub conflict: Option<Conflict>,
     /// Still counting what has to be done.
     pub scanning: bool,
-    /// Of a deletion: how much of the drive it frees.
+    /// Of a deletion: how much is gone.
     pub freed: Option<Freed>,
 }
 
@@ -1005,7 +1005,7 @@ impl<'a> Worker<'a> {
                         break;
                     }
                     self.update(|pr| pr.current = fs::display_name(&p));
-                    let mut r = self.removing(k, |each| tally::remove(&p, each));
+                    let mut r = self.removing(k, &p, |each| tally::remove(&p, each));
                     if r.as_ref().is_err_and(|e| e.to_string() != CANCELLED) {
                         // The system's own way may know more.
                         r = self.guarded(Cmd::Remove(&p), || if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) });
@@ -1033,7 +1033,7 @@ impl<'a> Worker<'a> {
                         break;
                     }
                     self.update(|pr| pr.current = fs::display_name(p));
-                    let r = self.removing(k, |each| crate::drivebin::purge(p, each));
+                    let r = self.removing(k, p, |each| crate::drivebin::purge(p, each));
                     if let Err(e) = r {
                         if e.to_string() == CANCELLED {
                             errors.push(CANCELLED.into());
@@ -1244,7 +1244,7 @@ impl<'a> Worker<'a> {
     fn show_freed(&self) {
         if let Some(t) = &self.tally {
             let f = t.freed();
-            self.update(|p| p.freed = f);
+            self.update(|p| p.freed = Some(f));
         }
     }
 
@@ -1263,21 +1263,33 @@ impl<'a> Worker<'a> {
         self.show_freed();
     }
 
-    /// Remove item `k` file by file with `f`, counting what is gone.
-    fn removing(&mut self, k: usize, f: impl FnOnce(&mut dyn FnMut(u64) -> std::io::Result<()>) -> std::io::Result<()>) -> std::io::Result<()> {
+    /// Remove item `k`, `path`, file by file with `f`, showing how it goes on.
+    fn removing(&mut self, k: usize, path: &Path, f: impl FnOnce(&mut tally::Each) -> std::io::Result<()>) -> std::io::Result<()> {
         let Some(mut t) = self.tally.take() else { return f(&mut |_| Ok(())) };
         t.begin(k);
-        let mut n = 0;
         let report = self.report();
-        let r = f(&mut |bytes| {
-            n += bytes;
-            t.add(bytes);
+        let r = f(&mut |s| {
+            if let Step::Next(_) = s {
+                report.checkpoint()?;
+            }
+            t.step(k, &s);
             let freed = t.freed();
-            report.update(|p| p.freed = freed);
-            report.checkpoint()
+            report.update(|p| {
+                p.freed = Some(freed);
+                p.scanning = matches!(s, Step::Looking) && freed.files == 0;
+                if let Step::Next(f) = s
+                    && let Ok(inside) = f.strip_prefix(path)
+                    && !inside.as_os_str().is_empty()
+                {
+                    p.current = format!("{}{}{}", fs::display_name(path), std::path::MAIN_SEPARATOR, inside.display());
+                }
+            });
+            // The time a file takes is running now, a pause is not part of it.
+            if let Step::Next(_) = s { Ok(()) } else { report.checkpoint() }
         });
-        t.end(k, n);
+        t.end(k);
         self.tally = Some(t);
+        self.update(|p| p.scanning = false);
         self.show_freed();
         r
     }

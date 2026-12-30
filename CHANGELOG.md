@@ -9,7 +9,8 @@ which shows people where it is and what it is for.
 ## 0.17.68
 - If your network storage (NAS) has a recycle bin of its own that is turned on, deleted files now go straight there instead of into the CircleBack bin first. Ctrl+Z still brings them back
 - The CircleBack bin window shows which network drives have such a bin and opens it, because space there is only free once that bin is emptied
-- Deletions show how many GB are gone and of how many, where that is known. You can also pause or cancel in the middle of a large folder
+- Deletions show how many GB are gone and of how many, where that is known
+- Deleting a large folder for good no longer stands still at one percentage: it shows the files gone, the current file and the time left, and says when the drive doesn't answer. Pause and Cancel work in the middle of a folder too
 - Deleting files inside the recycle bin of a network drive asks and deletes them for good, instead of moving them to another bin
 
 ## 0.17.66

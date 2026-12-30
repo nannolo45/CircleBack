@@ -23,7 +23,6 @@ use crate::keymap::{self, Keymap};
 use crate::quicklook::QuickLook;
 use crate::loader::Loader;
 use crate::i18n::LangChoice;
-use crate::tally::Freed;
 use crate::ops::{Op, Ops, TRASH_NAME};
 use crate::preview::Preview;
 use crate::search::Search;
@@ -7693,7 +7692,7 @@ impl App {
                 );
                 let frac = if p.total_bytes > 0 {
                     p.done_bytes as f32 / p.total_bytes as f32
-                } else if let Some(Freed { done, total: Some(total @ 1..) }) = p.freed {
+                } else if let Some((done, total)) = p.freed.and_then(|f| f.done.zip(f.total)).filter(|f| f.1 > 0) {
                     done as f32 / total as f32
                 } else if p.total_items > 0 {
                     p.done_items as f32 / p.total_items as f32
@@ -7724,9 +7723,9 @@ impl App {
                             );
                         }
                     }
-                    match p.freed {
-                        Some(Freed { done, total: Some(total) }) if total > 0 => info = trf!("{} of {}", fs::format_size(done), fs::format_size(total)),
-                        Some(Freed { done, total: None }) if done > 0 => info = fs::format_size(done),
+                    match p.freed.map(|f| (f.done, f.total)) {
+                        Some((Some(done), Some(total))) if total > 0 => info = trf!("{} of {}", fs::format_size(done), fs::format_size(total)),
+                        Some((Some(done), None)) if done > 0 => info = fs::format_size(done),
                         _ => {}
                     }
                     if p.total_items > 1 && info.is_empty() {
@@ -7758,7 +7757,26 @@ impl App {
                 });
             });
             if !p.current.is_empty() && p.conflict.is_none() {
-                ui.label(small(p.current.clone(), pal.muted));
+                let mut line = Vec::new();
+                if let Some(f) = p.freed.filter(|f| f.last.is_some()) {
+                    // Also when nothing moves the line has to say so.
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                    if f.files > 0 || f.all_files.is_some() {
+                        line.push(match f.all_files {
+                            Some(all) => trf!("{} of {}", f.files, crate::i18n::files(all)),
+                            None => crate::i18n::files(f.files),
+                        });
+                    }
+                    let still = f.last.map_or(0, |t| t.elapsed().as_secs());
+                    if paused {
+                    } else if still >= 10 {
+                        line.push(trf!("the drive has not answered for {still} s"));
+                    } else if let Some(left) = f.left() {
+                        line.push(nearby_ui::time_left(left));
+                    }
+                }
+                line.push(p.current.clone());
+                ui.add(egui::Label::new(small(line.join(" · "), pal.muted)).truncate());
             }
             if let Some(c) = &p.conflict {
                 // The question itself is an overlay over the window; here
