@@ -1254,6 +1254,13 @@ mod tests {
         for f in ["a/b/pic1.jpg", "c/pic2.jpg", ".hid/in/pic3.jpg"] {
             std::fs::write(root.join(f), b"x").unwrap();
         }
+        // The dot hides it on Linux, an attribute on Windows.
+        let attrib = |how: &str, p: &str| {
+            if cfg!(windows) {
+                assert!(std::process::Command::new("attrib").arg(how).arg(root.join(p)).status().unwrap().success());
+            }
+        };
+        attrib("+h", ".hid");
         let far = Far::new(lists.clone(), |_| true);
         FAR.set(Some(far.clone()));
         let find = |at: &Path, hidden| names(Some(at), &[], "pic", hidden);
@@ -1270,6 +1277,7 @@ mod tests {
         std::fs::create_dir_all(root.join("new/er")).unwrap();
         std::fs::write(root.join("new/er/pic5.jpg"), b"x").unwrap();
         std::fs::rename(root.join(".hid"), root.join("seen")).unwrap();
+        attrib("-h", "seen");
         assert_eq!(find(&root, false), ["pic1.jpg", "pic3.jpg", "pic4.jpg", "pic5.jpg"]);
 
         // The same from the saved file, in a new session.
