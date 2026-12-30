@@ -471,7 +471,7 @@ pub(super) fn extract_ui(ui: &mut Ui, d: &mut ExtractDlg, close: &mut bool) -> O
 fn resolve(s: &str) -> Option<PathBuf> {
     let p = match s.strip_prefix('~') {
         Some(rest) => super::home_dir()?.join(rest.trim_start_matches(['/', '\\'])),
-        None => PathBuf::from(s),
+        None => fs::typed_path(s),
     };
     p.is_absolute().then_some(p)
 }

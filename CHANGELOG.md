@@ -6,6 +6,11 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.76
+- Fixed on Windows: a / typed into the search box to start a path stays a /. Before, it turned into the path of the open folder, with a \ at the end
+- Paths typed with / open just like those with \, network paths such as //nas/photos too, and the suggestions work for both
+- On Windows, a path like /Photos is looked for in the open folder first, then at the top of its drive
+
 ## 0.17.75
 - Clean up asks less often which edits (XMP) to keep: if one of two darktable files holds everything that is in the other, the fuller one is used. Tags that darktable sets by itself no longer count as edits
 - Copies that other programs keep of XMP files (.orig.xmp) are no longer listed as edits without their photo

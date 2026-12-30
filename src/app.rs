@@ -5420,12 +5420,10 @@ impl App {
         let unchanged = t == cur.display().to_string() || t == self.shown_path();
         let looks_like_path = expanded.contains('/') || expanded.contains('\\') || (cfg!(windows) && expanded.len() >= 2 && expanded.as_bytes()[1] == b':');
         if looks_like_path && !unchanged {
-            let p = PathBuf::from(&expanded);
-            let ends_sep = expanded.ends_with('/') || expanded.ends_with('\\');
-            let (parent, part) = if ends_sep {
-                (Some(p.clone()), String::new())
-            } else {
-                (p.parent().map(Path::to_path_buf), p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default())
+            // The folder typed so far, and the start of the next name.
+            let (parent, part) = match expanded.rfind(std::path::is_separator) {
+                Some(k) => (Some(fs::typed_path_from(&expanded[..=k], &cur)), expanded[k + 1..].to_lowercase()),
+                None => (None, String::new()),
             };
             if let Some(parent) = parent.filter(|d| d.is_dir()) {
                 if self.path_list.as_ref().map(|(d, _)| d != &parent).unwrap_or(true) {
@@ -5452,7 +5450,7 @@ impl App {
             }
         }
         // Recent and favorite folders whose path contains what was typed.
-        let needle = t.to_lowercase();
+        let needle = fs::own_slashes(&t.to_lowercase());
         let mut extra: Vec<(PathBuf, &'static str)> = Vec::new();
         for d in &self.recent_dirs {
             extra.push((d.clone(), tr!("Recent")));
@@ -5520,6 +5518,10 @@ impl App {
                 let mut t = p.display().to_string();
                 if !t.ends_with(std::path::MAIN_SEPARATOR) {
                     t.push(std::path::MAIN_SEPARATOR);
+                }
+                // Typed with "/" on Windows: it stays that way.
+                if cfg!(windows) && text0.contains('/') && !text0.contains('\\') {
+                    t = t.replace('\\', "/");
                 }
                 set_text = Some(t);
                 self.path_sel = None;
@@ -5667,7 +5669,7 @@ impl App {
                     (Some(rest), Some(h)) => format!("{}{}", h.display(), rest),
                     _ => text.trim().to_owned(),
                 };
-                let p = fs::typed_path(&typed);
+                let p = fs::typed_path_from(&typed, &self.current_dir());
                 if p.is_dir() || fs::is_unc_server(&p) || typed.is_empty() {
                     self.actions.push(Action::Navigate(p));
                 } else if p.is_file() {
@@ -5912,13 +5914,7 @@ impl App {
             } else if is_path {
                 self.columns[a].filter.clear();
                 resp.surrender_focus();
-                let text = if t == "/" && cfg!(windows) {
-                    let mut d = self.current_dir().display().to_string();
-                    if !d.ends_with('\\') {
-                        d.push('\\');
-                    }
-                    d
-                } else if t == "~" {
+                let text = if t == "~" {
                     let mut d = home_dir().map(|h| h.display().to_string()).unwrap_or_default();
                     d.push(std::path::MAIN_SEPARATOR);
                     d

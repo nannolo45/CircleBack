@@ -62,8 +62,9 @@ into it:
   subfolders.
 - **A path:** start with **/** (or `C:`, `\\server`, `~`, `smb://`). The path box
   turns into a path editor with folder suggestions; **Tab** completes, **Enter** goes
-  there. On Windows a lone **/** starts from the folder you are in. **Ctrl+L** opens
-  it directly.
+  there. On Windows **/** and **\\** both work, and a path with one of them in
+  front and no drive starts from the folder you are in, then from the top of its
+  drive. **Ctrl+L** opens it directly.
 - **A command:** start with **>** to get the command palette (the same as
   **Ctrl+K**): every action, sort, filter, place and setting.
 
