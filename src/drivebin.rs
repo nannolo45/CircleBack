@@ -13,7 +13,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -255,6 +255,10 @@ fn new_batch(root: &Path, items: Vec<Noted>) -> io::Result<PathBuf> {
 
 /// Remove the folder of a delete once nothing is left in it.
 fn tidy(batch: &Path) {
+    // Nothing of the storage's own bin.
+    if batch.parent().and_then(Path::file_name).is_none_or(|n| n != DIR) {
+        return;
+    }
     let only_note = std::fs::read_dir(batch).is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == NOTE)));
     if only_note {
         let _ = std::fs::remove_file(batch.join(NOTE));
@@ -262,21 +266,141 @@ fn tidy(batch: &Path) {
     }
 }
 
-/// In the bin, or around it: that can't go in there.
+/// In a bin, or around it: that can't go in there. What is in the storage's bin
+/// was deleted before.
 fn is_bin(root: &Path, p: &Path) -> bool {
     let first = p.strip_prefix(root).ok().and_then(|r| r.components().next());
-    first.is_none_or(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(DIR))
+    first.is_none_or(|c| {
+        let n = c.as_os_str().to_string_lossy();
+        n.eq_ignore_ascii_case(DIR) || is_network(root) && STORAGE_BINS.iter().any(|b| n.eq_ignore_ascii_case(b))
+    })
 }
 
-/// Move `paths`, all on the drive `root`, into its bin. One answer for each,
-/// in their order: where it is now. What the bin can't take stays where it is,
-/// with an error that `recycle::can_only_delete` knows.
+/// What network storage calls its own bin, at the top of a share: Synology,
+/// QNAP, Unraid, and others with Samba.
+const STORAGE_BINS: [&str; 4] = ["#recycle", "@Recycle", ".Recycle.Bin", ".recycle"];
+
+/// The bin folder of the network storage itself, if there is one to see. That
+/// doesn't mean that it is in use.
+pub fn storage_folder(root: &Path) -> Option<PathBuf> {
+    if !is_network(root) {
+        return None;
+    }
+    STORAGE_BINS.iter().map(|n| root.join(n)).find(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+}
+
+fn is_network(root: &Path) -> bool {
+    #[cfg(test)]
+    if test_drive(root).is_some() {
+        return true;
+    }
+    crate::recycle::drive_of(root).1 || std::env::var_os("CIRCLEBACK_BIN_ROOT").is_some_and(|r| root == Path::new(&r))
+}
+
+/// Where the network storage puts what is deleted, if it does so: the folder
+/// can be there with the bin turned off, and then nobody would ever empty it.
+/// Found out with a small file, once an hour.
+fn storage_bin(root: &Path) -> Option<PathBuf> {
+    const AGAIN: Duration = Duration::from_secs(60 * 60);
+    type Tried = HashMap<PathBuf, (Instant, Option<PathBuf>)>;
+    static TRIED: Mutex<Option<Tried>> = Mutex::new(None);
+    let folder = storage_folder(root)?;
+    // Held meanwhile: one try is enough for jobs side by side.
+    let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+    let tried = tried.get_or_insert_default();
+    if let Some((at, found)) = tried.get(root)
+        && at.elapsed() < AGAIN
+        && found.as_ref().is_none_or(|f| f.is_dir())
+    {
+        return found.clone();
+    }
+    let found = try_storage_bin(root, &folder);
+    tried.insert(root.to_path_buf(), (Instant::now(), found.clone()));
+    found
+}
+
+fn try_storage_bin(root: &Path, folder: &Path) -> Option<PathBuf> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let name = format!("CircleBack test {}-{}.txt", now.as_millis(), std::process::id());
+    let file = root.join(&name);
+    let text = "CircleBack looks where deleted files go. This file can be deleted.\r\n";
+    let made = std::fs::File::create_new(&file).and_then(|mut f| io::Write::write_all(&mut f, text.as_bytes()));
+    let gone = std::fs::remove_file(&file);
+    if made.is_err() || gone.is_err() {
+        return None;
+    }
+    #[cfg(test)]
+    tests::storage_takes(&file, text);
+    for wait in [0, 200, 800] {
+        std::thread::sleep(Duration::from_millis(wait));
+        // Some have a folder in there for each user.
+        let users = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).take(200);
+        for d in std::iter::once(folder.to_path_buf()).chain(users) {
+            let there = d.join(&name);
+            if there.symlink_metadata().is_ok() {
+                let _ = std::fs::remove_file(&there);
+                return Some(d);
+            }
+        }
+    }
+    None
+}
+
+/// Where the storage would have put it: with the folders it was in.
+fn into_storage_bin(root: &Path, bin: &Path, p: &Path, patience: &mut bool) -> io::Result<PathBuf> {
+    if is_bin(root, p) {
+        return Err(no_bin());
+    }
+    let to = bin.join(p.strip_prefix(root).map_err(|_| no_bin())?);
+    let (dir, name) = to.parent().zip(to.file_name()).ok_or_else(no_bin)?;
+    p.symlink_metadata()?;
+    std::fs::create_dir_all(dir)?;
+    let to = fs::unique_dest(dir, &name.to_string_lossy());
+    rename_patiently(p, &to, patience)?;
+    Ok(to)
+}
+
+/// In our own bin, not in that of the network storage.
+pub fn is_ours(kept: &Path) -> bool {
+    kept.ancestors().nth(2).and_then(Path::file_name).is_some_and(|n| n == DIR)
+}
+
+/// The network storage's bin on the drive of something in our bin.
+pub fn storage_folder_of(kept: &Path) -> Option<PathBuf> {
+    storage_folder(kept.ancestors().nth(3)?)
+}
+
+/// Move `paths`, all on the drive `root`, into its bin: the one the network
+/// storage has of its own if that works, else ours. Always a rename on the same
+/// drive, never a copy. One answer for each, in their order: where it is now.
+/// What no bin can take stays where it is, with an error that
+/// `recycle::can_only_delete` knows.
 pub fn put(root: &Path, paths: &[PathBuf]) -> Vec<io::Result<PathBuf>> {
     // On Linux the drive is found by its real path.
     let real = |p: &PathBuf| match (p.parent().and_then(|d| d.canonicalize().ok()), p.file_name()) {
         (Some(d), Some(n)) if cfg!(unix) => d.join(n),
         _ => p.clone(),
     };
+    let mut patience = true;
+    let mut out: Vec<Option<io::Result<PathBuf>>> = paths.iter().map(|_| None).collect();
+    if let Some(bin) = storage_bin(root) {
+        for (p, o) in paths.iter().zip(&mut out) {
+            match into_storage_bin(root, &bin, &real(p), &mut patience) {
+                Ok(to) => *o = Some(Ok(to)),
+                // Ours may still take it.
+                Err(_) => {}
+            }
+        }
+        if out.iter().any(Option::is_some) {
+            changed();
+        }
+    }
+    let left: Vec<PathBuf> = paths.iter().zip(&out).filter(|(_, o)| o.is_none()).map(|(p, _)| p.clone()).collect();
+    let mut ours = if left.is_empty() { Vec::new() } else { put_in_ours(root, &left, real, &mut patience) }.into_iter();
+    out.into_iter().map(|o| o.or_else(|| ours.next()).unwrap_or_else(|| Err(no_bin()))).collect()
+}
+
+fn put_in_ours(root: &Path, paths: &[PathBuf], real: impl Fn(&PathBuf) -> PathBuf, patience: &mut bool) -> Vec<io::Result<PathBuf>> {
     let stored: Vec<Option<(String, String)>> = paths
         .iter()
         .enumerate()
@@ -289,13 +413,12 @@ pub fn put(root: &Path, paths: &[PathBuf]) -> Vec<io::Result<PathBuf>> {
     let items: Vec<Noted> = stored.iter().flatten().map(|(s, f)| Noted { stored: s.clone(), from: f.clone() }).collect();
     let batch = if items.is_empty() { None } else { new_batch(root, items).ok() };
     let Some(batch) = batch else { return paths.iter().map(|_| Err(no_bin())).collect() };
-    let mut patience = true;
     let out: Vec<io::Result<PathBuf>> = paths
         .iter()
         .zip(&stored)
         .map(|(p, s)| {
             let to = batch.join(&s.as_ref().ok_or_else(no_bin)?.0);
-            match rename_patiently(p, &to, &mut patience) {
+            match rename_patiently(p, &to, patience) {
                 Ok(()) => Ok(to),
                 // Another disk is mounted in this folder.
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => Err(no_bin()),
@@ -380,7 +503,7 @@ pub fn take_out(stored: &Path, to: &Path) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, trf!("{} already exists", to.display())));
     }
     if stored.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-        return Err(io::Error::new(io::ErrorKind::NotFound, tr!("it is no longer in the CircleBack bin")));
+        return Err(io::Error::new(io::ErrorKind::NotFound, tr!("it is no longer in the bin")));
     }
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d)?;
@@ -392,18 +515,19 @@ pub fn take_out(stored: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Delete something in a bin for good.
-pub fn purge(stored: &Path) -> io::Result<()> {
+/// `each` hears how it goes on, and can end it.
+pub fn purge(stored: &Path, each: &mut crate::tally::Each) -> io::Result<()> {
     // Only ever what is in a bin: <drive>/DIR/<delete>/<item>.
     let mut up = stored.ancestors().skip(1);
     let batch = up.next();
     if up.next().and_then(Path::file_name).is_none_or(|n| n != DIR) || stored.file_name().is_none_or(|n| n == NOTE) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let r = match crate::ops::remove_any(stored) {
+    let r = match crate::tally::remove(stored, each) {
         Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
             // Windows doesn't delete what is marked read-only.
             writable(stored);
-            crate::ops::remove_any(stored)
+            crate::tally::remove(stored, each)
         }
         r => r,
     };
@@ -432,21 +556,6 @@ fn writable(p: &Path) {
     }
 }
 
-/// The size of a folder with all that is in it.
-pub fn folder_size(p: &Path) -> u64 {
-    let (mut sum, mut stack) = (0, vec![p.to_path_buf()]);
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            match e.metadata() {
-                Ok(m) if m.is_dir() => stack.push(e.path()),
-                Ok(m) if m.is_file() => sum += m.len(),
-                _ => {}
-            }
-        }
-    }
-    sum
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +565,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d.canonicalize().unwrap()
+    }
+
+    thread_local! {
+        /// The storage's bin of these tests: where it puts deleted files.
+        static STORAGE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub fn storage_takes(file: &Path, text: &str) {
+        STORAGE.with(|s| {
+            if let Some(d) = &*s.borrow() {
+                std::fs::write(d.join(file.file_name().unwrap()), text).unwrap();
+            }
+        });
+    }
+
+    fn names(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn the_storages_own_bin_comes_first() {
+        // Directly in there, or in a folder for the user.
+        for user in ["", "tom"] {
+            let d = drive(&format!("storage{user}"));
+            DRIVE.with(|x| *x.borrow_mut() = Some(d.clone()));
+            let bin = d.join("#recycle").join(user);
+            std::fs::create_dir_all(&bin).unwrap();
+            STORAGE.with(|s| *s.borrow_mut() = Some(bin.clone()));
+            std::fs::create_dir_all(d.join("a/sub")).unwrap();
+            std::fs::write(d.join("a/x.txt"), "one").unwrap();
+            let first = put(&d, &[d.join("a/x.txt")]).pop().unwrap().unwrap();
+            assert_eq!(first, bin.join("a/x.txt"));
+            std::fs::write(d.join("a/x.txt"), "two").unwrap();
+            let r: Vec<_> = put(&d, &[d.join("a/x.txt"), d.join("a/sub"), first.clone()]);
+            let second = r[0].as_ref().unwrap();
+            assert!(!is_ours(second) && second != &first);
+            assert_eq!((std::fs::read_to_string(&first).unwrap(), std::fs::read_to_string(second).unwrap()), ("one".into(), "two".into()));
+            assert_eq!(r[1].as_ref().unwrap(), &bin.join("a/sub"));
+            // What is in there already isn't put in a bin again.
+            assert!(crate::recycle::can_only_delete(r[2].as_ref().unwrap_err()));
+            // Neither our bin nor the test file is left.
+            assert_eq!((names(&d), names(&bin)), (vec!["#recycle".into(), "a".into()], vec!["a".into()]));
+            take_out(second, &d.join("a/x.txt")).unwrap();
+            assert_eq!(std::fs::read_to_string(d.join("a/x.txt")).unwrap(), "two");
+            assert!(bin.is_dir());
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_storage_bin_that_is_off_is_not_used() {
+        let d = drive("storage-off");
+        DRIVE.with(|x| *x.borrow_mut() = Some(d.clone()));
+        std::fs::create_dir(d.join("@Recycle")).unwrap();
+        std::fs::write(d.join("x"), "x").unwrap();
+        let kept = put(&d, &[d.join("x")]).pop().unwrap().unwrap();
+        assert!(is_ours(&kept) && kept.exists());
+        assert_eq!(storage_folder_of(&kept), Some(d.join("@Recycle")));
+        assert_eq!((names(&d), names(&d.join("@Recycle")).len()), (vec![DIR.into(), "@Recycle".into()], 0));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -498,8 +669,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "old");
         // Only what is in a bin can be purged.
-        assert!(purge(&d.join("f")).is_err() && purge(kept.parent().unwrap()).is_err());
-        purge(&kept).unwrap();
+        assert!(purge(&d.join("f"), &mut |_| Ok(())).is_err() && purge(kept.parent().unwrap(), &mut |_| Ok(())).is_err());
+        purge(&kept, &mut |_| Ok(())).unwrap();
         assert!(!kept.exists() && d.join("f").exists() && list(&d).unwrap().is_empty());
         std::fs::remove_dir_all(&d).unwrap();
     }

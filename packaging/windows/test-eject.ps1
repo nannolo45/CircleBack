@@ -18,8 +18,14 @@ assign
 diskpart /s "$dir\make.txt"
 if ($LASTEXITCODE -ne 0) { throw "diskpart failed" }
 try {
-    $disk = (Get-Volume | Where-Object FileSystemLabel -eq "CBTEST").DriveLetter
-    $disc = (Mount-DiskImage -PassThru $iso | Get-Volume).DriveLetter
+    Mount-DiskImage $iso | Out-Null
+    # Windows gives the letters a moment later.
+    foreach ($try in 1..60) {
+        $disk = (Get-Volume | Where-Object FileSystemLabel -eq "CBTEST").DriveLetter
+        $disc = (Get-DiskImage $iso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter
+        if ($disk -and $disc) { break }
+        Start-Sleep -Milliseconds 500
+    }
     if (-not $disk -or -not $disc) { throw "no letters: '$disk' '$disc'" }
     $env:CB_EJECT_DISK = "${disk}:\"
     $env:CB_EJECT_DISC = "${disc}:\"
