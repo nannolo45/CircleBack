@@ -1581,8 +1581,8 @@ impl<'a> Worker<'a> {
             Err(e) => Err(e),
         };
         if taken(&i.to)? {
-            // One without edits makes room, others only if the user said so.
-            if !i.over && crate::sidecars::there(&i.from, &i.to)? != crate::sidecars::There::Plain {
+            // One with nothing of its own makes room, others only if the user said so.
+            if !i.over && crate::sidecars::there(&i.from, &i.to)? != crate::sidecars::There::Less {
                 return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tr!("other edits are already next to the photo")));
             }
             let mut now = None;

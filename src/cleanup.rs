@@ -1539,7 +1539,7 @@ impl Edits {
                 Some(Is::Of(p, to, t, when)) => {
                     let p = &files[p];
                     i.keep = Some(Kept { path: p.path.clone(), raw: None, modified: p.modified });
-                    i.ticked = matches!(t, There::Nothing | There::Plain);
+                    i.ticked = matches!(t, There::Nothing | There::Less);
                     if let There::Others(changed) = t {
                         i.clash = true;
                         trace.edits.extend(changed.map(|c| (p.path.clone(), c)));
@@ -1551,12 +1551,13 @@ impl Edits {
             out.push((k, i));
         }
         // Several for one photo, from several copies of it: the last edits go
-        // there, and the others are for the user to look at. Those without any
-        // edits are not needed then.
+        // there, and the others are for the user to look at. Those with nothing
+        // more in them are not needed then.
         let mut idle: HashSet<usize> = HashSet::new();
         for mut same in by_place.into_values().filter(|s| s.len() > 1) {
             same.sort_by_key(|&(when, n)| (std::cmp::Reverse(when), n));
-            idle.extend(same[1..].iter().filter(|x| x.0.is_none()).map(|x| x.1));
+            let last = out[same[0].1].1.path.clone();
+            idle.extend(same[1..].iter().filter(|x| x.0.is_none() || there(&out[x.1].1.path, &last).is_ok_and(|t| t == There::Same)).map(|x| x.1));
             for &(_, n) in &same[1..] {
                 (out[n].1.clash, out[n].1.ticked) = (true, false);
             }
