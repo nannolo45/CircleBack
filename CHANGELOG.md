@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.71
+- Going to a search result with Enter or a double-click no longer closes the search: the file's folder opens in a new tab, and the search stays in the tab beside it, on the same result
+- Search everywhere is kept in a tab in the same way, and its window stays open when Ctrl+Enter opens a file
+
 ## 0.17.70
 - Emptying the CircleBack bin on a network drive says where to look if the space isn't free: many network drives have a recycle bin that can only be seen on their own web page
 - If a file disappears while its folder is being deleted for good, the rest of the folder is still deleted

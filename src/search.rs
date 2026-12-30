@@ -159,6 +159,8 @@ pub enum Row {
 }
 
 pub struct Search {
+    /// Each search keeps its own place in the list, also with several in tabs.
+    pub id: u64,
     pub root: PathBuf,
     pub query: String,
     /// A fixed list (Recent, Starred) shows this instead of "results for".
@@ -203,6 +205,11 @@ pub struct Search {
     rx: Receiver<Vec<Entry>>,
 }
 
+fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Search {
     /// Search under `root`.
     pub fn start(ctx: &egui::Context, root: PathBuf, query: String, show_hidden: bool) -> Self {
@@ -239,6 +246,7 @@ impl Search {
             .expect("spawn search thread");
         let root = root.unwrap_or_else(fs::root);
         Self {
+            id: next_id(),
             root,
             query,
             title: None,
@@ -276,6 +284,7 @@ impl Search {
         let (_tx, rx) = unbounded::<Vec<Entry>>();
         let n = entries.len();
         let mut s = Self {
+            id: next_id(),
             root: fs::root(),
             query: String::new(),
             title: Some(title.to_owned()),

@@ -3426,24 +3426,14 @@ impl App {
                 let Some(e) = self.search.as_ref().and_then(|s| s.entry_at(k)).cloned() else {
                     return;
                 };
-                // The search tab becomes a folder tab (Back returns here).
-                if let Some(s) = self.search.as_mut() {
-                    s.own_tab = false;
-                }
-                self.apply(Action::CloseSearch);
                 if let Some(par) = e.path.parent() {
-                    self.navigate(par, true);
-                    self.pending_select = Some(e.path.clone());
+                    self.new_tab_beside_search(par, Some(e.path.clone()));
                 }
             }
             Action::OpenResult(k) => {
                 if let Some(e) = self.search.as_ref().and_then(|s| s.entry_at(k)).cloned() {
                     if e.is_dir {
-                        if let Some(s) = self.search.as_mut() {
-                            s.own_tab = false;
-                        }
-                        self.apply(Action::CloseSearch);
-                        self.navigate(&e.path, true);
+                        self.new_tab_beside_search(&e.path, None);
                     } else {
                         self.remember_opened(&e.path);
                         self.open_file(&e.path);
@@ -3691,6 +3681,40 @@ impl App {
         self.tab += 1;
         self.tabs.insert(self.tab, TabState::default());
         self.set_chain(dir);
+    }
+
+    /// Go to a search result in a new tab: the search stays in its own.
+    fn new_tab_beside_search(&mut self, dir: &Path, select: Option<PathBuf>) {
+        // New tabs open in the left pane, and leaving the right pane drops its
+        // search: that one gets a tab first.
+        if self.pane != 0
+            && let Some(mut s) = self.search.take()
+        {
+            let from = self.current_dir();
+            let filter = std::mem::take(&mut self.columns[self.active].filter);
+            self.new_tab(&from);
+            let a = self.active;
+            self.columns[a].filter = filter;
+            s.own_tab = true;
+            self.search = Some(s);
+        }
+        self.new_tab(dir);
+        self.pending_select = select;
+    }
+
+    /// The results of Search everywhere go on in a tab.
+    fn global_to_tab(&mut self, mut s: Search) {
+        let dir = self.current_dir();
+        if self.search_new_tab || self.search.is_some() {
+            self.new_tab(&dir);
+            s.own_tab = true;
+        }
+        let a = self.active;
+        self.columns[a].filter = s.query.clone();
+        // The list in the tab starts at the top: scroll to the cursor.
+        s.last_offset = 0.0;
+        s.scroll_to_sel = true;
+        self.search = Some(s);
     }
 
     fn close_tab(&mut self, k: usize) {
@@ -6924,6 +6948,9 @@ impl App {
                 };
                 if a == GlobalAct::Open && !e.is_dir {
                     self.open_file(&e.path);
+                    // The search stays, for the next file.
+                    b.focus = true;
+                    self.global_bar = Some(b);
                     return;
                 }
                 // Folders open; files are shown in their folder.
@@ -6932,32 +6959,26 @@ impl App {
                 } else {
                     (e.path.parent().map(Path::to_path_buf).unwrap_or_default(), Some(e.path.clone()))
                 };
-                if self.search_new_tab {
-                    self.new_tab(&dir);
-                } else {
-                    self.search = None;
-                    self.navigate(&dir, true);
+                // The window would cover the folder: the search stays in a tab
+                // next to it, on the same result.
+                if let Some(mut s) = b.search.take() {
+                    s.moved = true;
+                    self.global_to_tab(s);
                 }
-                self.pending_select = select;
+                self.new_tab_beside_search(&dir, select);
             }
             GlobalAct::AllInTab => {
                 let Some(mut s) = b.search.take() else { return };
-                let dir = self.current_dir();
-                if self.search_new_tab || self.search.is_some() {
-                    self.new_tab(&dir);
-                    s.own_tab = true;
-                }
-                let a = self.active;
-                self.columns[a].filter = s.query.clone();
                 // What was selected there stays selected.
                 s.moved = s.marked_count() > 0;
-                self.search = Some(s);
+                self.global_to_tab(s);
             }
         }
     }
 
     fn global_bar_window(&mut self, ctx: &egui::Context) {
-        if self.global_bar.is_none() {
+        // A question about the file just opened comes first; the search waits.
+        if self.global_bar.is_none() || self.dialog.is_some() {
             return;
         }
         let pal = self.pal;
@@ -9007,7 +9028,7 @@ impl App {
         let cols = self.result_cols;
         let selection_mode = self.selection_mode;
         let mut sa = egui::ScrollArea::vertical()
-            .id_salt("search_results")
+            .id_salt(("search_results", s.id))
             .auto_shrink([false, false]);
         if std::mem::take(&mut s.scroll_to_sel) {
             let top = s.sel as f32 * ROW_H;
