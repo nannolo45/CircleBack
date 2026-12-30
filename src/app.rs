@@ -10991,7 +10991,7 @@ impl App {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
                 Dialog::SortByRules(d) => submit = rules_ui::sort_dialog(ui, d, &mut close, &mut act),
-                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut self.result_cols, &self.keymap, self.selection_mode, &mut close, &mut act),
+                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut self.result_cols, &self.keymap, self.selection_mode, &mut close),
                 Dialog::Health(root) => health_ui::health_dialog(ui, &self.pal, &mut self.health, root, &mut close),
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);

@@ -132,6 +132,15 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
+            since: "0.17.72",
+            icon: Glyph::Delete,
+            title: tr!("Your NAS's own recycle bin"),
+            why: tr!("Many network drives keep deleted files in a bin of their own, where they still take up space. Now you can see them, put them back or delete them for good."),
+            steps: vec![Step { spot: Spot::Bin, say: tr!("Click CircleBack bin, then The network drive's own at the top. It is there if your network drive has such a bin."), go: None }],
+            menu: None,
+            key: None,
+        },
+        Tip {
             since: "0.17.66",
             icon: Glyph::Eject,
             title: tr!("Eject drives"),
