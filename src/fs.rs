@@ -654,6 +654,33 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
+    fn typed_slashes_work_either_way() {
+        assert_eq!(typed_path("C:/Users/Tom").to_str(), Some(r"C:\Users\Tom"));
+        assert_eq!(typed_path("//nas/photos").to_str(), Some(r"\\nas\photos"));
+        let here = std::env::temp_dir().join(format!("circleback-slash-{}", std::process::id()));
+        std::fs::create_dir_all(here.join("in").join("deep")).unwrap();
+        // One slash in front: the open folder, then its drive.
+        assert_eq!(typed_path_from("/", &here), here);
+        assert_eq!(typed_path_from("/in/", &here), here.join("in"));
+        assert_eq!(typed_path_from("/in/deep", &here).to_str(), here.join("in").join("deep").to_str());
+        let top = here.ancestors().last().unwrap();
+        assert_eq!(typed_path_from("/no-such-folder", &here), top.join("no-such-folder"));
+        // Network paths and full paths are never looked for in the folder.
+        for t in ["//", "//nas/photos", "C:/in"] {
+            assert_eq!(typed_path_from(t, &here), typed_path(t));
+        }
+        std::fs::remove_dir_all(&here).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn typed_slashes_stay_on_linux() {
+        assert_eq!(typed_path_from("/etc/x", Path::new("/usr")), Path::new("/etc/x"));
+        assert_eq!(typed_path(r"/tmp/a\b"), Path::new(r"/tmp/a\b"));
+    }
+
+    #[test]
     fn natural_order() {
         let mut v = vec!["file10", "file2", "file1", "a", "file02"];
         v.sort_by(|a, b| natural_cmp(a, b));
@@ -800,7 +827,7 @@ pub fn is_unc_server(p: &Path) -> bool {
 }
 
 /// What was typed in the path bar, made into a path: smb://server/share
-/// becomes \\server\share on Windows.
+/// becomes \\server\share on Windows, and "/" works like "\" there.
 pub fn typed_path(t: &str) -> PathBuf {
     let t = t.trim();
     if let Some(rest) = t.strip_prefix("smb://").or_else(|| t.strip_prefix("SMB://")) {
@@ -821,7 +848,31 @@ pub fn typed_path(t: &str) -> PathBuf {
             return p;
         }
     }
-    PathBuf::from(t)
+    PathBuf::from(own_slashes(t))
+}
+
+/// Typed text with this system's slashes: "/" becomes "\" on Windows.
+pub fn own_slashes(t: &str) -> String {
+    if cfg!(windows) { t.replace('/', r"\") } else { t.to_owned() }
+}
+
+/// `typed_path`, for text typed while the folder `here` is open. On Windows a
+/// path with one slash in front and no drive (/Photos) is looked for in
+/// `here`, then at the top of its drive. Elsewhere it is a full path already.
+pub fn typed_path_from(t: &str, here: &Path) -> PathBuf {
+    let p = typed_path(t);
+    if !cfg!(windows) || here.as_os_str().is_empty() || !p.has_root() || p.is_absolute() || p.to_string_lossy().starts_with(r"\\") {
+        return p;
+    }
+    let rest: PathBuf = p.components().skip(1).collect();
+    if rest.as_os_str().is_empty() {
+        return here.to_path_buf();
+    }
+    let inside = here.join(&rest);
+    if inside.exists() {
+        return inside;
+    }
+    here.ancestors().last().unwrap_or(here).join(rest)
 }
 
 /// The shared folders of a server.

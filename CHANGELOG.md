@@ -6,6 +6,11 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.76
+- Fixed on Windows: a / typed into the search box to start a path stays a /. Before, it turned into the path of the open folder, with a \ at the end
+- Paths typed with / open just like those with \, network paths such as //nas/photos too, and the suggestions work for both
+- On Windows, a path like /Photos is looked for in the open folder first, then at the top of its drive
+
 ## 0.17.74
 - New list in Clean up, Edits without their photo (XMP): it finds XMP files that were left behind when their photo was removed or moved, and puts them next to the photo. The photo is found by its name, time and camera, in any folder. Ctrl+Z moves them back
 - Clean up now looks after the XMP files when it removes copies of a photo: edits that only the removed copy has are kept with the photo that stays
