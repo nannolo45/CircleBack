@@ -23,6 +23,7 @@ use crate::keymap::{self, Keymap};
 use crate::quicklook::QuickLook;
 use crate::loader::Loader;
 use crate::i18n::LangChoice;
+use crate::tally::Freed;
 use crate::ops::{Op, Ops, TRASH_NAME};
 use crate::preview::Preview;
 use crate::search::Search;
@@ -7692,6 +7693,8 @@ impl App {
                 );
                 let frac = if p.total_bytes > 0 {
                     p.done_bytes as f32 / p.total_bytes as f32
+                } else if let Some(Freed { done, total: Some(total @ 1..) }) = p.freed {
+                    done as f32 / total as f32
                 } else if p.total_items > 0 {
                     p.done_items as f32 / p.total_items as f32
                 } else {
@@ -7720,6 +7723,11 @@ impl App {
                                 if left < 60.0 { format!("{left:.0} s") } else { trf!("{:.0} min", left / 60.0) }
                             );
                         }
+                    }
+                    match p.freed {
+                        Some(Freed { done, total: Some(total) }) if total > 0 => info = trf!("{} of {}", fs::format_size(done), fs::format_size(total)),
+                        Some(Freed { done, total: None }) if done > 0 => info = fs::format_size(done),
+                        _ => {}
                     }
                     if p.total_items > 1 && info.is_empty() {
                         info = trf!("{} of {}", p.done_items, p.total_items);
@@ -10833,7 +10841,7 @@ impl App {
                     properties_ui(ui, pr, &mut close, &mut act);
                 }
                 Dialog::SortByRules(d) => submit = rules_ui::sort_dialog(ui, d, &mut close, &mut act),
-                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut close),
+                Dialog::Bin => submit = bin_ui::bin_dialog(ui, &self.pal, &mut self.bins, &mut close, &mut act),
                 Dialog::Health(root) => health_ui::health_dialog(ui, &self.pal, &mut self.health, root, &mut close),
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);

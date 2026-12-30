@@ -6,6 +6,12 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.68
+- If your network storage (NAS) has a recycle bin of its own that is turned on, deleted files now go straight there instead of into the CircleBack bin first. Ctrl+Z still brings them back
+- The CircleBack bin window shows which network drives have such a bin and opens it, because space there is only free once that bin is emptied
+- Deletions show how many GB are gone and of how many, where that is known. You can also pause or cancel in the middle of a large folder
+- Deleting files inside the recycle bin of a network drive asks and deletes them for good, instead of moving them to another bin
+
 ## 0.17.66
 - New Eject for USB drives, memory cards and discs: right-click the drive, or use the button on its card on the Drives page. CircleBack waits for running copies, closes what it has open there itself and tells you when it is safe to unplug
 - If another program still uses the drive, CircleBack says so and leaves the drive connected

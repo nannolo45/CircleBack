@@ -5317,10 +5317,10 @@ Moved to the CircleBack bin: {}
 	de={summary}: fertig. Im CircleBack-Papierkorb: {}
 	ru={summary}: готово. В корзине CircleBack: {}
 	it={summary}: fatto. Nel cestino di CircleBack: {}
-it is no longer in the CircleBack bin
-	de=es ist nicht mehr im CircleBack-Papierkorb
-	ru=этого больше нет в корзине CircleBack
-	it=non è più nel cestino di CircleBack
+it is no longer in the bin
+	de=es ist nicht mehr im Papierkorb
+	ru=этого больше нет в корзине
+	it=non è più nel cestino
 Never##empty bin
 	de=Nie
 	ru=Никогда
@@ -5693,3 +5693,19 @@ Click the eject button on the drive's card and wait until CircleBack says it is 
 	de=Klicken Sie auf der Karte des Laufwerks auf den Auswurfknopf und warten Sie, bis CircleBack sagt, dass Sie es sicher abziehen können.
 	ru=Нажмите кнопку извлечения на карточке диска и дождитесь, пока CircleBack сообщит, что его можно безопасно отключить.
 	it=Fai clic sul pulsante di espulsione sulla scheda dell'unità e aspetta che CircleBack dica che puoi scollegarla in sicurezza.
+Moved to the network drive's own recycle bin: {}
+	de=In den eigenen Papierkorb des Netzlaufwerks verschoben: {}
+	ru=Перемещено в собственную корзину сетевого диска: {}
+	it=Spostati nel cestino proprio dell'unità di rete: {}
+{summary}: done. The network drive may keep them in its own recycle bin ({}): the space is free once that is emptied too
+	de={summary}: fertig. Das Netzlaufwerk behält sie vielleicht in seinem eigenen Papierkorb ({}): Der Platz ist erst frei, wenn auch der geleert ist
+	ru={summary}: готово. Сетевой диск может хранить их в собственной корзине ({}): место освободится, когда очистят и её
+	it={summary}: fatto. L'unità di rete potrebbe conservarli nel proprio cestino ({}): lo spazio si libera quando viene svuotato anche quello
+Open it
+	de=Öffnen
+	ru=Открыть
+	it=Apri
+{} has a recycle bin of its own ({}). If it is turned on, deleted files go there, and space is only free once it is emptied.
+	de={} hat einen eigenen Papierkorb ({}). Ist er eingeschaltet, kommen gelöschte Dateien dorthin, und der Platz ist erst frei, wenn er geleert ist.
+	ru=На {} есть собственная корзина ({}). Если она включена, удалённые файлы попадают туда, и место освободится только после её очистки.
+	it={} ha un cestino proprio ({}). Se è attivo, i file eliminati finiscono lì e lo spazio si libera solo quando viene svuotato.

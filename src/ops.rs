@@ -17,6 +17,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::claims::{Claims, Collect};
 use crate::watches::Watches;
 use crate::copy;
+use crate::tally::{self, Freed, Tally};
 use crate::elevate::{self, Cmd};
 use crate::fs;
 use crate::zipper::{self, Item};
@@ -74,6 +75,8 @@ pub enum Op {
     /// Delete things in CircleBack's own bin for good.
     EmptyBin {
         paths: Vec<PathBuf>,
+        /// Their sizes, as far as they are known (or nothing).
+        sizes: Vec<Option<u64>>,
     },
     /// Make drives ready to be unplugged: one, and what leaves with it.
     Eject {
@@ -103,7 +106,7 @@ impl Op {
             Op::Extract { archive, .. } => trf!("Extracting {}", crate::archive::whole_name(archive)),
             Op::Organize { steps, .. } => trf!("Sorting {}", n(steps.len())),
             Op::PutBack { items } => trf!("Putting back {}", n(items.len())),
-            Op::EmptyBin { paths } => trf!("Deleting {} from the CircleBack bin", n(paths.len())),
+            Op::EmptyBin { paths, .. } => trf!("Deleting {} from the CircleBack bin", n(paths.len())),
             Op::Eject { roots } => trf!("Ejecting {}", drive_names(roots)),
             Op::Undo(u) => trf!("Undoing: {}", u.label),
         }
@@ -129,7 +132,7 @@ impl Op {
                     }
                 }
             }
-            Op::Trash { paths } | Op::DeletePermanently { paths } | Op::EmptyBin { paths } => paths.iter().for_each(|p| c.takes(p)),
+            Op::Trash { paths } | Op::DeletePermanently { paths } | Op::EmptyBin { paths, .. } => paths.iter().for_each(|p| c.takes(p)),
             Op::Rename { from, to } => {
                 c.takes(from);
                 c.makes(to);
@@ -262,6 +265,8 @@ pub struct Progress {
     pub conflict: Option<Conflict>,
     /// Still counting what has to be done.
     pub scanning: bool,
+    /// Of a deletion: how much of the drive it frees.
+    pub freed: Option<Freed>,
 }
 
 struct Ctrl {
@@ -416,6 +421,7 @@ impl Submitter {
                     ctx: &me.ctx,
                     admin: Admin::NotAsked,
                     replaced_running: false,
+                    tally: None,
                 };
                 if let Ok(mut p) = ctrl.progress.lock() {
                     p.started = Some(Instant::now());
@@ -563,6 +569,8 @@ struct Worker<'a> {
     admin: Admin,
     /// CircleBack's own running exe was replaced (it was moved aside).
     replaced_running: bool,
+    /// How much a deletion frees.
+    tally: Option<Tally>,
 }
 
 enum Admin {
@@ -911,6 +919,10 @@ impl<'a> Worker<'a> {
         let mut no_trash: Vec<PathBuf> = Vec::new();
         // How many of the deleted went to CircleBack's own bin.
         let mut in_bin = 0;
+        // And to the bin of the network storage.
+        let mut in_storage = 0;
+        // That bin, where files deleted from ours may have ended up.
+        let mut second_bin: Option<PathBuf> = None;
         // What is missing in a new zip, and why.
         let mut left_out: Vec<String> = Vec::new();
         match op {
@@ -931,6 +943,7 @@ impl<'a> Worker<'a> {
                 undo_label = trf!("delete of {}", count(paths.len()));
                 let total = paths.len();
                 self.update(|p| p.total_items = total as u64);
+                self.tally = Some(Tally::new(&paths, &[], false));
                 let mut stayed: Vec<(String, std::io::Error)> = Vec::new();
                 let mut parts = crate::recycle::Parts::new(paths);
                 while let Some(chunk) = parts.next() {
@@ -942,14 +955,21 @@ impl<'a> Worker<'a> {
                     let (here, missing): (Vec<PathBuf>, Vec<PathBuf>) = chunk.iter().cloned().partition(|p| p.symlink_metadata().is_ok());
                     let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
                     stayed.extend(missing.iter().map(|p| (fs::display_name(p), gone())));
+                    self.look_at(&here);
                     let mut refused: Vec<PathBuf> = Vec::new();
                     for (p, r) in here.iter().zip(crate::recycle::recycle(&here)) {
                         match r.or_else(|e| self.guarded(Cmd::Trash(p), || Err(e))) {
-                            Ok(()) => steps.push(UndoStep::Restore(p.clone())),
+                            Ok(()) => {
+                                self.moved(p, true);
+                                steps.push(UndoStep::Restore(p.clone()))
+                            }
                             Err(e) if crate::recycle::can_only_delete(&e) && !is_sharing(&e) && p.symlink_metadata().is_ok() => {
                                 refused.push(p.clone())
                             }
-                            Err(e) => stayed.push((fs::display_name(p), e)),
+                            Err(e) => {
+                                self.moved(p, false);
+                                stayed.push((fs::display_name(p), e))
+                            }
                         }
                     }
                     self.update(|p| p.done_items += (chunk.len() - refused.len()) as u64);
@@ -959,7 +979,9 @@ impl<'a> Worker<'a> {
                     }
                     let before = steps.len();
                     let r = self.to_bin(refused, &mut steps, &mut stayed, &mut no_trash);
-                    in_bin += steps.len() - before;
+                    let ours = |s: &&UndoStep| matches!(s, UndoStep::FromBin { now, .. } if crate::drivebin::is_ours(now));
+                    in_bin += steps[before..].iter().filter(ours).count();
+                    in_storage += steps[before..].iter().filter(|s| !ours(s)).count();
                     if r.is_err() {
                         errors.push(CANCELLED.into());
                         break;
@@ -976,36 +998,47 @@ impl<'a> Worker<'a> {
             Op::DeletePermanently { paths } => {
                 undoable = false;
                 self.update(|p| p.total_items = paths.len() as u64);
-                for p in paths {
+                self.tally = Some(Tally::new(&paths, &[], true));
+                for (k, p) in paths.into_iter().enumerate() {
                     if self.checkpoint().is_err() {
                         errors.push(CANCELLED.into());
                         break;
                     }
                     self.update(|pr| pr.current = fs::display_name(&p));
-                    let r = self.guarded(Cmd::Remove(&p), || {
-                        if p.is_dir() {
-                            std::fs::remove_dir_all(&p)
-                        } else {
-                            std::fs::remove_file(&p)
-                        }
-                    });
+                    let mut r = self.removing(k, |each| tally::remove(&p, each));
+                    if r.as_ref().is_err_and(|e| e.to_string() != CANCELLED) {
+                        // The system's own way may know more.
+                        r = self.guarded(Cmd::Remove(&p), || if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) });
+                    }
                     if let Err(e) = r {
+                        if e.to_string() == CANCELLED {
+                            errors.push(CANCELLED.into());
+                            break;
+                        }
                         errors.push(format!("{}: {e}", p.display()));
                     }
                     self.update(|pr| pr.done_items += 1);
                 }
             }
-            Op::EmptyBin { paths } => {
+            Op::EmptyBin { paths, sizes } => {
                 undoable = false;
+                let _quiet = tally::quiet();
+                self.tally = Some(Tally::new(&paths, &sizes, true));
                 self.update(|p| p.total_items = paths.len() as u64);
+                second_bin = paths.first().and_then(|p| crate::drivebin::storage_folder_of(p));
                 let mut stayed = Vec::new();
-                for p in &paths {
+                for (k, p) in paths.iter().enumerate() {
                     if self.checkpoint().is_err() {
                         errors.push(CANCELLED.into());
                         break;
                     }
                     self.update(|pr| pr.current = fs::display_name(p));
-                    if let Err(e) = crate::drivebin::purge(p) {
+                    let r = self.removing(k, |each| crate::drivebin::purge(p, each));
+                    if let Err(e) = r {
+                        if e.to_string() == CANCELLED {
+                            errors.push(CANCELLED.into());
+                            break;
+                        }
                         stayed.push((fs::display_name(p), explain_in_use(p, e)));
                     }
                     self.update(|pr| pr.done_items += 1);
@@ -1018,6 +1051,7 @@ impl<'a> Worker<'a> {
             Op::Eject { .. } => {}
             Op::PutBack { items } => {
                 undoable = false;
+                let _quiet = tally::quiet();
                 self.update(|p| p.total_items = items.len() as u64);
                 let mut stayed = Vec::new();
                 for k in &items {
@@ -1122,6 +1156,7 @@ impl<'a> Worker<'a> {
                 }
             }
         }
+        self.tally = None;
         let moved = steps.len();
         let undo = (undoable && !steps.is_empty()).then(|| UndoEntry {
             label: undo_label,
@@ -1166,6 +1201,10 @@ impl<'a> Worker<'a> {
                     trf!("{summary}: done. Restart CircleBack to use the new version")
                 } else if in_bin > 0 && in_bin == moved {
                     trf!("Moved to the CircleBack bin: {}", count(in_bin))
+                } else if in_storage > 0 && in_storage == moved {
+                    trf!("Moved to the network drive's own recycle bin: {}", count(in_storage))
+                } else if let Some(d) = &second_bin {
+                    trf!("{summary}: done. The network drive may keep them in its own recycle bin ({}): the space is free once that is emptied too", d.display())
                 } else if in_bin > 0 {
                     trf!("{summary}: done. In the CircleBack bin: {}", count(in_bin))
                 } else {
@@ -1202,6 +1241,47 @@ impl<'a> Worker<'a> {
         }
     }
 
+    fn show_freed(&self) {
+        if let Some(t) = &self.tally {
+            let f = t.freed();
+            self.update(|p| p.freed = f);
+        }
+    }
+
+    /// Before these are moved to a bin.
+    fn look_at(&self, paths: &[PathBuf]) {
+        if let Some(t) = &self.tally {
+            paths.iter().for_each(|p| t.look(p));
+        }
+    }
+
+    /// `p` went to a bin as a whole, or stayed.
+    fn moved(&mut self, p: &Path, ok: bool) {
+        if let Some(t) = &mut self.tally {
+            t.moved(p, ok);
+        }
+        self.show_freed();
+    }
+
+    /// Remove item `k` file by file with `f`, counting what is gone.
+    fn removing(&mut self, k: usize, f: impl FnOnce(&mut dyn FnMut(u64) -> std::io::Result<()>) -> std::io::Result<()>) -> std::io::Result<()> {
+        let Some(mut t) = self.tally.take() else { return f(&mut |_| Ok(())) };
+        t.begin(k);
+        let mut n = 0;
+        let report = self.report();
+        let r = f(&mut |bytes| {
+            n += bytes;
+            t.add(bytes);
+            let freed = t.freed();
+            report.update(|p| p.freed = freed);
+            report.checkpoint()
+        });
+        t.end(k, n);
+        self.tally = Some(t);
+        self.show_freed();
+        r
+    }
+
     /// What the Recycle Bin refused goes to CircleBack's own bin, if the drive
     /// can have one; the rest to `no_trash`. Err: cancelled.
     fn to_bin(
@@ -1229,8 +1309,10 @@ impl<'a> Worker<'a> {
             while let Some(part) = parts.next() {
                 self.checkpoint()?;
                 self.update(|p| p.current = fs::display_name(&part[0]));
+                self.look_at(part);
                 let refused = no_trash.len();
                 for (p, r) in part.iter().zip(crate::drivebin::put(&root, part)) {
+                    self.moved(p, r.is_ok());
                     match r {
                         Ok(now) => steps.push(UndoStep::FromBin { now, was: p.clone() }),
                         Err(e) if crate::recycle::can_only_delete(&e) && !is_sharing(&e) && p.symlink_metadata().is_ok() => no_trash.push(p.clone()),
@@ -2230,7 +2312,7 @@ mod tests {
             last_repaint: AtomicU64::new(0),
         };
         let ctx = egui::Context::default();
-        Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(op)
+        Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op)
     }
 
     /// Links stay links, a pipe is reported instead of waited for, and the
@@ -2310,7 +2392,7 @@ mod tests {
                 false
             });
             let ctx = egui::Context::default();
-            let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(op);
+            let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op);
             assert!(t.join().unwrap(), "asked");
             let p = ctrl.progress.lock().unwrap().clone();
             assert_eq!(p.done_bytes, p.total_bytes);
@@ -2427,7 +2509,7 @@ mod tests {
                 c.cancel.store(true, Ordering::Relaxed);
             });
             let ctx = egui::Context::default();
-            let _ = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }
+            let _ = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }
                 .run(Op::Copy { sources: sources.clone(), dest_dir: dir.join("out") });
             t.join().unwrap();
             for e in std::fs::read_dir(dir.join("out")).unwrap() {
@@ -2467,7 +2549,7 @@ mod tests {
             last_repaint: AtomicU64::new(0),
         };
         let ctx = egui::Context::default();
-        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false };
+        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None };
         let mut go = |to: &str| {
             let mut batch = Batch::default();
             let dst = dir.join("out").join(to);
@@ -2537,7 +2619,7 @@ mod tests {
             last_repaint: AtomicU64::new(0),
         };
         let ctx = egui::Context::default();
-        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false };
+        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None };
         let mut batch = Batch::default();
         let dst = dir.join("out/moved");
         batch.add(Pending { src: dir.join("a"), dst: dst.clone(), target: dst, replace: false });
@@ -2575,6 +2657,7 @@ mod tests {
             ctx: &ctx,
             admin: Admin::Granted(elevate::Helper::in_process()),
             replaced_running: false,
+            tally: None,
         };
         let r = w.run(Op::Copy {
             sources: vec![dir.join("src/app.exe"), dir.join("src/sub")],
@@ -2711,7 +2794,7 @@ mod tests {
             asked
         });
         let ctx = egui::Context::default();
-        let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false }.run(Op::Copy {
+        let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(Op::Copy {
             sources: vec![dir.join("a/p.txt"), dir.join("a/q.txt")],
             dest_dir: dir.join("b"),
         });
@@ -2900,7 +2983,7 @@ mod trash_fallback {
             let bin = |r: &OpResult| r.undo.iter().flat_map(|u| &u.steps).filter_map(|s| match s { UndoStep::FromBin { now, .. } => Some(now.clone()), _ => None }).collect::<Vec<_>>();
             let paths = bin(&r);
             assert_eq!(paths.len(), 2);
-            let r = tests::run(Op::EmptyBin { paths: paths.clone() });
+            let r = tests::run(Op::EmptyBin { paths: paths.clone(), sizes: Vec::new() });
             assert!(!r.is_error && paths.iter().all(|p| !p.exists()), "{}", r.message);
             let _ = std::fs::remove_dir(root.join(crate::drivebin::DIR));
         }
@@ -2933,7 +3016,7 @@ mod trash_fallback {
         let back = tests::run(Op::PutBack { items: vec![at(&paths[0])] });
         assert!(!back.is_error && std::fs::read_to_string(&paths[0]).unwrap() == "new", "{}", back.message);
         assert_eq!(std::fs::read_to_string(back.select.unwrap()).unwrap(), paths[0].to_str().unwrap());
-        assert!(!tests::run(Op::EmptyBin { paths: vec![at(&paths[1]).path] }).is_error);
+        assert!(!tests::run(Op::EmptyBin { paths: vec![at(&paths[1]).path], sizes: Vec::new() }).is_error);
         // Undo brings back the others and says which it can't.
         let u = tests::run(Op::Undo(r.undo.unwrap()));
         assert!(u.is_error && u.message.contains("1.txt"), "{}", u.message);
