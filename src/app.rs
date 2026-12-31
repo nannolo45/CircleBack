@@ -88,6 +88,8 @@ const MAX_AUTO_COL_W: f32 = 560.0;
 const MIN_AUTO_COL_W: f32 = 220.0;
 const MIN_COL_W: f32 = 140.0;
 const MAX_COL_W: f32 = 900.0;
+/// Squeezed columns leave out fields to keep this much of a name.
+const READABLE_NAME_W: f32 = 160.0;
 const TAB_STRIP_H: f32 = 38.0;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -1171,6 +1173,11 @@ pub struct App {
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     scroll_columns_to_active: bool,
+    /// Scroll there once more when the folder being read is listed: its
+    /// column gets its real width only then.
+    scroll_columns_when_listed: bool,
+    /// The Miller column being drawn is narrower than it wants to be.
+    column_squeezed: bool,
     /// Width of the column area last frame (a resize keeps the active column in view).
     miller_area_w: f32,
     pending_select: Option<PathBuf>,
@@ -1696,6 +1703,8 @@ impl App {
             back: Vec::new(),
             forward: Vec::new(),
             scroll_columns_to_active: true,
+            scroll_columns_when_listed: false,
+            column_squeezed: false,
             miller_area_w: 0.0,
             pending_select: None,
             places,
@@ -1907,6 +1916,18 @@ impl App {
 
     fn own_col_w(&self, i: usize) -> Option<f32> {
         self.columns.get(i).and_then(|c| self.col_w.get(&c.dir)).copied()
+    }
+
+    /// Width column `i` gets when there is room: set by hand, or wide enough
+    /// for the longest name and the fields, within reason.
+    fn wanted_col_w(&mut self, ctx: &egui::Context, i: usize, auto_w: f32) -> f32 {
+        match self.own_col_w(i) {
+            Some(w) => w,
+            None if !self.split && self.miller_w <= 0.0 => {
+                self.fit_col_w(ctx, i, false).map_or(auto_w, |f| f.clamp(MIN_AUTO_COL_W, MAX_AUTO_COL_W))
+            }
+            None => auto_w,
+        }
     }
 
     /// Width of Miller column `i` as drawn last (for the keyboard resize).
@@ -2519,6 +2540,7 @@ impl App {
             Action::StartDrag(path) => {
                 // Don't scroll the columns under the pointer while dragging.
                 self.scroll_columns_to_active = false;
+                self.scroll_columns_when_listed = false;
                 let mut paths = self.selection();
                 if !paths.contains(&path)
                     || self.columns[self.active].dir.as_path()
@@ -9319,7 +9341,16 @@ impl App {
             self.miller_area_w = area_w;
             scroll_to_active = true;
         }
+        // The active column and the folder open next to it.
+        let last_wanted = (self.active + 1).min(self.columns.len() - 1);
+        let listed = (self.active..=last_wanted).all(|i| self.loader.peek(&self.columns[i].dir).is_some());
+        if scroll_to_active {
+            self.scroll_columns_when_listed = !listed;
+        } else if listed && std::mem::take(&mut self.scroll_columns_when_listed) {
+            scroll_to_active = true;
+        }
         let mut active_rect = None;
+        let mut open_rect = None;
         let n = self.columns.len();
         let height = ui.available_height();
         let auto_w = if self.split {
@@ -9331,6 +9362,16 @@ impl App {
         } else {
             COL_W + self.miller_fields.iter().map(|f| f.width(true)).sum::<f32>()
         };
+        // Narrow window: the two share the space, so the folder picked in the
+        // active column can always be entered.
+        let pair = (!self.split && last_wanted > self.active).then(|| {
+            let ctx = ui.ctx().clone();
+            let set = self.miller_w > 0.0 || self.own_col_w(self.active).is_some();
+            let a = self.wanted_col_w(&ctx, self.active, auto_w);
+            let b = self.wanted_col_w(&ctx, last_wanted, auto_w);
+            let (pa, pb) = share_width(a, set, b, area_w);
+            ((pa, pa < a), (pb, pb < b))
+        });
         egui::ScrollArea::horizontal()
             .id_salt("miller")
             .auto_shrink([false, false])
@@ -9342,15 +9383,13 @@ impl App {
                         if i >= self.columns.len() {
                             break;
                         }
-                        // Automatic width: wide enough for the longest name
-                        // and the fields, within reason.
-                        let col_w = match self.own_col_w(i) {
-                            Some(w) => w,
-                            None if !self.split && self.miller_w <= 0.0 => {
+                        let (col_w, squeezed) = match pair {
+                            Some((a, _)) if i == self.active => a,
+                            Some((_, b)) if i == last_wanted => b,
+                            _ => {
                                 let ctx = ui.ctx().clone();
-                                self.fit_col_w(&ctx, i, false).map_or(auto_w, |f| f.clamp(MIN_AUTO_COL_W, MAX_AUTO_COL_W))
+                                (self.wanted_col_w(&ctx, i, auto_w), false)
                             }
-                            None => auto_w,
                         };
                         let (rect, _) = ui.allocate_exact_size(vec2(col_w, height), Sense::hover());
                         let mut child = ui.new_child(
@@ -9359,6 +9398,7 @@ impl App {
                                 .id_salt(("col", i))
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                         );
+                        self.column_squeezed = squeezed;
                         self.draw_column(&mut child, i, rect);
                         // Drag the divider to resize: this column, or all
                         // of them with Shift. Double-click: back to automatic.
@@ -9411,24 +9451,26 @@ impl App {
                                     ui.scroll_to_rect(rect, Some(egui::Align::Max));
                                 }
                             } else {
-                                // The active column and everything after it
-                                // when they fit; otherwise the active column
-                                // wins (narrow windows).
                                 if i == self.active {
                                     active_rect = Some(rect);
                                 }
-                                if i == n - 1 {
-                                    let r = active_rect.map_or(rect, |a| a.union(rect));
-                                    if r.width() <= area_w {
-                                        ui.scroll_to_rect(r, None);
-                                        active_rect = None;
-                                    }
+                                if i == last_wanted {
+                                    open_rect = Some(rect);
                                 }
                             }
                         }
                     }
-                    if let Some(r) = active_rect {
-                        ui.scroll_to_rect(r, None);
+                    if let (Some(a), Some(b)) = (active_rect, open_rect) {
+                        let both = a.union(b);
+                        if both.width() <= area_w + 0.5 {
+                            ui.scroll_to_rect(both, None);
+                        } else {
+                            // No room for both even when shared: the open
+                            // folder wins, from its left edge if it is wider
+                            // than the window.
+                            let align = if b.width() > area_w { egui::Align::Min } else { egui::Align::Max };
+                            ui.scroll_to_rect(b, Some(align));
+                        }
                     }
                 });
             });
@@ -9565,7 +9607,13 @@ impl App {
         let drawn = scroll_state(&body_ui, salt);
         let from = self.columns[i].last_offset;
         let offset = self.scroll_offset_for(i, view.sel_pos, lines, from, body.height()).or((drawn != from).then_some(from));
-        let fields = self.column_fields();
+        let mut fields = self.column_fields();
+        if self.column_squeezed {
+            let name_x = if self.row_h > ROW_H + 2.0 { 16.0 + (self.row_h - 8.0) + 10.0 } else { 40.0 };
+            let room = rect.width() - name_x - theme::SP_M - 10.0 - ROW_INSET;
+            let name = self.columns[i].vis_name_w.unwrap_or(READABLE_NAME_W).min(READABLE_NAME_W);
+            drop_fields(&mut fields, room - name);
+        }
         // Widest name in this folder: the row packs name, fields and chevron
         // together and leaves any extra width empty at the end.
         // Rows pack to the widest name on screen right now, so a long name
@@ -12067,6 +12115,31 @@ fn row_zone(shape: Rect, line: Rect, gap: f32) -> Rect {
     Rect::from_x_y_ranges(shape.x_range(), line.y_range().expand(gap / 2.0))
 }
 
+/// Widths of the active column and of the folder open next to it, narrowed
+/// where needed so that both show in `area`. The active column keeps at least
+/// half, or all but a small column if its width was `set` by hand. Windows too
+/// small for two columns leave both as they are.
+fn share_width(active: f32, set: bool, open: f32, area: f32) -> (f32, f32) {
+    let half = area / 2.0;
+    if active + open <= area || half < MIN_COL_W {
+        return (active, open);
+    }
+    let keep = if set { half.max(area - MIN_AUTO_COL_W) } else { half };
+    let a = active.min(keep.max(area - open));
+    (a, open.min(area - a))
+}
+
+/// Leaves out fields until the rest fit in `room`, so names stay readable in
+/// a squeezed column. The size (or item count) goes last.
+fn drop_fields(fields: &mut Vec<Field>, room: f32) {
+    for f in [Field::Kind, Field::Created, Field::Modified, Field::Size] {
+        if fields.iter().map(|f| f.width(true)).sum::<f32>() <= room {
+            break;
+        }
+        fields.retain(|x| *x != f);
+    }
+}
+
 /// The folder shown in the column after `col`.
 fn open_child(columns: &[Column], col: usize) -> Option<&Path> {
     columns.get(col + 1).map(|c| c.dir.as_path())
@@ -13063,6 +13136,28 @@ mod tests {
         // Thumbnails: item 100 of 7 per line is on line 14.
         let g = Lines { pitch: 200.0, item_h: 200.0, cols: 7 };
         assert_eq!(g.reveal(100, 0.0, 500.0, false), Some(2500.0));
+    }
+
+    #[test]
+    fn open_folder_fits_next_to_its_parent() {
+        // Room for both: nothing changes.
+        assert_eq!(share_width(400.0, false, 300.0, 700.0), (400.0, 300.0));
+        // The parent gives way first, down to half.
+        assert_eq!(share_width(560.0, false, 220.0, 600.0), (380.0, 220.0));
+        assert_eq!(share_width(560.0, false, 560.0, 600.0), (300.0, 300.0));
+        // A narrow parent keeps its width, the open folder takes the rest.
+        assert_eq!(share_width(220.0, false, 560.0, 600.0), (220.0, 380.0));
+        // Set by hand: only as much narrower as a small column needs.
+        assert_eq!(share_width(900.0, true, 400.0, 600.0), (380.0, 220.0));
+        let mut f = vec![Field::Modified, Field::Size];
+        drop_fields(&mut f, 1000.0);
+        assert_eq!(f.len(), 2);
+        drop_fields(&mut f, Field::Size.width(true));
+        assert_eq!(f, [Field::Size]);
+        drop_fields(&mut f, 0.0);
+        assert!(f.is_empty());
+        // Too small for two.
+        assert_eq!(share_width(300.0, false, 300.0, 250.0), (300.0, 300.0));
     }
 
     #[test]
