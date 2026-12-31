@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.78
+- Fixed: files and folders changed on the same day now stay in order of their time when you sort by date and then by type. Before, they went by name
+- Clicking Type after sorting by date or size keeps that order within each type, in every list
+
 ## 0.17.77
 - Fixed: clicks on a file or folder in a list no longer get lost. A click that landed just between two names only marked the folder that was already open, which happened a lot in the column of the folder above
 - A click also counts when the mouse button is held a little longer or the mouse moves slightly

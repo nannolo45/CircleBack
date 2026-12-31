@@ -70,14 +70,19 @@ pub type Levels = Vec<(ResultSort, bool)>;
 pub const LEVELS: usize = 3;
 
 /// Sort by `by` first, as a click on a column title does: the first level gives
-/// way, the others stay. Once more the same turns it around.
+/// way, the others stay. Once more the same turns it around. Many files share a
+/// type, so by type the order there was goes on within each one.
 pub fn sort_first(l: &mut Levels, by: ResultSort) {
     match l.first_mut() {
         Some(x) if x.0 == by => x.1 = by == ResultSort::Best || !x.1,
         _ => {
-            l.drain(..l.len().min(1));
+            let goes_on = by == ResultSort::Kind && l.first().is_some_and(|x| !matches!(x.0, ResultSort::Best | ResultSort::Name));
+            if !goes_on {
+                l.drain(..l.len().min(1));
+            }
             l.retain(|x| x.0 != by);
             l.insert(0, (by, by.natural_ascending()));
+            l.truncate(LEVELS);
         }
     }
     if by == ResultSort::Best {
@@ -97,6 +102,15 @@ pub fn sort_then(l: &mut Levels, by: ResultSort) {
             l.truncate(LEVELS - 1);
             l.push((by, by.natural_ascending()));
         }
+    }
+}
+
+/// What ties on the day and all other `levels` goes by the time of day.
+pub fn by_time(levels: &[(ResultSort, bool)], x: Option<SystemTime>, y: Option<SystemTime>) -> Ordering {
+    match levels.iter().find(|l| l.0 == ResultSort::Modified) {
+        Some((_, true)) => x.cmp(&y),
+        Some(_) => y.cmp(&x),
+        None => Ordering::Equal,
     }
 }
 
@@ -120,7 +134,7 @@ pub fn sort_entries(all: &[Entry], idx: &mut [usize], levels: &[(ResultSort, boo
                 return if *up { o } else { o.reverse() };
             }
         }
-        best(a, b)
+        by_time(levels, x.modified, y.modified).then_with(|| best(a, b))
     });
 }
 
@@ -1402,6 +1416,28 @@ mod tests {
         assert!(s.selection().is_empty() && s.count() == 4);
         s.sort_by(ResultSort::Best, false);
         assert_eq!((order(&s).as_str(), s.sort.len()), ("b.txt a.jpg c.txt a.txt", 1));
+    }
+
+    #[test]
+    fn sorting_by_type_keeps_the_date_order() {
+        let e = |name: &str, secs: u64| Entry {
+            name: name.into(),
+            name_lower: name.into(),
+            path: Path::new("/x").join(name),
+            is_dir: true,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs)),
+            ..Entry::default()
+        };
+        let mut s = Search::fixed("Recent", vec![e("a", 1), e("b", 3), e("c", 2)], Grouping::None);
+        let order = |s: &Search| s.shown().map(|k| s.results[k].name.clone()).collect::<String>();
+        s.sort_by(ResultSort::Modified, false);
+        s.sort_by(ResultSort::Kind, true);
+        assert_eq!(order(&s), "bca");
+        s.sort_by(ResultSort::Kind, false);
+        assert_eq!(s.sort, [(ResultSort::Kind, true), (ResultSort::Modified, false)]);
+        assert_eq!(order(&s), "bca");
+        s.sort_by(ResultSort::Modified, false);
+        assert_eq!(s.sort, [(ResultSort::Modified, false)]);
     }
 
     fn picked(s: &Search) -> Vec<&str> {
