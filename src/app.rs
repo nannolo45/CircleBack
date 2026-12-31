@@ -9760,9 +9760,9 @@ impl App {
         if chevron {
             row.max.x = row.max.x.min(fields_right + 10.0);
         }
-        let resp = ui.interact(row, slot.id.with("row"), Sense::click_and_drag());
+        let zone = row_zone(row, rect, ui.spacing().item_spacing.y);
+        let resp = ui.interact(zone, slot.id.with("row"), Sense::click_and_drag());
         if e.is_dir {
-            let zone = Rect::from_x_y_ranges(row.x_range(), rect.y_range());
             self.row_zones.push((zone, e.path.clone()));
             self.spring_zones.push((zone, self.spring_folder(col, &e.path)));
         }
@@ -9954,8 +9954,23 @@ impl App {
         self.item_input(ui, &resp, col, e, selected);
     }
 
+    /// A press that was held long or moved a little counts as a drag, but one
+    /// let go on the item it began on goes nowhere: it was meant as a click.
+    /// Not among several selected items, which stay selected, nor with a key
+    /// held for copying or moving.
+    fn ended_where_it_began(&self, ui: &Ui, resp: &egui::Response, col: usize, path: &Path) -> bool {
+        resp.drag_stopped_by(egui::PointerButton::Primary)
+            && !self.columns[col].marked.contains(path)
+            && ui.input(|i| i.modifiers.is_none() && i.pointer.latest_pos().is_some_and(|p| resp.interact_rect.contains(p)))
+    }
+
     /// Clicks, drags and the right-click menu of one item (row or tile).
     fn item_input(&mut self, ui: &Ui, resp: &egui::Response, col: usize, e: &Entry, selected: bool) {
+        // Without this a long, still press sends no frame before its release, and
+        // egui reports it as neither a click nor a drag.
+        if resp.is_pointer_button_down_on() && !resp.dragged() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if resp.middle_clicked() && e.is_dir {
             self.actions.push(Action::NewTab(e.path.clone()));
         }
@@ -9966,7 +9981,7 @@ impl App {
                 is_dir: e.is_dir,
                 mouse: true,
             });
-        } else if resp.clicked() {
+        } else if resp.clicked() || self.ended_where_it_began(ui, resp, col, &e.path) {
             let m = ui.input(|i| i.modifiers);
             let path = e.path.clone();
             self.actions.push(match Click::of(m, self.selection_mode) {
@@ -12045,6 +12060,13 @@ fn single_selected(c: &Column) -> Option<&Path> {
     c.selected.as_deref().filter(|_| c.marked.is_empty())
 }
 
+/// Where a list row takes the mouse: as wide as its shape, and as high as its
+/// line plus half the blank space (`gap`) on either side. Rows meet, so a click
+/// between two names picks one of them instead of counting as blank space.
+fn row_zone(shape: Rect, line: Rect, gap: f32) -> Rect {
+    Rect::from_x_y_ranges(shape.x_range(), line.y_range().expand(gap / 2.0))
+}
+
 /// The folder shown in the column after `col`.
 fn open_child(columns: &[Column], col: usize) -> Option<&Path> {
     columns.get(col + 1).map(|c| c.dir.as_path())
@@ -13041,6 +13063,21 @@ mod tests {
         // Thumbnails: item 100 of 7 per line is on line 14.
         let g = Lines { pitch: 200.0, item_h: 200.0, cols: 7 };
         assert_eq!(g.reveal(100, 0.0, 500.0, false), Some(2500.0));
+    }
+
+    #[test]
+    fn rows_take_the_mouse_without_gaps() {
+        let gap = 4.0;
+        let zone = |k: usize| {
+            let line = Rect::from_min_size(egui::pos2(0.0, k as f32 * (ROW_H + gap)), vec2(300.0, ROW_H));
+            row_zone(line.shrink2(vec2(ROW_INSET, 1.0)), line, gap)
+        };
+        for k in 0..5 {
+            assert_eq!(zone(k).bottom(), zone(k + 1).top());
+        }
+        // The margins still belong to the folder.
+        assert_eq!(zone(0).left(), ROW_INSET);
+        assert_eq!(zone(0).right(), 300.0 - ROW_INSET);
     }
 
     fn dirs(columns: &[Column]) -> Vec<&str> {
