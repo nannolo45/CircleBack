@@ -270,7 +270,7 @@ fn sort_items(all: &[Item], items: &mut [usize], levels: &[(ResultSort, bool)]) 
                 return if *up { o } else { o.reverse() };
             }
         }
-        std::cmp::Ordering::Equal
+        crate::search::by_time(levels, x.modified, y.modified)
     });
 }
 

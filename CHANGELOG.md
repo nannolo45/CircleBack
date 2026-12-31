@@ -10,6 +10,10 @@ which shows people where it is and what it is for.
 - Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
 - When columns get narrow this way, dates and sizes make room so that names stay readable
 
+## 0.17.78
+- Fixed: files and folders changed on the same day now stay in order of their time when you sort by date and then by type. Before, they went by name
+- Clicking Type after sorting by date or size keeps that order within each type, in every list
+
 ## 0.17.77
 - Fixed: clicks on a file or folder in a list no longer get lost. A click that landed just between two names only marked the folder that was already open, which happened a lot in the column of the folder above
 - A click also counts when the mouse button is held a little longer or the mouse moves slightly
