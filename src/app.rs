@@ -248,11 +248,20 @@ impl Sort {
     }
 
     /// Click on a key: make it the main level (or flip it if it already is).
+    /// Many files share a type, so by type the order there was goes on within
+    /// each one, as the next level.
     fn with_primary(mut self, k: SortKey) -> Self {
         if self.key == k {
             self.ascending = !self.ascending;
         } else {
-            let rest: Vec<_> = self.then.iter().flatten().copied().filter(|(x, _)| *x != k).collect();
+            let mut rest: Vec<_> = self.then.iter().flatten().copied().filter(|(x, _)| *x != k).collect();
+            if k == SortKey::Kind && self.key != SortKey::Name {
+                rest.insert(0, (self.key, self.ascending));
+            }
+            if k.is_date() {
+                // Two dates in a row would sort the first by the day only.
+                rest.retain(|(x, _)| !x.is_date());
+            }
             self.key = k;
             self.ascending = k.natural_ascending();
             self.set_then(&rest);
@@ -303,6 +312,10 @@ impl SortKey {
         SortKey::Kind,
         SortKey::Size,
     ];
+
+    fn is_date(self) -> bool {
+        matches!(self, SortKey::Modified | SortKey::Created)
+    }
 
     /// First click: names and types A to Z, dates newest first, sizes largest first.
     fn natural_ascending(self) -> bool {
@@ -11187,6 +11200,17 @@ fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
                 return o;
             }
         }
+        // Same day and all else the same: now the time of day counts.
+        for &(key, asc) in &levels {
+            let o = match key {
+                SortKey::Modified => x.modified.cmp(&y.modified),
+                SortKey::Created => x.created.cmp(&y.created),
+                _ => Ordering::Equal,
+            };
+            if o != Ordering::Equal {
+                return if asc { o } else { o.reverse() };
+            }
+        }
         fs::natural_cmp(&x.name_lower, &y.name_lower)
     });
 }
@@ -13050,6 +13074,37 @@ fn looks_like_path(t: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorting_by_type_keeps_the_date_order() {
+        let e = |name: &str, is_dir, secs: u64| Entry {
+            name: name.into(),
+            name_lower: name.into(),
+            path: Path::new("/x").join(name),
+            is_dir,
+            modified: Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + secs)),
+            ..Entry::default()
+        };
+        // All within minutes, so on the same day.
+        let all = [e("a", true, 10), e("b", true, 30), e("c", true, 20), e("d.txt", false, 5), e("e.txt", false, 9)];
+        let order = |s: Sort| {
+            let mut idx: Vec<usize> = (0..all.len()).collect();
+            sort_indices(&all, &mut idx, s);
+            idx.iter().map(|&k| all[k].name.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        let by_date = Sort::default().with_primary(SortKey::Modified);
+        assert_eq!(order(by_date), "b c a e.txt d.txt");
+        // Type as a further level, or clicked after the date.
+        assert_eq!(order(by_date.with_then(SortKey::Kind)), "b c a e.txt d.txt");
+        let by_type = by_date.with_primary(SortKey::Kind);
+        assert_eq!(by_type.levels(), [(SortKey::Kind, true), (SortKey::Modified, false)]);
+        assert_eq!(order(by_type), "b c a e.txt d.txt");
+        // Back to the date alone.
+        assert_eq!(by_type.with_primary(SortKey::Modified), by_date);
+        assert_eq!(by_type.with_primary(SortKey::Created).levels(), [(SortKey::Created, false)]);
+        // Names have the last word where they are asked for.
+        assert_eq!(order(by_date.with_then(SortKey::Name)), "a b c d.txt e.txt");
+    }
 
     #[test]
     fn reveal_counts_the_space_between_rows() {
