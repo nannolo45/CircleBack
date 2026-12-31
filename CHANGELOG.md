@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.79
+- Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
+- When columns get narrow this way, dates and sizes make room so that names stay readable
+
 ## 0.17.78
 - Fixed: files and folders changed on the same day now stay in order of their time when you sort by date and then by type. Before, they went by name
 - Clicking Type after sorting by date or size keeps that order within each type, in every list
