@@ -119,6 +119,34 @@ impl Around {
     }
 }
 
+/// The files with the edits of the photo `from` that get a new name when it is
+/// called `to`. Err: why it can't be.
+pub fn along(from: &Path, to: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let (Some(dir), Some(old), Some(new)) = (from.parent(), from.file_name().and_then(|n| n.to_str()), to.file_name().and_then(|n| n.to_str())) else { return Ok(Vec::new()) };
+    if !sidecars::is_photo(old) || !sidecars::is_photo(new) || from.is_dir() {
+        return Ok(Vec::new());
+    }
+    let names = std::fs::read_dir(dir).and_then(|r| r.map(|e| Ok(e?.file_name())).collect::<std::io::Result<Vec<_>>>());
+    let names = names.map_err(|e| format!("{}: {e}", dir.display()))?;
+    let f = Folder::new(names.into_iter().filter_map(|n| n.into_string().ok()).collect());
+    let sides = f.sides(old);
+    let mut near = f.near(new).to_vec();
+    near.retain(|n| n != old && !sides.contains(&n.as_str()));
+    near.push(new.to_owned());
+    if let Some((n, _)) = sidecars::of(new, &near).first() {
+        return Err(format!("{n}: {}", tr!("another photo's edits have this name")));
+    }
+    let mut out = Vec::new();
+    for side in sides {
+        if let Some(o) = f.owners(side).into_iter().find(|o| *o != old) {
+            return Err(format!("{side}: {}", trf!("also belongs to {o}")));
+        }
+        let Some(n) = sidecars::renamed(side, old, new, f.near(old)).filter(|n| n != side) else { continue };
+        out.push((dir.join(side), dir.join(n)));
+    }
+    Ok(out)
+}
+
 /// "2026:08:26 10:00:00" and the camera, as names have them.
 fn in_names(taken: &str, model: &str) -> Photo {
     let b = taken.as_bytes();
@@ -381,6 +409,8 @@ fn plan(items: &[Item], spec: &Spec, around: &Around, photos: &[Photo]) -> Vec<R
             let d = dirs[k].as_path();
             let Some(f) = around.at(d).filter(|_| follows.contains(&(d, side)) && done.insert((d, side))) else { continue };
             let to = |owner: &str| match chosen.get(&(d, owner)) {
+                // No photo any more, such as "a.raf.bak": then they wait for it.
+                Some(&o) if split_ext(&names[o].0).1.len() > 1 && !sidecars::is_photo(&names[o].0) => Some(side.to_owned()),
                 Some(&o) if names[o].0 != items[o].name => sidecars::renamed(side, owner, &names[o].0, f.near(owner)),
                 _ => Some(side.to_owned()),
             };

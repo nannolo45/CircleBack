@@ -819,7 +819,8 @@ XMP file. Photos without them keep their names.
 - Without a `#`, photos that would get the same name become "…-02", "…-03".
 - Files with a photo's edits (`.xmp`, `.dop`, `.pp3`, and darktable's further versions
   such as `DSCF1_01.RAF.xmp`) are renamed along with it, selected or not, as
-  programs find them by the photo's name. They are in the list with a +.
+  programs find them by the photo's name. They are in the list with a +. Renaming a
+  single photo takes them along too.
 - darktable's library still has the old names. Import the folder there again: the
   edits come back from the XMP files. Then remove the old entries, which show a skull.
 

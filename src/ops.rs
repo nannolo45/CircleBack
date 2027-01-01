@@ -1127,12 +1127,38 @@ impl<'a> Worker<'a> {
                 if to.exists() && !same_ignoring_case(&from, &to) {
                     errors.push(trf!("{} already exists", to.display()));
                 } else {
-                    match self.guarded(Cmd::Rename(&from, &to), || std::fs::rename(&from, &to)) {
-                        Ok(()) => {
-                            steps.push(UndoStep::MoveBack { now: to.clone(), was: from });
-                            select = Some(to);
+                    // A photo's edits (XMP) find it by its name: both or neither.
+                    match crate::renames::along(&from, &to) {
+                        Ok(along) => {
+                            for (a, b) in std::iter::once((from, to.clone())).chain(along) {
+                                let free = same_ignoring_case(&a, &b) || b.symlink_metadata().is_err();
+                                let done = if free {
+                                    self.guarded(Cmd::Rename(&a, &b), || std::fs::rename(&a, &b)).map_err(|e| e.to_string())
+                                } else {
+                                    Err(trf!("{} already exists", b.display()))
+                                };
+                                match done {
+                                    Ok(()) => steps.push(UndoStep::MoveBack { now: b, was: a }),
+                                    Err(e) => {
+                                        errors.push(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            if errors.is_empty() {
+                                select = Some(to);
+                            } else {
+                                // What can't go back stays in the steps, for undo.
+                                while let Some(UndoStep::MoveBack { now, was }) = steps.last() {
+                                    if let Err(e) = self.guarded(Cmd::Rename(now, was), || std::fs::rename(now, was)) {
+                                        errors.push(format!("{}: {e}", now.display()));
+                                        break;
+                                    }
+                                    steps.pop();
+                                }
+                            }
                         }
-                        Err(e) => errors.push(e.to_string()),
+                        Err(e) => errors.push(e),
                     }
                 }
             }
@@ -2841,6 +2867,38 @@ mod tests {
         assert_eq!((read("a/y"), read("a/z"), dir.join("a/x").exists()), ("x".into(), "y".into(), false));
         assert!(rename_many(&[(dir.join("a/y"), dir.join("a/z"))]).is_err());
         assert_eq!(std::fs::read_dir(dir.join("a")).unwrap().count(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_photos_edits_are_renamed_along() {
+        let dir = std::env::temp_dir().join(format!("cb-photo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |names: &[&str]| names.iter().for_each(|n| std::fs::write(dir.join(n), n).unwrap());
+        let all = || {
+            let mut v: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        let to = |a: &str, b: &str| run(Op::Rename { from: dir.join(a), to: dir.join(b) });
+        put(&["a.JPG", "a.RAF", "a.RAF.xmp", "a_01.RAF.xmp"]);
+        let r = to("a.RAF", "b.RAF");
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(all(), ["a.JPG", "b.RAF", "b.RAF.xmp", "b_01.RAF.xmp"]);
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(all(), ["a.JPG", "a.RAF", "a.RAF.xmp", "a_01.RAF.xmp"]);
+        // Only for a while: they wait for the photo.
+        assert!(!to("a.RAF", "a.RAF.bak").is_error && !to("a.RAF.bak", "a.RAF").is_error);
+        // Another photo's edits are there, or these are shared: nothing happens.
+        put(&["c.RAF.xmp", "a.DNG", "a.xmp"]);
+        let before = all();
+        assert!(!to("a.JPG", "c.JPG").is_error && !to("c.JPG", "a.JPG").is_error);
+        for (a, b) in [("a.RAF", "c.RAF"), ("a.RAF", "d.RAF")] {
+            assert!(to(a, b).is_error);
+            assert_eq!(all(), before);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
