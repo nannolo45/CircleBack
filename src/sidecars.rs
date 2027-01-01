@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 const EXT: [&str; 4] = ["xmp", "dop", "pp3", "dtdata"];
 /// Photos and videos that programs keep such files for, besides raw photos.
-const PICTURES: [&str; 13] = ["jpg", "jpeg", "tif", "tiff", "heic", "heif", "png", "psd", "webp", "avif", "jxl", "mp4", "mov"];
+const PICTURES: [&str; 14] = ["jpg", "jpeg", "tif", "tiff", "heic", "heif", "hif", "png", "psd", "webp", "avif", "jxl", "mp4", "mov"];
 /// More than this is no such file.
 const MOST: u64 = 64 << 20;
 
@@ -22,6 +22,14 @@ fn cut(name: &str) -> Option<(&str, &str)> {
 
 fn is_raw(ext: &str) -> bool {
     RAW.iter().any(|r| r.eq_ignore_ascii_case(ext))
+}
+
+pub fn is_photo(name: &str) -> bool {
+    cut(name).is_some_and(|(_, x)| is_raw(x) || PICTURES.iter().any(|p| p.eq_ignore_ascii_case(x)))
+}
+
+pub fn is_raw_name(name: &str) -> bool {
+    cut(name).is_some_and(|x| is_raw(x.1))
 }
 
 /// What the name of such a file says about its photo.
@@ -75,6 +83,14 @@ fn placed(n: &Named, version: &str, photo: &Path) -> Option<PathBuf> {
     let (stem, ext) = cut(photo.file_name()?.to_str()?)?;
     let ext = if n.photo_ext.is_some() { format!(".{ext}") } else { String::new() };
     Some(photo.with_file_name(format!("{stem}{version}{ext}.{}", n.ext)))
+}
+
+/// What `side`, which holds edits of the photo `old`, is called once that is `new`.
+/// `names`: what is in their folder.
+pub fn renamed(side: &str, old: &str, new: &str, names: &[String]) -> Option<String> {
+    let n = named(side)?;
+    let v = version_of(&n, cut(old)?.0, |p| names.iter().any(|x| same(x, p)))?;
+    Some(placed(&n, v, Path::new(new))?.to_str()?.to_owned())
 }
 
 /// Whether nothing in the folder with these `names` is the photo of `side`.
@@ -499,6 +515,8 @@ mod tests {
         assert_eq!(of("a.jpg", &names), [("a.JPG.xmp", true)]);
         assert_eq!(of("b.jpg", &names), [("b.xmp", true)]);
         assert_eq!(of("c.raf", &names), [("c.xmp", false)]);
+        assert_eq!(renamed("a_01.raf.xmp", "a.raf", "b.RAF", &names).as_deref(), Some("b_01.RAF.xmp"));
+        assert_eq!(renamed("a.xmp", "a.raf", "b.RAF", &names).as_deref(), Some("b.xmp"));
     }
 
     #[test]

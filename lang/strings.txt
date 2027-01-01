@@ -2209,10 +2209,114 @@ Start at
 	de=Beginnen bei
 	ru=Начать с
 	it=Inizia da
-{name} old name · {ext} extension · {date} modified date · ### number, padded
-	de={name} alter Name · {ext} Endung · {date} Änderungsdatum · ### Nummer, aufgefüllt
-	ru={name} старое имя · {ext} расширение · {date} дата изменения · ### номер с нулями
-	it={name} vecchio nome · {ext} estensione · {date} data di modifica · ### numero con zeri
+Add
+	de=Einfügen
+	ru=Вставить
+	it=Aggiungi
+Date taken
+	de=Aufnahmedatum
+	ru=Дата съёмки
+	it=Data di scatto
+When the photo was taken, such as 2026-08-26
+	de=Wann das Foto aufgenommen wurde, zum Beispiel 2026-08-26
+	ru=Когда сделан снимок, например 2026-08-26
+	it=Quando è stata scattata la foto, ad esempio 2026-08-26
+Time taken
+	de=Aufnahmezeit
+	ru=Время съёмки
+	it=Ora di scatto
+Such as 14-30-05: hours, minutes, seconds
+	de=Zum Beispiel 14-30-05: Stunden, Minuten, Sekunden
+	ru=Например 14-30-05: часы, минуты, секунды
+	it=Ad esempio 14-30-05: ore, minuti, secondi
+The camera's model, such as X-T5
+	de=Das Kameramodell, zum Beispiel X-T5
+	ru=Модель камеры, например X-T5
+	it=Il modello della fotocamera, ad esempio X-T5
+Number
+	de=Nummer
+	ru=Номер
+	it=Numero
+001, 002, 003… Each # is a digit
+	de=001, 002, 003… Jedes # ist eine Ziffer
+	ru=001, 002, 003… Каждый # — одна цифра
+	it=001, 002, 003… Ogni # è una cifra
+Old name
+	de=Alter Name
+	ru=Старое имя
+	it=Vecchio nome
+The name it has now
+	de=Der jetzige Name
+	ru=Нынешнее имя
+	it=Il nome attuale
+When the file was last changed, such as 2026-08-26
+	de=Wann die Datei zuletzt geändert wurde, zum Beispiel 2026-08-26
+	ru=Когда файл изменён последний раз, например 2026-08-26
+	it=Quando il file è stato modificato l'ultima volta, ad esempio 2026-08-26
+The extension, such as jpg
+	de=Die Endung, zum Beispiel jpg
+	ru=Расширение, например jpg
+	it=L'estensione, ad esempio jpg
+Reading the photos: {read} of {all}
+	de=Fotos werden gelesen: {read} von {all}
+	ru=Чтение снимков: {read} из {all}
+	it=Lettura delle foto: {read} di {all}
+Names that stay, as this information is missing: {kept}
+	de=Namen, die bleiben, weil diese Angaben fehlen: {kept}
+	ru=Имена не изменятся, так как этих данных нет: {kept}
+	it=Nomi che restano, perché mancano queste informazioni: {kept}
+{along} files with edits (XMP) are renamed along with their photos. If these photos are in darktable's library, import their folder there again afterwards.
+	de={along} {along|Datei|Dateien} mit Bearbeitungen (XMP) {along|wird|werden} zusammen mit den Fotos umbenannt. Sind diese Fotos in der Bibliothek von darktable, importiere ihren Ordner dort danach noch einmal.
+	ru=Вместе со снимками будут переименованы файлы с правками (XMP): {along}. Если эти снимки есть в библиотеке darktable, затем снова импортируйте туда их папку.
+	it={along} file con modifiche (XMP) {along|viene rinominato|vengono rinominati} insieme alle foto. Se queste foto sono nella libreria di darktable, poi importa di nuovo lì la loro cartella.
+no date taken
+	de=kein Aufnahmedatum
+	ru=нет даты съёмки
+	it=nessuna data di scatto
+no camera noted
+	de=keine Kamera angegeben
+	ru=камера не указана
+	it=fotocamera non indicata
+also belongs to {o}
+	de=gehört auch zu {o}
+	ru=относится и к {o}
+	it=appartiene anche a {o}
+its photo has no extension now
+	de=das Foto hat dann keine Endung
+	ru=у снимка не будет расширения
+	it=la foto resterebbe senza estensione
+this folder can't be read
+	de=dieser Ordner ist nicht lesbar
+	ru=эту папку не удаётся прочитать
+	it=questa cartella non è leggibile
+already exists##name
+	de=gibt es schon
+	ru=уже есть
+	it=esiste già
+another photo's edits have this name
+	de=Bearbeitungen eines anderen Fotos heißen so
+	ru=так названы правки другого снимка
+	it=le modifiche di un'altra foto hanno questo nome
+Above the files
+	de=Über den Dateien
+	ru=Над файлами
+	it=Sopra i file
+Photo names with date and camera
+	de=Fotonamen mit Datum und Kamera
+	ru=Имена снимков с датой и камерой
+	it=Nomi delle foto con data e fotocamera
+Gives many photos names such as 2026-08-26 X-T5 001. A RAF and its JPG keep the same name, and their edits (XMP) are renamed along, so darktable still finds them.
+	de=Gibt vielen Fotos Namen wie 2026-08-26 X-T5 001. Ein RAF und sein JPG behalten denselben Namen, und ihre Bearbeitungen (XMP) werden mit umbenannt, sodass darktable sie weiter findet.
+	ru=Даёт многим снимкам имена вида 2026-08-26 X-T5 001. RAF и его JPG сохраняют одинаковое имя, а их правки (XMP) переименовываются вместе с ними, и darktable их находит.
+	it=Dà a molte foto nomi come 2026-08-26 X-T5 001. Un RAF e il suo JPG mantengono lo stesso nome e le loro modifiche (XMP) vengono rinominate insieme, così darktable le trova ancora.
+Select several photos, click Rename, then Template and numbers. Click Date taken and Camera to put them into the name.
+	de=Wähle mehrere Fotos aus, klicke auf Umbenennen und dann auf Vorlage und Nummern. Klicke auf Aufnahmedatum und Kamera, um sie in den Namen einzufügen.
+	ru=Выберите несколько снимков, нажмите «Переименовать», затем «Шаблон и номера». Нажмите «Дата съёмки» и «Камера», чтобы вставить их в имя.
+	it=Seleziona più foto, fai clic su Rinomina, poi su Modello e numeri. Fai clic su Data di scatto e Fotocamera per inserirle nel nome.
+Right-click the selected photos
+	de=Rechtsklick auf die ausgewählten Fotos
+	ru=Правый щелчок по выбранным снимкам
+	it=Clic destro sulle foto selezionate
 Keep the extension
 	de=Dateiendung behalten
 	ru=Сохранить расширение

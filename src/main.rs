@@ -52,6 +52,7 @@ mod props;
 mod drivebin;
 mod tally;
 mod recycle;
+mod renames;
 mod preview;
 mod quicklook;
 mod rules;

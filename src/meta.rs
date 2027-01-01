@@ -136,6 +136,18 @@ fn image(p: &Path) -> Fields {
     out
 }
 
+/// When and with which camera a picture was taken, as its EXIF has it. For
+/// kinds of files that `photos::shot` doesn't know, such as HEIC.
+pub fn taken(p: &Path) -> Option<(String, String)> {
+    if !matches!(kind(p), Kind::Image) && ext(p) != "hif" {
+        return None;
+    }
+    let mut r = std::io::BufReader::new(std::fs::File::open(p).ok()?);
+    let ex = exif::Reader::new().read_from_container(&mut r).ok()?;
+    let text = |t| ex.get_field(t, exif::In::PRIMARY).map(|f| f.display_value().to_string().trim_matches('"').trim().to_owned()).unwrap_or_default();
+    Some((text(exif::Tag::DateTimeOriginal), text(exif::Tag::Model)))
+}
+
 /// A GPS coordinate in decimal degrees.
 fn gps(ex: &exif::Exif, tag: exif::Tag, rtag: exif::Tag) -> Option<f64> {
     let f = ex.get_field(tag, exif::In::PRIMARY)?;
