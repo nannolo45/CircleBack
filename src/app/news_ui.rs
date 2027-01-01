@@ -136,13 +136,22 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
-            since: "0.17.80",
+            since: "0.17.81",
             icon: Glyph::Rename,
             title: tr!("Photo names with date and camera"),
             why: tr!("Gives many photos names such as 2026-08-26 X-T5 001. A RAF and its JPG keep the same name, and their edits (XMP) are renamed along, so darktable still finds them."),
             steps: vec![Step { spot: Spot::Rename, say: tr!("Select several photos, click Rename, then Template and numbers. Click Date taken and Camera to put them into the name."), go: None }],
             menu: Some((tr!("Right-click the selected photos"), tr!("Rename"))),
             key: Some(keymap::Command::Rename),
+        },
+        Tip {
+            since: "0.17.80",
+            icon: Glyph::Drive,
+            title: tr!("Checked moves"),
+            why: tr!("When you move files to another drive, each copy is read back and compared before the original is deleted. This is on already."),
+            steps: vec![Step { spot: Spot::Settings, say: tr!("Click Settings. Under General, Moving files, you can turn the check off if speed matters more."), go: None }],
+            menu: None,
+            key: None,
         },
         Tip {
             since: "0.17.74",

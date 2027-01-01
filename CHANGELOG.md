@@ -6,11 +6,15 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
-## 0.17.80
+## 0.17.81
 - New in batch rename: names from the date and time a photo was taken and its camera, such as 2026-08-26 X-T5 001.RAF. Select photos, press F2 and choose Template and numbers
 - The files with a photo's edits (XMP, also darktable's second versions) are now renamed along with it, for one photo or many, so that the edits aren't lost. Batch rename shows them in its list
 - A RAF and its JPG keep the same name and number. Photos of the same second get a number by themselves, and a photo without a date keeps its name
 - Batch rename now does all or nothing: if one file can't be renamed, the others get their old names back
+
+## 0.17.80
+- New check when you move files to another drive: every copy is read back and compared before the original is deleted. If one differs or can't be read, the original stays. Moves take longer this way; you can turn it off in Settings > General > Moving files
+- Folders can be merged: when a folder of the same name exists, Merge adds only what is missing, in all subfolders, and asks about files that differ. Ctrl+Z takes it back
 
 ## 0.17.79
 - Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
