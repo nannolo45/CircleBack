@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "circleback"
-version = "0.17.86"
+version = "0.17.87"
 dependencies = [
  "arboard",
  "bzip2",
