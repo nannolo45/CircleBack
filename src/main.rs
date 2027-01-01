@@ -15,10 +15,12 @@ mod cleanup;
 mod cleanup_log;
 mod cleanup_memory;
 mod clipboard;
+mod compare;
 mod copy;
 mod crash;
 mod default_fm;
 mod elevate;
+mod mft;
 mod filter;
 mod fs;
 mod gap;
@@ -48,6 +50,7 @@ mod props;
 mod drivebin;
 mod tally;
 mod recycle;
+mod renames;
 mod preview;
 mod quicklook;
 mod rules;
@@ -61,6 +64,7 @@ mod terminal;
 mod theme;
 mod undo;
 mod update;
+mod usage;
 #[cfg(target_os = "linux")]
 mod wl_drag;
 #[cfg(target_os = "linux")]

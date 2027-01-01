@@ -32,6 +32,12 @@ pub enum Op {
         sources: Vec<PathBuf>,
         dest_dir: PathBuf,
     },
+    /// Copy what another folder lacks or has in an older version: items from
+    /// several folders, each with the folder it goes to, all inside `to`.
+    CopyAcross {
+        items: Vec<(PathBuf, PathBuf)>,
+        to: PathBuf,
+    },
     Trash {
         paths: Vec<PathBuf>,
     },
@@ -110,6 +116,7 @@ impl Op {
             Op::Move { sources, dest_dir } => {
                 trf!("Moving {} to {}", n(sources.len()), fs::display_name(dest_dir))
             }
+            Op::CopyAcross { items, to } => trf!("Copying {} to {}", n(items.len()), fs::display_name(to)),
             Op::Trash { paths } => trf!("Moving {} to the {TRASH_NAME}", n(paths.len())),
             Op::DeletePermanently { paths } => trf!("Deleting {}", n(paths.len())),
             Op::Rename { .. } => tr!("Renaming").to_owned(),
@@ -130,7 +137,7 @@ impl Op {
 
     /// Moves a lot of data, so that many at once would only slow each other.
     fn heavy(&self) -> bool {
-        matches!(self, Op::Copy { .. } | Op::Move { .. } | Op::Compress { .. } | Op::Extract { .. })
+        matches!(self, Op::Copy { .. } | Op::CopyAcross { .. } | Op::Move { .. } | Op::Compress { .. } | Op::Extract { .. })
     }
 
     /// Everything this touches. Looks at the disk.
@@ -145,6 +152,14 @@ impl Op {
                     c.reads(s);
                     if let Some(n) = s.file_name() {
                         c.makes(&dest_dir.join(n));
+                    }
+                }
+            }
+            Op::CopyAcross { items, .. } => {
+                for (s, dir) in items {
+                    c.reads(s);
+                    if let Some(n) = s.file_name() {
+                        c.makes(&dir.join(n));
                     }
                 }
             }
@@ -1033,6 +1048,10 @@ impl<'a> Worker<'a> {
                 there = self.transfer(&sources, &dest_dir, true, &mut steps, &mut select, &mut errors);
                 stays = true;
             }
+            Op::CopyAcross { items, to } => {
+                undo_label = trf!("copy of {}", count(items.len()));
+                self.copy_across(&items, &to, &mut steps, &mut errors);
+            }
             Op::Trash { paths } => {
                 undo_label = trf!("delete of {}", count(paths.len()));
                 let total = paths.len();
@@ -1196,12 +1215,37 @@ impl<'a> Worker<'a> {
                 if !is_free(&to) && !same_item(&from, &to) {
                     errors.push(trf!("{} already exists", to.display()));
                 } else {
-                    match self.guarded(Cmd::Rename(&from, &to), || std::fs::rename(&from, &to)) {
-                        Ok(()) => {
-                            steps.push(UndoStep::MoveBack { now: to.clone(), was: from });
-                            select = Some(to);
+                    // A photo's edits (XMP) find it by its name: both or neither.
+                    match crate::renames::along(&from, &to) {
+                        Ok(along) => {
+                            for (a, b) in std::iter::once((from, to.clone())).chain(along) {
+                                let done = if same_item(&a, &b) || is_free(&b) {
+                                    self.guarded(Cmd::Rename(&a, &b), || rename_or_respell(&a, &b)).map_err(|e| e.to_string())
+                                } else {
+                                    Err(trf!("{} already exists", b.display()))
+                                };
+                                match done {
+                                    Ok(()) => steps.push(UndoStep::MoveBack { now: b, was: a }),
+                                    Err(e) => {
+                                        errors.push(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            if errors.is_empty() {
+                                select = Some(to);
+                            } else {
+                                // What can't go back stays in the steps, for undo.
+                                while let Some(UndoStep::MoveBack { now, was }) = steps.last() {
+                                    if let Err(e) = self.guarded(Cmd::Rename(now, was), || rename_or_respell(now, was)) {
+                                        errors.push(format!("{}: {e}", now.display()));
+                                        break;
+                                    }
+                                    steps.pop();
+                                }
+                            }
                         }
-                        Err(e) => errors.push(e.to_string()),
+                        Err(e) => errors.push(e),
                     }
                 }
             }
@@ -1726,6 +1770,51 @@ impl<'a> Worker<'a> {
             }
         }
         self.copy_batch(batch, dest_dir, mv, steps, select, errors);
+    }
+
+    /// Copy each item to a folder of its own. What is there already is asked
+    /// about, and an answer for all counts for the whole job.
+    fn copy_across(&mut self, items: &[(PathBuf, PathBuf)], to: &Path, steps: &mut Vec<UndoStep>, errors: &mut Vec<String>) {
+        self.update(|p| p.total_items = items.len() as u64);
+        let mut batch = Batch::default();
+        let mut remembered = Remembered::default();
+        for (src, dir) in items {
+            if self.checkpoint().is_err() {
+                errors.push(CANCELLED.into());
+                return;
+            }
+            let Some(name) = src.file_name() else { continue };
+            let mut dst = dir.join(name);
+            let mut replace = false;
+            if src.is_dir() && dst.is_dir() {
+                // Made since the folders were compared. What is in it may
+                // not be lost, and only comparing again tells what it lacks.
+                errors.push(trf!("{}: this folder exists on the other side now. Compare again", fs::display_name(src)));
+                continue;
+            }
+            if std::fs::symlink_metadata(&dst).is_ok() {
+                match self.ask(src, &dst, &mut remembered) {
+                    None => {
+                        errors.push(CANCELLED.into());
+                        return;
+                    }
+                    Some(Choice::Skip | Choice::Merge) => {
+                        self.update(|p| p.done_items += 1);
+                        continue;
+                    }
+                    Some(Choice::KeepBoth) => dst = fs::unique_dest(dir, &name.to_string_lossy()),
+                    Some(Choice::Replace) => replace = true,
+                }
+            }
+            // A free name may be that of an item which is still to come.
+            if batch.has(&dst) {
+                errors.push(trf!("{}: another item of that name is copied too", fs::display_name(src)));
+                continue;
+            }
+            let target = if replace { work_name(dir) } else { dst.clone() };
+            batch.add(Pending { src: src.clone(), dst, target, replace });
+        }
+        self.copy_batch(batch, to, false, steps, &mut None, errors);
     }
 
     /// Nothing is ever written over, and what is replaced has to be in a bin
@@ -2333,45 +2422,51 @@ pub fn remove_any(p: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Renames that may swap names: first move everything to temporary names.
+/// Renames that may swap names: those in each other's way first get a temporary
+/// name. All or nothing, as a photo and its edits must not end up with
+/// different names.
 fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
-    let sources: std::collections::HashSet<&PathBuf> = pairs.iter().map(|p| &p.0).collect();
-    for (from, to) in pairs {
-        if !is_free(to) && !sources.contains(to) && !same_item(from, to) {
-            return Err(trf!("{} already exists", to.display()));
-        }
+    let low = |p: &Path| p.to_string_lossy().to_lowercase();
+    let sources: std::collections::HashSet<String> = pairs.iter().map(|p| low(&p.0)).collect();
+    let taken = |to: &Path| trf!("{} already exists", to.display());
+    let pairs: Vec<_> = pairs.iter().filter(|(from, to)| from != to).collect();
+    if let Some((_, to)) = pairs.iter().find(|(_, to)| !sources.contains(&low(to)) && !is_free(to)) {
+        return Err(taken(to));
     }
     let stamp = format!("{}-{}", std::process::id(), serial());
-    let mut temps: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for (k, (from, to)) in pairs.iter().enumerate() {
-        if from == to {
-            continue;
-        }
-        let tmp = from.with_file_name(format!(".cb-rename-{stamp}-{k}"));
-        if let Err(e) = fs::rename_new(from, &tmp) {
-            // Put back what was already moved.
-            for (t, f) in temps.iter().rev() {
-                let _ = fs::rename_new(t, f);
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut go = || -> Result<(), String> {
+        let mut step = |from: &Path, to: &Path| {
+            fs::rename_new(from, to).map_err(|e| format!("{}: {e}", from.display()))?;
+            done.push((from.to_path_buf(), to.to_path_buf()));
+            Ok::<_, String>(())
+        };
+        let mut from_now = Vec::new();
+        for (k, (from, to)) in pairs.iter().enumerate() {
+            let aside = sources.contains(&low(to)).then(|| from.with_file_name(format!(".cb-rename-{stamp}-{k}")));
+            if let Some(aside) = &aside {
+                step(from, aside)?;
             }
-            return Err(format!("{}: {e}", from.display()));
+            from_now.push(aside.unwrap_or_else(|| from.clone()));
         }
-        temps.push((tmp, from.clone()));
-        let _ = to;
+        // Those without a temporary name make room for the others.
+        let (aside, direct): (Vec<_>, Vec<_>) = from_now.iter().zip(&pairs).partition(|(now, (from, _))| *now != from);
+        for (now, (_, to)) in direct.into_iter().chain(aside) {
+            if !is_free(to) {
+                return Err(taken(to));
+            }
+            step(now, to)?;
+        }
+        Ok(())
+    };
+    let Err(e) = go() else { return Ok(()) };
+    let mut errors = vec![e];
+    for (was, now) in done.iter().rev() {
+        if let Err(e) = fs::rename_new(now, was) {
+            errors.push(format!("{}: {e}", now.display()));
+        }
     }
-    let mut errors = Vec::new();
-    let mut k = 0;
-    for (from, to) in pairs {
-        if from == to {
-            continue;
-        }
-        let (tmp, _) = &temps[k];
-        k += 1;
-        if let Err(e) = fs::rename_new(tmp, to) {
-            let _ = fs::rename_new(tmp, from);
-            errors.push(format!("{}: {e}", to.display()));
-        }
-    }
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+    Err(errors.join("; "))
 }
 
 impl Worker<'_> {
@@ -2481,12 +2576,32 @@ impl Worker<'_> {
                 }
             }
         }
+        // A photo and its edits (XMP) go back together or not at all, as the
+        // edits find it by its name. Those that came since go along.
+        let shots = crate::renames::Shots::new(u.steps.iter().filter_map(|s| match s { UndoStep::MoveBack { now, .. } => Some(now.as_path()), _ => None }));
+        let mut blocked: HashSet<(PathBuf, String)> = held.iter().filter_map(|p| shots.of(p)).collect();
+        for r in crate::renames::along_back(&moves) {
+            match r {
+                Ok(m) => moves.push(m),
+                Err((now, why)) => {
+                    blocked.extend(shots.of(&now));
+                    stayed.push((fs::display_name(&now), Error::other(why)));
+                    moves.retain(|m| m.0 != now);
+                }
+            }
+        }
         loop {
             let leaving: HashSet<PathBuf> = moves.iter().map(|m| m.0.clone()).collect();
             let before = moves.len();
             moves.retain(|(now, was)| {
+                let shot = shots.of(now);
+                if shot.as_ref().is_some_and(|s| blocked.contains(s)) {
+                    stayed.push((fs::display_name(was), Error::other(tr!("it stays with its photo or edits, which can't go back"))));
+                    return false;
+                }
                 let free = leaving.contains(was) || same_item(now, was) || is_free(was);
                 if !free {
+                    blocked.extend(shot);
                     stayed.push((fs::display_name(was), taken()));
                 }
                 free
@@ -2501,22 +2616,47 @@ impl Worker<'_> {
                 break;
             }
         }
-        for (now, was) in &moves {
-            tick(self, was);
-            let r = if same_item(now, was) {
-                self.guarded(Cmd::Rename(now, was), || std::fs::rename(now, was))
-            } else if !is_free(was) {
-                Err(taken())
-            } else {
-                // The folder it was in may be gone by now.
-                if let Some(d) = was.parent() {
-                    let _ = std::fs::create_dir_all(d);
+        let mut together: Vec<(Option<(PathBuf, String)>, Vec<(PathBuf, PathBuf)>)> = Vec::new();
+        let mut at: HashMap<(PathBuf, String), usize> = HashMap::new();
+        for m in moves {
+            let shot = shots.of(&m.0);
+            match shot.as_ref().and_then(|s| at.get(s)) {
+                Some(&k) => together[k].1.push(m),
+                None => {
+                    if let Some(s) = &shot {
+                        at.insert(s.clone(), together.len());
+                    }
+                    together.push((shot, vec![m]));
                 }
-                self.move_one(now, was)
-            };
-            match r {
-                Ok(()) => done += 1,
-                Err(e) => stayed.push((fs::display_name(was), e)),
+            }
+        }
+        for (_, group) in &together {
+            for (k, (now, was)) in group.iter().enumerate() {
+                tick(self, was);
+                let r = if same_item(now, was) {
+                    self.guarded(Cmd::Rename(now, was), || std::fs::rename(now, was))
+                } else if !is_free(was) {
+                    Err(taken())
+                } else {
+                    // The folder it was in may be gone by now.
+                    if let Some(d) = was.parent() {
+                        let _ = std::fs::create_dir_all(d);
+                    }
+                    self.move_one(now, was)
+                };
+                match r {
+                    Ok(()) => done += 1,
+                    Err(e) => {
+                        stayed.push((fs::display_name(was), e));
+                        for (now, was) in group[..k].iter().rev() {
+                            done -= 1;
+                            if let Err(e) = self.move_one(was, now) {
+                                stayed.push((fs::display_name(was), e));
+                            }
+                        }
+                        break;
+                    }
+                }
             }
         }
 
@@ -2570,6 +2710,11 @@ impl Worker<'_> {
         }
         (done, stayed)
     }
+}
+
+/// Never replaces anything; `b` can be another spelling of `a`.
+fn rename_or_respell(a: &Path, b: &Path) -> std::io::Result<()> {
+    if same_item(a, b) { std::fs::rename(a, b) } else { fs::rename_new(a, b) }
 }
 
 /// Nothing is at `p`, not even a link that leads nowhere.
@@ -2805,6 +2950,36 @@ impl Worker<'_> {
 mod tests {
     use super::*;
 
+    /// Run a job that asks, and answer its first question for all.
+    fn answered(choice: Choice, op: Op) -> OpResult {
+        let ctrl = Arc::new(Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        });
+        let c = ctrl.clone();
+        let t = std::thread::spawn(move || {
+            for _ in 0..1000 {
+                if c.progress.lock().unwrap().conflict.is_some() {
+                    *c.answer.lock().unwrap() = Some((choice, true));
+                    c.cv.notify_all();
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            false
+        });
+        let ctx = egui::Context::default();
+        let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op);
+        assert!(t.join().unwrap(), "asked");
+        let p = ctrl.progress.lock().unwrap().clone();
+        assert_eq!(p.done_bytes, p.total_bytes);
+        r
+    }
+
     pub(super) fn run(op: Op) -> OpResult {
         let ctrl = Ctrl {
             paused: AtomicBool::new(false),
@@ -2873,34 +3048,6 @@ mod tests {
         std::fs::write(dir.join("x/a.txt"), "x").unwrap();
         std::fs::write(dir.join("y/a.txt"), "y").unwrap();
         std::fs::write(dir.join("out/n/keep"), "old").unwrap();
-        let answered = |choice: Choice, op: Op| {
-            let ctrl = Arc::new(Ctrl {
-                paused: AtomicBool::new(false),
-                cancel: AtomicBool::new(false),
-                answer: Mutex::new(None),
-                cv: Condvar::new(),
-                progress: Mutex::new(Progress::default()),
-                last_repaint: AtomicU64::new(0),
-            });
-            let c = ctrl.clone();
-            let t = std::thread::spawn(move || {
-                for _ in 0..1000 {
-                    if c.progress.lock().unwrap().conflict.is_some() {
-                        *c.answer.lock().unwrap() = Some((choice, true));
-                        c.cv.notify_all();
-                        return true;
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                false
-            });
-            let ctx = egui::Context::default();
-            let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op);
-            assert!(t.join().unwrap(), "asked");
-            let p = ctrl.progress.lock().unwrap().clone();
-            assert_eq!(p.done_bytes, p.total_bytes);
-            r
-        };
         let r = answered(
             Choice::KeepBoth,
             Op::Copy { sources: vec![dir.join("x/a.txt"), dir.join("y/a.txt")], dest_dir: dir.join("out") },
@@ -3420,6 +3567,49 @@ mod tests {
         let r = run(Op::Undo(r.undo.unwrap()));
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("a/x")).unwrap(), "x");
+        // y makes room for x, which goes first.
+        let pairs = [(dir.join("a/x"), dir.join("a/y")), (dir.join("a/y"), dir.join("a/z"))];
+        rename_many(&pairs).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a/z")).unwrap(), "y");
+        // One can't be done: then none is, and nothing is written over.
+        let pairs = [(dir.join("a/y"), dir.join("a/x")), (dir.join("a/z"), dir.join("a/y")), (dir.join("gone"), dir.join("b/gone"))];
+        assert!(rename_many(&pairs).is_err());
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+        assert_eq!((read("a/y"), read("a/z"), dir.join("a/x").exists()), ("x".into(), "y".into(), false));
+        assert!(rename_many(&[(dir.join("a/y"), dir.join("a/z"))]).is_err());
+        assert_eq!(std::fs::read_dir(dir.join("a")).unwrap().count(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_photos_edits_are_renamed_along() {
+        let dir = std::env::temp_dir().join(format!("cb-photo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |names: &[&str]| names.iter().for_each(|n| std::fs::write(dir.join(n), n).unwrap());
+        let all = || {
+            let mut v: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        let to = |a: &str, b: &str| run(Op::Rename { from: dir.join(a), to: dir.join(b) });
+        put(&["a.JPG", "a.RAF", "a.RAF.xmp", "a_01.RAF.xmp"]);
+        let r = to("a.RAF", "b.RAF");
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(all(), ["a.JPG", "b.RAF", "b.RAF.xmp", "b_01.RAF.xmp"]);
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(all(), ["a.JPG", "a.RAF", "a.RAF.xmp", "a_01.RAF.xmp"]);
+        // Only for a while: they wait for the photo.
+        assert!(!to("a.RAF", "a.RAF.bak").is_error && !to("a.RAF.bak", "a.RAF").is_error);
+        // Another photo's edits are there, or these are shared: nothing happens.
+        put(&["c.RAF.xmp", "a.DNG", "a.xmp"]);
+        let before = all();
+        assert!(!to("a.JPG", "c.JPG").is_error && !to("c.JPG", "a.JPG").is_error);
+        for (a, b) in [("a.RAF", "c.RAF"), ("a.RAF", "d.RAF")] {
+            assert!(to(a, b).is_error);
+            assert_eq!(all(), before);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3568,6 +3758,31 @@ mod tests {
     }
 
     #[test]
+    fn a_late_undo_keeps_photos_and_edits_together() {
+        let dir = fresh("late-xmp");
+        let p = |n: &str| dir.join("a").join(n);
+        for n in ["1.raf", "1.raf.xmp", "1_01.raf.xmp", "2.raf", "2.raf.xmp", "3.raf"] {
+            std::fs::write(p(n), n).unwrap();
+        }
+        let one = restarted(run(Op::Rename { from: p("1.raf"), to: p("x_1.raf") }));
+        let many = restarted(run(Op::RenameMany { pairs: vec![(p("2.raf"), p("y.raf")), (p("2.raf.xmp"), p("y.raf.xmp")), (p("3.raf"), p("z.raf"))] }));
+        // The edits of the first were saved again, and the last got some.
+        edit(&p("x_1.raf.xmp"), "edited again");
+        std::fs::write(p("z.raf.xmp"), "first edits").unwrap();
+        // Another photo's edits are where those of the second were.
+        std::fs::write(p("2.raf.xmp"), "other").unwrap();
+        let r = run(Op::Undo(many));
+        assert!(r.is_error && r.message.contains("partly") && r.message.contains("its photo or edits"), "{}", r.message);
+        let r = run(Op::Undo(one));
+        assert!(!r.is_error, "{}", r.message);
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("a")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["1.raf", "1.raf.xmp", "1_01.raf.xmp", "2.raf.xmp", "3.raf", "3.raf.xmp", "y.raf", "y.raf.xmp"]);
+        assert_eq!([read(p("1.raf.xmp")), read(p("3.raf.xmp")), read(p("2.raf.xmp"))], ["edited again", "first edits", "other"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_taken_name_is_never_written_over() {
         let dir = fresh("taken");
         std::fs::write(dir.join("a/f"), "f").unwrap();
@@ -3637,6 +3852,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("b/p.txt")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(dir.join("b/q.txt")).unwrap(), "old");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copies_across_into_several_folders() {
+        let dir = std::env::temp_dir().join(format!("cb-across-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (p, text) in [("l/a", "1"), ("l/sub/a", "2"), ("l/sub/new/x", "3"), ("l/old", "newer"), ("r/old", "older"), ("r/sub/kept", "4")] {
+            let p = dir.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let item = |p: &str, d: &str| (dir.join("l").join(p), dir.join("r").join(d));
+        let op = || Op::CopyAcross { items: vec![item("a", ""), item("old", ""), item("sub/a", "sub"), item("sub/new", "sub")], to: dir.join("r") };
+        let read = |p: &str| std::fs::read_to_string(dir.join("r").join(p)).unwrap_or_default();
+        let r = answered(Choice::Skip, op());
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!([read("a"), read("old"), read("sub/a"), read("sub/new/x"), read("sub/kept")], ["1", "older", "2", "3", "4"]);
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!([read("a"), read("old"), read("sub/a"), read("sub/new/x"), read("sub/kept")], ["", "older", "", "", "4"]);
+        let r = answered(Choice::Replace, op());
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(read("old"), "newer");
+        // A folder that came in the meantime stays as it is.
+        std::fs::write(dir.join("r/sub/new/x"), "theirs").unwrap();
+        let r = run(Op::CopyAcross { items: vec![item("sub/new", "sub")], to: dir.join("r") });
+        assert!(r.is_error && read("sub/new/x") == "theirs");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

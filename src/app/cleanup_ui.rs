@@ -442,8 +442,62 @@ fn group_size(g: &cleanup::Group) -> String {
     if counted(g.kind) { crate::i18n::items(g.items.len()) } else { fs::format_size(g.bytes()) }
 }
 
+/// Actions that show something else, so a page in front of it closes.
+pub(super) fn leaves(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::Navigate(_)
+            | Action::ApplyView(_)
+            | Action::ShowRecent
+            | Action::ShowStarred
+            | Action::FocusSearch
+            | Action::StartSearch
+            | Action::SetFilter(_)
+            | Action::SetView(_)
+            | Action::ToggleSplit
+            | Action::OpenSplit
+            | Action::Compare
+            | Action::FocusPane(_)
+    )
+}
+
+/// Actions on the files behind a page, which can't be seen.
+pub(super) fn about_files(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::Up
+            | Action::Forward
+            | Action::LeftKey
+            | Action::Copy
+            | Action::Cut
+            | Action::Paste(_)
+            | Action::Rename
+            | Action::Delete { .. }
+            | Action::NewFolder(_)
+            | Action::NewTextFile(_)
+            | Action::Compress
+            | Action::Extract { .. }
+            | Action::ExtractDialog
+            | Action::SendNearby
+            | Action::CopySelectedPaths
+            | Action::PropertiesOfSelection
+            | Action::ShellMenu
+            | Action::StartDrag(_)
+            | Action::ToggleStar
+            | Action::FolderColor(_)
+            | Action::SelectAll
+            | Action::SelectPatternDialog
+            | Action::SelectPattern { .. }
+            | Action::InvertSelection
+            | Action::MarkCursor { .. }
+            | Action::ToggleSelectionMode
+            | Action::CopyToOther { .. }
+            | Action::SortPicker
+    )
+}
+
 impl App {
-    fn all_drives(&mut self) -> Vec<PathBuf> {
+    pub(super) fn all_drives(&mut self) -> Vec<PathBuf> {
         let root = fs::root();
         if cfg!(windows) {
             self.loader.get(&root).map(|l| l.entries.iter().map(|e| e.path.clone()).collect()).unwrap_or_default()
@@ -478,6 +532,7 @@ impl App {
         self.tabs.iter_mut().for_each(|t| t.cleanup = false);
         self.cleanup.over = Some(self.cleanup_place());
         self.cleanup.open = true;
+        self.usage.open = false;
         self.cleanup.review = None;
         self.cleanup.at = None;
         self.quick_look = None;
@@ -558,48 +613,11 @@ impl App {
                 self.cleanup.open = false;
                 true
             }
-            Action::Navigate(_)
-            | Action::ApplyView(_)
-            | Action::ShowRecent
-            | Action::ShowStarred
-            | Action::FocusSearch
-            | Action::StartSearch
-            | Action::SetFilter(_)
-            | Action::SetView(_)
-            | Action::ToggleSplit
-            | Action::FocusPane(_) => {
+            a if leaves(a) => {
                 self.cleanup.open = false;
                 false
             }
-            Action::Up
-            | Action::Forward
-            | Action::LeftKey
-            | Action::Copy
-            | Action::Cut
-            | Action::Paste(_)
-            | Action::Rename
-            | Action::Delete { .. }
-            | Action::NewFolder(_)
-            | Action::NewTextFile(_)
-            | Action::Compress
-            | Action::Extract { .. }
-            | Action::ExtractDialog
-            | Action::SendNearby
-            | Action::CopySelectedPaths
-            | Action::PropertiesOfSelection
-            | Action::ShellMenu
-            | Action::StartDrag(_)
-            | Action::ToggleStar
-            | Action::FolderColor(_)
-            | Action::SelectAll
-            | Action::SelectPatternDialog
-            | Action::SelectPattern { .. }
-            | Action::InvertSelection
-            | Action::MarkCursor { .. }
-            | Action::ToggleSelectionMode
-            | Action::CopyToOther { .. }
-            | Action::SortPicker => true,
-            _ => false,
+            a => about_files(a),
         }
     }
 
