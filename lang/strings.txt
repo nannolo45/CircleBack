@@ -6049,3 +6049,339 @@ Click Clean up, scan the drives with your photos and open Edits without their ph
 	de=Klicken Sie auf Aufräumen, durchsuchen Sie die Laufwerke mit Ihren Fotos und öffnen Sie Bearbeitungen ohne ihr Foto.
 	ru=Нажмите «Очистка», просканируйте диски с фотографиями и откройте «Правки без своего фото».
 	it=Fai clic su Pulizia, analizza le unità con le tue foto e apri Modifiche senza la loro foto.
+In the bar at the top
+	de=In der Leiste oben
+	ru=В панели вверху
+	it=Nella barra in alto
+Below the two panes
+	de=Unter den beiden Bereichen
+	ru=Под двумя панелями
+	it=Sotto i due riquadri
+Compare
+	de=Vergleichen
+	ru=Сравнить
+	it=Confronta
+Compare two folders
+	de=Zwei Ordner vergleichen
+	ru=Сравнить две папки
+	it=Confronta due cartelle
+Shows side by side what one folder is missing or has in an older version, subfolders included, and copies it over with one click. Good for checking a backup.
+	de=Zeigt nebeneinander, was in einem Ordner fehlt oder dort älter ist, auch in Unterordnern, und kopiert es mit einem Klick hinüber. Gut, um eine Sicherung zu prüfen.
+	ru=Показывает рядом, чего не хватает в одной из папок или что в ней старее, включая подпапки, и копирует это одним щелчком. Удобно для проверки резервной копии.
+	it=Mostra fianco a fianco cosa manca in una cartella o vi è più vecchio, sottocartelle comprese, e lo copia con un clic. Utile per controllare un backup.
+Click Split view, unless it is open already, and open one of the two folders in each pane.
+	de=Klicke auf Geteilte Ansicht, falls sie nicht schon offen ist, und öffne in jedem Bereich einen der beiden Ordner.
+	ru=Нажмите «Две панели», если они ещё не открыты, и откройте в каждой по одной из двух папок.
+	it=Fai clic su Vista divisa, se non è già aperta, e apri in ogni riquadro una delle due cartelle.
+Click Compare. The bar above the panes tells what is different and copies it over.
+	de=Klicke auf Vergleichen. Die Leiste über den Bereichen sagt, was anders ist, und kopiert es hinüber.
+	ru=Нажмите «Сравнить». Строка над панелями покажет, что различается, и скопирует это.
+	it=Fai clic su Confronta. La barra sopra i riquadri dice cosa è diverso e lo copia.
+Select two folders and right-click
+	de=Zwei Ordner auswählen und rechtsklicken
+	ru=Выделите две папки и щёлкните правой кнопкой
+	it=Seleziona due cartelle e fai clic destro
+Compare these two folders
+	de=Diese beiden Ordner vergleichen
+	ru=Сравнить эти две папки
+	it=Confronta queste due cartelle
+{l} only on the left
+	de={l} nur links
+	ru={l} только слева
+	it={l} solo a sinistra
+{r} only on the right
+	de={r} nur rechts
+	ru={r} только справа
+	it={r} solo a destra
+{nl} newer on the left
+	de={nl} links neuer
+	ru={nl} новее слева
+	it={nl} più {nl|recente|recenti} a sinistra
+{nr} newer on the right
+	de={nr} rechts neuer
+	ru={nr} новее справа
+	it={nr} più {nr|recente|recenti} a destra
+{d} different
+	de={d} verschieden
+	ru={d} {d|отличается|отличаются|отличаются}
+	it={d} {d|diverso|diversi}
+{u} not compared
+	de={u} nicht verglichen
+	ru={u} не {u|сравнён|сравнены|сравнены}
+	it={u} non {u|confrontato|confrontati}
+Only on the left
+	de=Nur links
+	ru=Только слева
+	it=Solo a sinistra
+Only on the right
+	de=Nur rechts
+	ru=Только справа
+	it=Solo a destra
+Different: the one on the left is newer
+	de=Verschieden: links ist neuer
+	ru=Различаются: слева новее
+	it=Diversi: quello a sinistra è più recente
+Different: the one on the right is newer
+	de=Verschieden: rechts ist neuer
+	ru=Различаются: справа новее
+	it=Diversi: quello a destra è più recente
+Different, but both have the same date
+	de=Verschieden, aber mit demselben Datum
+	ru=Различаются, но дата одинаковая
+	it=Diversi, ma con la stessa data
+A file on one side, a folder on the other
+	de=Auf einer Seite eine Datei, auf der anderen ein Ordner
+	ru=С одной стороны файл, с другой папка
+	it=Un file da una parte, una cartella dall'altra
+Not compared: a link, only in the cloud, or not read yet
+	de=Nicht verglichen: eine Verknüpfung, nur in der Cloud oder noch nicht gelesen
+	ru=Не сравнено: ссылка, только в облаке или ещё не прочитано
+	it=Non confrontato: un collegamento, solo nel cloud o non ancora letto
+In this folder: {}
+	de=In diesem Ordner: {}
+	ru=В этой папке: {}
+	it=In questa cartella: {}
+Copy {n} missing to the right
+	de={n} fehlende nach rechts kopieren
+	ru=Скопировать недостающие вправо: {n}
+	it=Copia {n} mancanti a destra
+Copy {n} missing to the left
+	de={n} fehlende nach links kopieren
+	ru=Скопировать недостающие влево: {n}
+	it=Copia {n} mancanti a sinistra
+Copy {n} newer to the right
+	de={n} neuere nach rechts kopieren
+	ru=Скопировать более новые вправо: {n}
+	it=Copia {n} più recenti a destra
+Copy {n} newer to the left
+	de={n} neuere nach links kopieren
+	ru=Скопировать более новые влево: {n}
+	it=Copia {n} più recenti a sinistra
+Open the folder to compare with in the other pane, then click Compare
+	de=Öffne im anderen Bereich den Ordner zum Vergleichen und klicke dann auf Vergleichen
+	ru=Откройте в другой панели папку для сравнения и нажмите «Сравнить»
+	it=Apri nell'altro riquadro la cartella da confrontare, poi fai clic su Confronta
+Open a folder in both panes first
+	de=Öffne zuerst in beiden Bereichen einen Ordner
+	ru=Сначала откройте папку в обеих панелях
+	it=Apri prima una cartella in entrambi i riquadri
+One of the folders is inside the other: they can't be compared
+	de=Ein Ordner liegt im anderen: Sie lassen sich nicht vergleichen
+	ru=Одна папка находится внутри другой: сравнить их нельзя
+	it=Una cartella è dentro l'altra: non si possono confrontare
+\s   Nothing is different here
+	de=\s   Hier ist nichts verschieden
+	ru=\s   Здесь нет различий
+	it=\s   Qui non c'è nulla di diverso
+Reading files with other dates: {} of {}
+	de=Dateien mit anderem Datum werden gelesen: {} von {}
+	ru=Чтение файлов с другой датой: {} из {}
+	it=Lettura dei file con data diversa: {} di {}
+Comparing… Folders read: {n}
+	de=Wird verglichen… Gelesene Ordner: {n}
+	ru=Сравнение… Прочитано папок: {n}
+	it=Confronto… Cartelle lette: {n}
+Comparing two folders
+	de=Zwei Ordner werden verglichen
+	ru=Сравнение двух папок
+	it=Confronto di due cartelle
+No differences. Files compared: {}
+	de=Keine Unterschiede. Verglichene Dateien: {}
+	ru=Различий нет. Сравнено файлов: {}
+	it=Nessuna differenza. File confrontati: {}
+Subfolders included. Nothing is replaced, and Ctrl+Z undoes it
+	de=Mit Unterordnern. Nichts wird ersetzt, und Strg+Z macht es rückgängig
+	ru=Включая подпапки. Ничего не заменяется, Ctrl+Z отменяет
+	it=Sottocartelle comprese. Nulla viene sostituito e Ctrl+Z annulla
+Asks before it replaces the older files, and Ctrl+Z undoes it
+	de=Fragt, bevor ältere Dateien ersetzt werden, und Strg+Z macht es rückgängig
+	ru=Спрашивает перед заменой старых файлов, Ctrl+Z отменяет
+	it=Chiede prima di sostituire i file più vecchi e Ctrl+Z annulla
+Show all files
+	de=Alle Dateien zeigen
+	ru=Показать все файлы
+	it=Mostra tutti i file
+Show only differences
+	de=Nur Unterschiede zeigen
+	ru=Показать только различия
+	it=Mostra solo le differenze
+This is about {} and {}
+	de=Es geht um {} und {}
+	ru=Сравниваются {} и {}
+	it=Riguarda {} e {}
+Compare the open folders
+	de=Die offenen Ordner vergleichen
+	ru=Сравнить открытые папки
+	it=Confronta le cartelle aperte
+Stop comparing
+	de=Vergleich beenden
+	ru=Закончить сравнение
+	it=Termina il confronto
+Compare the folders of the split view, or two selected folders
+	de=Die Ordner der geteilten Ansicht oder zwei ausgewählte Ordner vergleichen
+	ru=Сравнить папки двух панелей или две выделенные папки
+	it=Confronta le cartelle della vista divisa o due cartelle selezionate
+{}: another item of that name is copied too
+	de={}: Ein anderes Element mit diesem Namen wird auch kopiert
+	ru={}: копируется ещё один элемент с таким именем
+	it={}: viene copiato anche un altro elemento con questo nome
+Could not be read
+	de=Konnte nicht gelesen werden
+	ru=Не удалось прочитать
+	it=Impossibile leggerlo
+Differences: {}
+	de=Unterschiede: {}
+	ru=Различий: {}
+	it=Differenze: {}
+Copy across
+	de=Hinüberkopieren
+	ru=Скопировать на другую сторону
+	it=Copia dall'altra parte
+{}: this folder exists on the other side now. Compare again
+	de={}: Diesen Ordner gibt es inzwischen auf der anderen Seite. Bitte neu vergleichen
+	ru={}: эта папка уже появилась на другой стороне. Сравните ещё раз
+	it={}: questa cartella ora esiste dall'altra parte. Confronta di nuovo
+Drive map
+	de=Speicherkarte
+	ru=Карта диска
+	it=Mappa del disco
+Drive map: what fills a drive, and which folders grew
+	de=Speicherkarte: was ein Laufwerk füllt und welche Ordner gewachsen sind
+	ru=Карта диска: что занимает место и какие папки выросли
+	it=Mappa del disco: cosa occupa spazio e quali cartelle sono cresciute
+See what fills a drive, and which folders grew ({})
+	de=Zeigt, was ein Laufwerk füllt und welche Ordner gewachsen sind ({})
+	ru=Показывает, что занимает место на диске и какие папки выросли ({})
+	it=Mostra cosa occupa spazio su un disco e quali cartelle sono cresciute ({})
+Show what fills it…
+	de=Zeigen, was ihn füllt…
+	ru=Показать, что занимает место…
+	it=Mostra cosa occupa spazio…
+Shows what fills a drive, as a map you can click into. After a scan, folders show their size in all lists, and later scans tell you which folders grew.
+	de=Zeigt als Karte zum Hineinklicken, was ein Laufwerk füllt. Nach einem Scan zeigen Ordner in allen Listen ihre Größe, und spätere Scans sagen, welche Ordner gewachsen sind.
+	ru=Показывает, что занимает место на диске, в виде карты, по которой можно щёлкать. После сканирования размер папок виден во всех списках, а следующие сканирования покажут, какие папки выросли.
+	it=Mostra cosa occupa spazio su un disco, come una mappa in cui entrare con un clic. Dopo una scansione le cartelle mostrano la loro dimensione in tutti gli elenchi, e le scansioni successive dicono quali cartelle sono cresciute.
+Click Drive map, choose a drive and press Scan. What grew shows the folders that got bigger since an earlier scan.
+	de=Klicke auf Speicherkarte, wähle ein Laufwerk und drücke Scannen. Unter Gewachsen stehen die Ordner, die seit einem früheren Scan größer geworden sind.
+	ru=Щёлкните «Карта диска», выберите диск и нажмите «Сканировать». «Что выросло» показывает папки, которые стали больше с прошлого сканирования.
+	it=Fai clic su Mappa del disco, scegli un disco e premi Scansiona. Cosa è cresciuto mostra le cartelle diventate più grandi rispetto a una scansione precedente.
+Scanned without administrator rights: that takes longer, and some folders stay closed to it
+	de=Ohne Administratorrechte gescannt: Das dauert länger, und manche Ordner bleiben verschlossen
+	ru=Просканировано без прав администратора: это дольше, и некоторые папки недоступны
+	it=Scansione senza diritti di amministratore: richiede più tempo e alcune cartelle restano inaccessibili
+The fast scan didn't work, so the folders were read one by one: {e}
+	de=Der schnelle Scan hat nicht funktioniert, darum wurden die Ordner einzeln gelesen: {e}
+	ru=Быстрое сканирование не удалось, поэтому папки прочитаны по одной: {e}
+	it=La scansione veloce non ha funzionato, quindi le cartelle sono state lette una per una: {e}
+The sizes could not be saved for next time: {e}
+	de=Die Größen konnten nicht für das nächste Mal gespeichert werden: {e}
+	ru=Не удалось сохранить размеры на будущее: {e}
+	it=Non è stato possibile salvare le dimensioni per la prossima volta: {e}
+Everything smaller
+	de=Alles Kleinere
+	ru=Всё, что меньше
+	it=Tutto il resto, più piccolo
+Everything smaller in {}
+	de=Alles Kleinere in {}
+	ru=Всё, что меньше, в {}
+	it=Tutto il resto, più piccolo, in {}
+{} of the drive
+	de={} des Laufwerks
+	ru={} диска
+	it={} del disco
+Show what fills it
+	de=Zeigen, was ihn füllt
+	ru=Показать, что занимает место
+	it=Mostra cosa occupa spazio
+Show in the map
+	de=In der Karte zeigen
+	ru=Показать на карте
+	it=Mostra nella mappa
+Measuring folders on {}
+	de=Ordner auf {} werden gemessen
+	ru=Измерение папок на {}
+	it=Misurazione delle cartelle su {}
+Could not read {}: {e}
+	de={} konnte nicht gelesen werden: {e}
+	ru=Не удалось прочитать {}: {e}
+	it=Impossibile leggere {}: {e}
+Choose a drive
+	de=Laufwerk wählen
+	ru=Выберите диск
+	it=Scegli un disco
+Fast scan as administrator
+	de=Schneller Scan als Administrator
+	ru=Быстрое сканирование с правами администратора
+	it=Scansione veloce come amministratore
+Windows asks for your permission. Then the whole drive is read at once instead of folder by folder, including folders that are closed to you. Nothing is changed.
+	de=Windows fragt um Erlaubnis. Dann wird das ganze Laufwerk auf einmal gelesen statt Ordner für Ordner, auch Ordner, die dir verschlossen sind. Nichts wird verändert.
+	ru=Windows попросит разрешения. Затем весь диск читается сразу, а не папка за папкой, включая недоступные вам папки. Ничего не меняется.
+	it=Windows chiede il permesso. Poi l'intero disco viene letto in una volta invece che cartella per cartella, comprese le cartelle a cui non hai accesso. Non viene modificato nulla.
+Scanned: {}
+	de=Gescannt: {}
+	ru=Просканировано: {}
+	it=Scansione: {}
+{} in {}
+	de={} in {}
+	ru={}, {}
+	it={} in {}
+not seen: {}
+	de=nicht gesehen: {}
+	ru=не видно: {}
+	it=non visti: {}
+Shows which folders and files take up the space on a drive, as a map. After a scan, folders also show their size in all lists, and later scans tell you which folders grew.
+	de=Zeigt als Karte, welche Ordner und Dateien den Platz auf einem Laufwerk belegen. Nach einem Scan zeigen Ordner auch in allen Listen ihre Größe, und spätere Scans sagen, welche Ordner gewachsen sind.
+	ru=Показывает в виде карты, какие папки и файлы занимают место на диске. После сканирования размер папок виден и во всех списках, а следующие сканирования покажут, какие папки выросли.
+	it=Mostra come una mappa quali cartelle e file occupano lo spazio su un disco. Dopo una scansione le cartelle mostrano la loro dimensione anche in tutti gli elenchi, e le scansioni successive dicono quali cartelle sono cresciute.
+A network drive is read folder by folder, which can take a while. You can go on working meanwhile.
+	de=Ein Netzlaufwerk wird Ordner für Ordner gelesen, das kann eine Weile dauern. Du kannst währenddessen weiterarbeiten.
+	ru=Сетевой диск читается папка за папкой, это может занять время. Тем временем можно продолжать работу.
+	it=Un'unità di rete viene letta cartella per cartella, e può volerci un po'. Intanto puoi continuare a lavorare.
+Map
+	de=Karte
+	ru=Карта
+	it=Mappa
+What grew
+	de=Gewachsen
+	ru=Что выросло
+	it=Cosa è cresciuto
+Growth
+	de=Zuwachs
+	ru=Прирост
+	it=Crescita
+Smaller files in this folder: {} in {}
+	de=Kleinere Dateien in diesem Ordner: {} in {}
+	ru=Меньшие файлы в этой папке: {}, {}
+	it=File più piccoli in questa cartella: {} in {}
+This was the first fast scan of this drive. After the next one you see here which folders grew.
+	de=Das war der erste schnelle Scan dieses Laufwerks. Nach dem nächsten siehst du hier, welche Ordner gewachsen sind.
+	ru=Это было первое быстрое сканирование этого диска. После следующего здесь будет видно, какие папки выросли.
+	it=Questa è stata la prima scansione veloce di questo disco. Dopo la prossima vedrai qui quali cartelle sono cresciute.
+This was the first scan of this drive. After the next one you see here which folders grew.
+	de=Das war der erste Scan dieses Laufwerks. Nach dem nächsten siehst du hier, welche Ordner gewachsen sind.
+	ru=Это было первое сканирование этого диска. После следующего здесь будет видно, какие папки выросли.
+	it=Questa è stata la prima scansione di questo disco. Dopo la prossima vedrai qui quali cartelle sono cresciute.
+Compared with
+	de=Verglichen mit
+	ru=По сравнению с
+	it=Rispetto a
+the whole drive: {}
+	de=das ganze Laufwerk: {}
+	ru=весь диск: {}
+	it=l'intero disco: {}
+No folder grew notably.
+	de=Kein Ordner ist nennenswert gewachsen.
+	ru=Ни одна папка заметно не выросла.
+	it=Nessuna cartella è cresciuta in modo rilevante.
+new, {}
+	de=neu, {}
+	ru=новая, {}
+	it=nuova, {}
+This folder is empty
+	de=Dieser Ordner ist leer
+	ru=Эта папка пуста
+	it=Questa cartella è vuota
+{} before, {} now
+	de=vorher {}, jetzt {}
+	ru=было {}, стало {}
+	it=prima {}, ora {}

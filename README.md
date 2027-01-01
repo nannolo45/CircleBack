@@ -48,6 +48,7 @@ Ctrl+C/X/V can be changed in Settings (F1).
 | F1 or Ctrl+, | Settings: change any shortcut, open the guide |
 | Ctrl+Shift+E | Split view (two panes) |
 | Tab | Switch pane (split view) |
+| F3 | Compare the folders of the split view |
 | F5 / F6 | Copy / move the selection to the other pane (split view) |
 | F7 / F8 | New folder / Delete |
 | Ctrl+L | Edit the path (suggestions; Tab completes; `\\server\share` or `smb://` for network shares) |

@@ -26,6 +26,7 @@ pub enum Command {
     NextTab,
     PrevTab,
     ToggleSplit,
+    Compare,
     CopyToOther,
     MoveToOther,
     ColumnsView,
@@ -33,6 +34,7 @@ pub enum Command {
     GridView,
     Drives,
     Cleanup,
+    DriveMap,
     TogglePreview,
     InfoPanel,
     Terminal,
@@ -70,7 +72,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 59] = [
+    pub const ALL: [Command; 61] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -89,6 +91,7 @@ impl Command {
         Command::NextTab,
         Command::PrevTab,
         Command::ToggleSplit,
+        Command::Compare,
         Command::CopyToOther,
         Command::MoveToOther,
         Command::ColumnsView,
@@ -96,6 +99,7 @@ impl Command {
         Command::GridView,
         Command::Drives,
         Command::Cleanup,
+        Command::DriveMap,
         Command::TogglePreview,
         Command::InfoPanel,
         Command::Terminal,
@@ -152,6 +156,7 @@ impl Command {
             Command::NextTab => tr!("Next tab"),
             Command::PrevTab => tr!("Previous tab"),
             Command::ToggleSplit => tr!("Split view on/off"),
+            Command::Compare => tr!("Compare the folders of the split view, or two selected folders"),
             Command::CopyToOther => tr!("Copy to other pane (split view)"),
             Command::MoveToOther => tr!("Move to other pane (split view)"),
             Command::ColumnsView => tr!("Columns layout"),
@@ -159,6 +164,7 @@ impl Command {
             Command::GridView => tr!("Thumbnails layout"),
             Command::Drives => tr!("Drives: all drives and their free space"),
             Command::Cleanup => tr!("Clean up: duplicates, large files and more"),
+            Command::DriveMap => tr!("Drive map: what fills a drive, and which folders grew"),
             Command::TogglePreview => tr!("Preview pane on/off"),
             Command::InfoPanel => tr!("Info panel: photo and audio details"),
             Command::Terminal => tr!("Terminal panel (follows the folder)"),
@@ -264,6 +270,7 @@ impl Command {
             Command::NextTab => vec![c(K::Tab)],
             Command::PrevTab => vec![cs(K::Tab)],
             Command::ToggleSplit => vec![cs(K::E)],
+            Command::Compare => vec![n(K::F3)],
             Command::CopyToOther => vec![n(K::F5)],
             Command::MoveToOther => vec![n(K::F6)],
             Command::ColumnsView => vec![c(K::Num1)],
@@ -271,6 +278,7 @@ impl Command {
             Command::GridView => vec![c(K::Num3)],
             Command::Drives => vec![c(K::Num4)],
             Command::Cleanup => vec![c(K::Num5)],
+            Command::DriveMap => vec![c(K::Num6)],
             Command::TogglePreview => vec![a(K::P)],
             Command::InfoPanel => vec![n(K::F11)],
             Command::Terminal => vec![n(K::F4)],

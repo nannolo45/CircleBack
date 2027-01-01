@@ -699,7 +699,7 @@ fn older(t: Option<SystemTime>, days: u32, now: SystemTime) -> bool {
 /// Kept in the cloud only (OneDrive and the like): it takes no space here, and
 /// reading it would download it.
 #[cfg(windows)]
-fn online_only(m: &std::fs::Metadata) -> bool {
+pub fn online_only(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
@@ -708,7 +708,7 @@ fn online_only(m: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn online_only(_m: &std::fs::Metadata) -> bool {
+pub(crate) fn online_only(_m: &std::fs::Metadata) -> bool {
     false
 }
 

@@ -261,6 +261,33 @@ cards, and typing filters them. Drop files on a card to put them on that drive. 
 layout buttons (Ctrl+1, 2, 3) show the drives as a plain list instead; **Ctrl+4**
 brings the cards back.
 
+### Drive map
+
+**Drive map** in the sidebar (or **Ctrl+6**) shows what fills a drive. Choose the drive,
+press **Scan**, and every folder and large file gets a box as big as the space it takes.
+To start from a drive or a folder, right-click it and choose **Show what fills it…**
+
+![The Drive map](img/36-drive-map.png)
+
+- Click a folder to look into it. **Backspace** or the path above the map lead back out.
+- The list next to the map shows the same, the biggest first, and can be filtered and sorted.
+- Right-click a box or a line to open the folder, or to show the item in its folder.
+  **Delete** moves what is selected in the list to the Recycle Bin; Ctrl+Z brings it back.
+- **Not seen** is space that is taken, but not by anything the scan could see: folders that
+  are closed to you, or what the system keeps for itself.
+
+**Folder sizes.** Once a drive was scanned, its folders show their size in all folder lists,
+and sorting by size puts the biggest folder first. The sizes are those of the last scan: a
+**~** in front means that something in the folder was added or removed since.
+
+**What grew** compares the last scan with an earlier one and lists the folders that got
+bigger. Pick another date to look further back: CircleBack keeps up to 12 scans of each drive.
+
+On Windows, **Fast scan as administrator** reads the list that Windows itself keeps of all files
+on an NTFS drive. That takes a fraction of the time and sees every folder. Windows asks for your
+permission first, and CircleBack only reads. Without it, and on network drives, memory
+cards and Linux, the folders are read one by one. Nothing is scanned by itself.
+
 ### Clean up
 
 **Clean up** in the sidebar (or **Ctrl+5**) finds what takes up space for nothing. Tick
@@ -538,12 +565,45 @@ switches between the panes, and the F-key bar at the bottom works on the active 
 | Key | Action |
 |---|---|
 | F2 | Rename |
+| F3 | Compare the two folders (again: stop) |
 | F5 | Copy the selection to the other pane |
 | F6 | Move the selection to the other pane |
 | F7 | New folder |
 | F8 | Delete |
 
 Right-click a folder and choose **Open in other pane** to send it across.
+
+### Compare two folders
+
+![Two folders compared](img/37-compare.png)
+
+Open one folder in each pane and press **F3**, or click **Compare** below the panes. Or
+select two folders anywhere, right-click and choose **Compare these two folders**.
+CircleBack looks through both, subfolders included, and marks what is different:
+
+| Mark | Meaning |
+|---|---|
+| green + | Only on this side |
+| blue ↑ | Both have it, and the one here is newer |
+| gray ↓ | Both have it, and the one here is older |
+| orange ≠ | Different, but the dates are the same |
+| red ! | A file on one side and a folder on the other, or it can't be read |
+| gray … | Not compared: a link, only in the cloud, or not read yet |
+| orange dot | A folder with differences inside. Point at it to see how many |
+
+- **Copy missing to the right** (or left) copies everything the other side lacks to the
+  same place there. Nothing is replaced.
+- **Copy newer** asks before it replaces the older files (Shift+R: replace them all).
+  The replaced ones go to the Recycle Bin where the drive has one.
+- **Ctrl+Z** undoes either. To copy only some of it, select files or folders and right-click.
+- **Show only differences** leaves out everything that is the same.
+- Opening a folder opens the same one in the other pane.
+
+Files with the same size and date count as the same. With the same size but another date,
+both are read and compared, which can take a while for large files on a network drive:
+**Stop** ends that and keeps what was found. Hidden files are compared only while they are
+shown. Changes in the two open folders are noticed by themselves; after changes deeper
+inside, press **Ctrl+R**.
 
 ## 8. Tabs and saved views
 
@@ -1076,10 +1136,12 @@ and maximize buttons on the left or the right.
 | New tab / Close tab | Ctrl+T / Ctrl+W |
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Split view on/off | Ctrl+Shift+E |
+| Compare two folders | F3 |
 | Copy / Move to other pane | F5 / F6 (split view) |
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Drives: all drives and their free space | Ctrl+4 |
 | Clean up: duplicates, large files and more | Ctrl+5 |
+| Drive map: what fills a drive, and which folders grew | Ctrl+6 |
 | Wider / narrower column | Ctrl+Shift+Right / Ctrl+Shift+Left |
 | Fit column / all columns to content | Ctrl+Shift+W / Ctrl+Shift+A |
 | Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |

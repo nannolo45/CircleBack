@@ -25,12 +25,15 @@ pub(super) enum Spot {
     DriveHealth,
     Eject,
     Cleanup,
+    DriveMap,
     Bin,
     CleanupFolders,
     Nearby,
     Settings,
     RulesTab,
     Rename,
+    Split,
+    Compare,
 }
 
 /// What the small picture shows around the spots.
@@ -49,12 +52,15 @@ impl Spot {
             Spot::DriveHealth => "drive-health",
             Spot::Eject => "eject",
             Spot::Cleanup => "cleanup",
+            Spot::DriveMap => "drive-map",
             Spot::Bin => "bin",
             Spot::CleanupFolders => "cleanup-folders",
             Spot::Nearby => "nearby",
             Spot::Settings => "settings",
             Spot::RulesTab => "rules-tab",
             Spot::Rename => "rename",
+            Spot::Split => "split",
+            Spot::Compare => "compare",
         }
     }
 
@@ -65,12 +71,15 @@ impl Spot {
             Spot::DriveHealth => (tr!("On a drive's card"), tr!("Health")),
             Spot::Eject => (tr!("On a drive's card"), tr!("Eject")),
             Spot::Cleanup => (tr!("In the sidebar"), tr!("Clean up")),
+            Spot::DriveMap => (tr!("In the sidebar"), tr!("Drive map")),
             Spot::Bin => (tr!("In the sidebar"), tr!("CircleBack bin")),
             Spot::CleanupFolders => (tr!("Above the lists in Clean up"), tr!("Group by folder")),
             Spot::Nearby => (tr!("At the bottom of the sidebar"), tr!("Nearby")),
             Spot::Settings => (tr!("At the bottom of the sidebar"), tr!("Settings")),
             Spot::RulesTab => (tr!("At the top of Settings"), tr!("Folder rules")),
             Spot::Rename => (tr!("Above the files"), tr!("Rename")),
+            Spot::Split => (tr!("In the bar at the top"), tr!("Split view")),
+            Spot::Compare => (tr!("Below the two panes"), tr!("Compare")),
         }
     }
 
@@ -78,12 +87,14 @@ impl Spot {
         match self {
             Spot::Drives => Some(Glyph::Drive),
             Spot::Cleanup => Some(Glyph::Broom),
+            Spot::DriveMap => Some(Glyph::Map),
             Spot::Bin => Some(Glyph::Delete),
             Spot::Eject => Some(Glyph::Eject),
             Spot::Nearby => Some(Glyph::Send),
             Spot::Settings => Some(Glyph::Gear),
             Spot::Rename => Some(Glyph::Rename),
-            Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab => None,
+            Spot::Split => Some(Glyph::Split),
+            Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab | Spot::Compare => None,
         }
     }
 
@@ -103,7 +114,10 @@ impl Spot {
             Action::DiskHealth(_) => Some(Spot::DriveHealth),
             Action::Eject(_) => Some(Spot::Eject),
             Action::Cleanup(_) => Some(Spot::Cleanup),
+            Action::DriveMap(_) => Some(Spot::DriveMap),
             Action::OpenBin => Some(Spot::Bin),
+            Action::ToggleSplit | Action::OpenSplit => Some(Spot::Split),
+            Action::Compare => Some(Spot::Compare),
             Action::Nearby | Action::SendNearby => Some(Spot::Nearby),
             Action::OpenSettingsAt(SettingsPage::Rules) => Some(Spot::RulesTab),
             _ => None,
@@ -136,13 +150,34 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
-            since: "0.17.81",
+            since: "0.17.83",
             icon: Glyph::Rename,
             title: tr!("Photo names with date and camera"),
             why: tr!("Gives many photos names such as 2026-08-26 X-T5 001. A RAF and its JPG keep the same name, and their edits (XMP) are renamed along, so darktable still finds them."),
             steps: vec![Step { spot: Spot::Rename, say: tr!("Select several photos, click Rename, then Template and numbers. Click Date taken and Camera to put them into the name."), go: None }],
             menu: Some((tr!("Right-click the selected photos"), tr!("Rename"))),
             key: Some(keymap::Command::Rename),
+        },
+        Tip {
+            since: "0.17.82",
+            icon: Glyph::Split,
+            title: tr!("Compare two folders"),
+            why: tr!("Shows side by side what one folder is missing or has in an older version, subfolders included, and copies it over with one click. Good for checking a backup."),
+            steps: vec![
+                Step { spot: Spot::Split, say: tr!("Click Split view, unless it is open already, and open one of the two folders in each pane."), go: Some(Action::OpenSplit) },
+                Step { spot: Spot::Compare, say: tr!("Click Compare. The bar above the panes tells what is different and copies it over."), go: None },
+            ],
+            menu: Some((tr!("Select two folders and right-click"), tr!("Compare these two folders"))),
+            key: Some(keymap::Command::Compare),
+        },
+        Tip {
+            since: "0.17.81",
+            icon: Glyph::Map,
+            title: tr!("Drive map"),
+            why: tr!("Shows what fills a drive, as a map you can click into. After a scan, folders show their size in all lists, and later scans tell you which folders grew."),
+            steps: vec![Step { spot: Spot::DriveMap, say: tr!("Click Drive map, choose a drive and press Scan. What grew shows the folders that got bigger since an earlier scan."), go: None }],
+            menu: Some((tr!("Right-click a drive"), tr!("Show what fills it\u{2026}"))),
+            key: Some(keymap::Command::DriveMap),
         },
         Tip {
             since: "0.17.80",
@@ -463,11 +498,11 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
     let side = if sidebar_left { body.with_max_x(body.left() + side_w) } else { body.with_min_x(body.right() - side_w) };
     let main = if sidebar_left { body.with_min_x(side.right()) } else { body.with_max_x(side.left()) };
     p.rect_filled(side, 0.0, pal.text.gamma_multiply(0.05));
-    let row = |y: f32| Rect::from_min_size(egui::pos2(side.left() + 3.0, y), vec2(side_w - 6.0, 11.0));
-    // Home, Recent, Starred, Drives, Clean up, the bin; Nearby and Settings below.
-    let top = |k: usize| row(side.top() + 3.0 + 10.4 * k as f32);
+    let row = |y: f32| Rect::from_min_size(egui::pos2(side.left() + 3.0, y), vec2(side_w - 6.0, 10.5));
+    // Home, Recent, Starred, Drives, Clean up, Drive map, the bin; Nearby and Settings below.
+    let top = |k: usize| row(side.top() + 2.0 + 9.1 * k as f32);
     let low = |k: usize| row(side.bottom() - 25.0 + 11.5 * k as f32);
-    for q in [top(0), top(1), top(2), top(3), top(4), top(5), low(0), low(1)] {
+    for q in [top(0), top(1), top(2), top(3), top(4), top(5), top(6), low(0), low(1)] {
         p.circle_filled(q.left_center() + vec2(6.0, 0.0), 2.0, soft);
         line(q.left() + 12.0, q.center().y, 22.0, soft);
     }
@@ -529,7 +564,8 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
         let q = match s.spot {
             Spot::Drives => top(3),
             Spot::Cleanup => top(4),
-            Spot::Bin => top(5),
+            Spot::DriveMap => top(5),
+            Spot::Bin => top(6),
             Spot::CleanupFolders => Rect::from_min_size(main.right_top() + vec2(-40.0, 4.0), vec2(34.0, 11.0)),
             Spot::Nearby => low(0),
             Spot::Settings => low(1),
@@ -539,6 +575,8 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
             }
             Spot::RulesTab => tab(4),
             Spot::Rename => Rect::from_min_size(main.min + vec2(42.0, 2.0), vec2(36.0, 11.0)),
+            Spot::Split => Rect::from_min_size(main.right_top() + vec2(-40.0, 4.0), vec2(34.0, 11.0)),
+            Spot::Compare => Rect::from_min_size(main.center_bottom() + vec2(-22.0, -15.0), vec2(44.0, 11.0)),
         };
         light(s.spot, q);
         numbers.push((q.right_top(), k + 1));
