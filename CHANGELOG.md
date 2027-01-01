@@ -6,6 +6,12 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.83
+- New in batch rename: names from the date and time a photo was taken and its camera, such as 2026-08-26 X-T5 001.RAF. Select photos, press F2 and choose Template and numbers
+- The files with a photo's edits (XMP, also darktable's second versions) are now renamed along with it, for one photo or many, so that the edits aren't lost. Batch rename shows them in its list
+- A RAF and its JPG keep the same name and number. Photos of the same second get a number by themselves, and a photo without a date keeps its name
+- Batch rename now does all or nothing: if one file can't be renamed, the others get their old names back
+
 ## 0.17.82
 - New in the split view, Compare (F3): it marks what one of the two folders is missing and what is newer on one side, subfolders included. Good for checking whether a backup has everything
 - One click copies what is missing to the other side, without replacing anything. Newer files are copied separately, and CircleBack asks before it replaces the older ones. Ctrl+Z undoes both

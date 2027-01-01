@@ -870,14 +870,32 @@ version.
 Select several items and press **F2**. **Ctrl+Tab** switches between the two modes:
 
 - **Find and replace:** replace text in every name (tick Match case if needed).
-- **Template and numbers:** build names from `{name}` (the old name), `{ext}`,
-  `{date}` (date modified, as 2026-12-07) and `#` for a number: `###` pads to three
-  digits. "Rome ##" gives Rome 01.jpg, Rome 02.jpg… Start at sets the first number;
-  "Keep the extension" leaves the extensions alone.
+- **Template and numbers:** build names from words in braces. Click one to add it:
+  - `{taken}` and `{time}`: when the photo was taken, as 2026-08-26 and 14-30-05
+  - `{camera}`: the camera's model, such as X-T5
+  - `#`: a number; `###` pads to three digits. Start at sets the first one
+  - `{name}` (the old name), `{ext}` and `{date}` (date modified)
+
+  "Rome ##" gives Rome 01.jpg, Rome 02.jpg… and "{taken} {camera} ###" gives
+  2026-08-26 X-T5 001.RAF. "Keep the extension" leaves the extensions alone.
 
 The list shows every old and new name before anything happens, with problems in red
-(a name used twice, an empty name, a character Windows doesn't allow). Enter
-renames; names can be swapped safely, and Ctrl+Z puts them all back.
+(a name used twice or already there, an empty name, a character Windows doesn't
+allow). Enter renames; names can be swapped safely, and Ctrl+Z puts them all back. If
+one file can't be renamed, none is.
+
+**Photos.** The date and the camera come from the photo itself: Fujifilm RAF, most
+other raw files, JPG, TIFF and HEIC. If it can't be read there, it is taken from the
+XMP file. Photos without them keep their names.
+
+- A raw photo and its JPG keep the same name and the same number, if you select both.
+- Without a `#`, photos that would get the same name become "…-02", "…-03".
+- Files with a photo's edits (`.xmp`, `.dop`, `.pp3`, and darktable's further versions
+  such as `DSCF1_01.RAF.xmp`) are renamed along with it, selected or not, as
+  programs find them by the photo's name. They are in the list with a +. Renaming a
+  single photo takes them along too.
+- darktable's library still has the old names. Import the folder there again: the
+  edits come back from the XMP files. Then remove the old entries, which show a skull.
 
 ### Folder rules: sorting Downloads
 
