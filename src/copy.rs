@@ -8,6 +8,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Before a move removes an original on another drive, its copy is read back
+/// and compared. A setting.
+pub static CHECK_MOVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Files from this size on are started first: they set the pace, and the
 /// small ones fill the gaps.
 const BIG: u64 = 8 << 20;
@@ -191,6 +195,90 @@ pub fn copy_file(src: &Path, dst: &Path, tick: &dyn Fn(u64) -> io::Result<()>) -
     imp::copy_file(src, dst, tick)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Alike {
+    Yes,
+    No,
+}
+
+/// Memory that starts at a whole block, as reading past the system's memory
+/// needs it.
+struct Blocks {
+    buf: Vec<u8>,
+    at: usize,
+}
+
+impl Blocks {
+    const LEN: usize = 1 << 20;
+    const ALIGN: usize = 4096;
+
+    fn new() -> Self {
+        let buf = vec![0u8; Self::LEN + Self::ALIGN];
+        let at = buf.as_ptr().align_offset(Self::ALIGN);
+        Self { buf, at: if at < Self::ALIGN { at } else { 0 } }
+    }
+    fn space(&mut self) -> &mut [u8] {
+        &mut self.buf[self.at..self.at + Self::LEN]
+    }
+}
+
+/// Fill `buf` as far as the file goes.
+fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> io::Result<usize> {
+    use std::io::Read;
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+        // Past the system's memory, reads start at whole blocks: a short one
+        // was the end of the file.
+        if n % Blocks::ALIGN != 0 {
+            break;
+        }
+    }
+    Ok(n)
+}
+
+/// Whether the copy `dst` holds what `src` does. The copy is read from its
+/// drive, not from what the system still has in memory of it.
+pub fn compare(src: &Path, dst: &Path, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<Alike> {
+    thread_local! {
+        static SPACE: std::cell::RefCell<(Blocks, Blocks)> = std::cell::RefCell::new((Blocks::new(), Blocks::new()));
+    }
+    let mut a = std::fs::File::open(src)?;
+    let mut b = imp::open_stored(dst)?;
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(Alike::No);
+    }
+    SPACE.with_borrow_mut(|(x, y)| {
+        loop {
+            let n = read_full(&mut a, x.space())?;
+            let m = read_full(&mut b, y.space())?;
+            if x.space()[..n] != y.space()[..m] {
+                return Ok(Alike::No);
+            }
+            tick(n as u64)?;
+            if n < Blocks::LEN {
+                return Ok(Alike::Yes);
+            }
+        }
+    })
+}
+
+/// Have the system start writing what it still holds for the drive of `dir`.
+pub fn settle(dir: &Path) {
+    imp::settle(dir);
+}
+
+/// Wait until the drive has stored the last of these copies, and with it what
+/// was written before.
+pub fn confirm<'a>(copies: impl DoubleEndedIterator<Item = &'a Path>) -> io::Result<()> {
+    imp::confirm(copies)
+}
+
 /// Give a copied folder the attributes of the original, once it is filled.
 pub fn finish_dir(src: &Path, dst: &Path) {
     imp::finish_dir(src, dst);
@@ -312,6 +400,56 @@ mod imp {
             (Err(_), Some(e)) => Err(e),
             (r, _) => r.map_err(win_err),
         }
+    }
+
+    /// Files from this size on are written out one by one when they are
+    /// checked; smaller ones together at the end.
+    const FLUSH_FROM: u64 = 1 << 20;
+
+    /// Opened to be read from the drive itself (FILE_FLAG_NO_BUFFERING). That
+    /// also makes Windows write out first what it still holds of the file.
+    pub fn open_stored(p: &Path) -> io::Result<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const NO_BUFFERING: u32 = 0x2000_0000;
+        const SEQUENTIAL: u32 = 0x0800_0000;
+        if std::fs::metadata(p)?.len() >= FLUSH_FROM {
+            flush(p)?;
+        }
+        let open = |flags| std::fs::OpenOptions::new().read(true).custom_flags(flags).open(p);
+        match open(NO_BUFFERING | SEQUENTIAL) {
+            // ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED: some drives can't.
+            Err(e) if matches!(e.raw_os_error(), Some(87 | 50)) => {
+                flush(p)?;
+                open(SEQUENTIAL)
+            }
+            r => r,
+        }
+    }
+
+    /// False: it can't be opened for that (it is read-only).
+    fn flush(p: &Path) -> io::Result<bool> {
+        match std::fs::OpenOptions::new().write(true).open(p) {
+            Ok(f) => match f.sync_all() {
+                // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED: some network
+                // drives don't know how to.
+                Err(e) if !matches!(e.raw_os_error(), Some(1 | 50)) => Err(e),
+                _ => Ok(true),
+            },
+            Err(_) => Ok(false),
+        }
+    }
+
+    pub fn settle(_dir: &Path) {}
+
+    pub fn confirm<'a>(copies: impl DoubleEndedIterator<Item = &'a Path>) -> io::Result<()> {
+        // The log of the file system is in order, and the drive empties its
+        // own memory: the last file brings along those before it.
+        for p in copies.rev() {
+            if flush(p)? {
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub fn finish_dir(src: &Path, dst: &Path) {
@@ -451,6 +589,39 @@ mod imp {
             let _ = std::fs::remove_file(dst);
         }
         r
+    }
+
+    /// Written out, and no longer in the system's memory, so that reading it
+    /// reads the drive.
+    pub fn open_stored(p: &Path) -> io::Result<std::fs::File> {
+        let f = std::fs::File::open(p)?;
+        match f.sync_all() {
+            // Some file systems can't.
+            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => return Err(e),
+            _ => {}
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: an open file.
+            unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        }
+        Ok(f)
+    }
+
+    /// All at once is much faster than file by file.
+    pub fn settle(dir: &Path) {
+        #[cfg(target_os = "linux")]
+        if let Ok(d) = std::fs::File::open(dir) {
+            use std::os::fd::AsRawFd;
+            // SAFETY: an open folder.
+            unsafe { libc::syncfs(d.as_raw_fd()) };
+        }
+        let _ = dir;
+    }
+
+    pub fn confirm<'a>(_copies: impl DoubleEndedIterator<Item = &'a Path>) -> io::Result<()> {
+        Ok(()) // `open_stored` waited for each of them.
     }
 
     fn close(f: std::fs::File) -> io::Result<()> {
@@ -671,6 +842,35 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_are_compared_to_the_last_byte() {
+        let dir = std::env::temp_dir().join(format!("cb-compare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        for len in [0, 1, 4095, 4096, 5000, Blocks::LEN, Blocks::LEN + 1, 3 * Blocks::LEN + 4096] {
+            let data: Vec<u8> = (0..len).map(|i| (i * 7 + i / 251) as u8).collect();
+            std::fs::write(&a, &data).unwrap();
+            std::fs::write(&b, &data).unwrap();
+            let seen = std::cell::Cell::new(0);
+            let tick = |n| {
+                seen.set(seen.get() + n);
+                Ok(())
+            };
+            assert_eq!(compare(&a, &b, &tick).unwrap(), Alike::Yes, "{len}");
+            assert_eq!(seen.get(), len as u64);
+            confirm([b.as_path()].into_iter()).unwrap();
+            if let Some(last) = len.checked_sub(1) {
+                let mut other = data.clone();
+                other[last] ^= 1;
+                std::fs::write(&b, &other).unwrap();
+                assert_eq!(compare(&a, &b, &tick).unwrap(), Alike::No, "{len}");
+                std::fs::write(&b, &data[..last]).unwrap();
+                assert_eq!(compare(&a, &b, &tick).unwrap(), Alike::No, "{len}, shorter");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn big_files_first_then_one_from_each_folder() {

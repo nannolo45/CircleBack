@@ -406,6 +406,8 @@ struct Persisted {
     run_without_asking: bool,
     /// CircleBack's own bin on drives without a Recycle Bin.
     bin_off: bool,
+    /// Moves to another drive don't compare the copies with the originals.
+    moves_unchecked: bool,
     /// Days until what is in there goes for good (0: never).
     bin_days: u32,
     /// Network folders without a drive letter that have such a bin.
@@ -462,6 +464,7 @@ impl Default for Persisted {
             buttons_left: false,
             run_without_asking: false,
             bin_off: false,
+            moves_unchecked: false,
             bin_days: 0,
             bin_shares: Vec::new(),
             language: LangChoice::System,
@@ -1440,6 +1443,7 @@ struct General {
     ask_to_run: bool,
     /// CircleBack's own bin on drives without one, and when it is emptied.
     bin: bool,
+    check_moves: bool,
     bin_days: u32,
     language: LangChoice,
 }
@@ -1601,6 +1605,7 @@ impl App {
             .unwrap_or_default();
         crate::i18n::set(persisted.language.lang());
         crate::drivebin::ON.store(!persisted.bin_off, std::sync::atomic::Ordering::Relaxed);
+        crate::copy::CHECK_MOVES.store(!persisted.moves_unchecked, std::sync::atomic::Ordering::Relaxed);
         crate::drivebin::remember_shares(&persisted.bin_shares);
         let mut looks = Look::ALL.map(LookPrefs::defaults);
         // Settings from before looks existed belong to Classic.
@@ -7526,7 +7531,7 @@ impl App {
     /// Keys for a pending "already exists" question: R replace, K keep both,
     /// S skip (with Shift: for all remaining), Esc cancels that job.
     fn conflict_keys(&mut self, ctx: &egui::Context) -> bool {
-        let Some((id, _)) = self.conflict_now() else {
+        let Some((id, c)) = self.conflict_now() else {
             return false;
         };
         if let Some((_, last, live)) = &mut self.conflict_shown
@@ -7541,6 +7546,7 @@ impl App {
             }
         }
         use crate::ops::Choice;
+        let merge = c.merge;
         let mut act = None;
         ctx.input_mut(|i| {
             for (key, choice) in [(Key::R, Choice::Replace), (Key::K, Choice::KeepBoth), (Key::S, Choice::Skip)] {
@@ -7550,6 +7556,11 @@ impl App {
                 } else if i.consume_key(Modifiers::NONE, key) {
                     act = Some(Action::AnswerConflict(id, choice, self.conflict_all));
                 }
+            }
+            if merge && i.consume_key(Modifiers::SHIFT, Key::M) {
+                act = Some(Action::AnswerConflict(id, Choice::Merge, true));
+            } else if merge && i.consume_key(Modifiers::NONE, Key::M) {
+                act = Some(Action::AnswerConflict(id, Choice::Merge, self.conflict_all));
             }
             if i.consume_key(Modifiers::NONE, Key::A) {
                 self.conflict_all = !self.conflict_all;
@@ -7744,8 +7755,10 @@ impl App {
                 });
                 if same {
                     ui.label(RichText::new(tr!("Same size and date: probably the same file.")).size(theme::TEXT_S).color(pal.muted));
+                } else if c.merge {
+                    ui.label(RichText::new(tr!("Merge adds what is missing and asks about files that are different. Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
                 } else if c.dir {
-                    ui.label(RichText::new(tr!("Folders are not merged: Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
+                    ui.label(RichText::new(tr!("Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
                 }
                 ui.add_space(theme::SP_M);
                 ui.horizontal(|ui| {
@@ -7754,7 +7767,11 @@ impl App {
                     ui.spacing_mut().interact_size.y = 28.0;
                     let all = self.conflict_all;
                     use crate::ops::Choice;
-                    if ui.add(primary_button(ui, tr!("Replace  R"))).on_hover_text(if cfg!(windows) {
+                    if c.merge && ui.add(primary_button(ui, tr!("Merge  M"))).on_hover_text(tr!("Files with the same size and date are left as they are")).clicked() {
+                        act = Some(Action::AnswerConflict(id, Choice::Merge, all));
+                    }
+                    let replace = if c.merge { ui.button(tr!("Replace  R")) } else { ui.add(primary_button(ui, tr!("Replace  R"))) };
+                    if replace.on_hover_text(if cfg!(windows) {
                         tr!("The existing item goes to the Recycle Bin. Where there is none, as on network drives, it is deleted.").to_owned()
                     } else {
                         trf!("The existing item goes to the {TRASH_NAME}")
@@ -7952,6 +7969,9 @@ impl App {
                     } else if let Some(left) = f.left() {
                         line.push(nearby_ui::time_left(left));
                     }
+                }
+                if p.checking {
+                    line.push(tr!("Checking the copies before the originals are deleted").to_owned());
                 }
                 line.push(p.current.clone());
                 ui.add(egui::Label::new(small(line.join(" · "), pal.muted)).truncate());
@@ -8399,6 +8419,7 @@ impl App {
             buttons_left: self.buttons_left,
             ask_to_run: !self.run_without_asking,
             bin: crate::drivebin::ON.load(std::sync::atomic::Ordering::Relaxed),
+            check_moves: crate::copy::CHECK_MOVES.load(std::sync::atomic::Ordering::Relaxed),
             bin_days: self.bins.days,
             language: self.language,
         };
@@ -8681,6 +8702,7 @@ impl App {
         self.buttons_left = g.buttons_left;
         self.run_without_asking = !g.ask_to_run;
         crate::drivebin::ON.store(g.bin, std::sync::atomic::Ordering::Relaxed);
+        crate::copy::CHECK_MOVES.store(g.check_moves, std::sync::atomic::Ordering::Relaxed);
         self.bins.set_days(g.bin_days);
         if g.language != self.language {
             self.set_language(g.language);
@@ -11938,6 +11960,10 @@ fn general_page(ui: &mut Ui, pal: &Palette, g: &mut General) {
         ui.checkbox(&mut g.ask_to_run, tr!("Ask before running a program (executable files, AppImages, scripts)"));
     }
 
+    set_heading(ui, tr!("Moving files"));
+    ui.checkbox(&mut g.check_moves, tr!("When moving to another drive, check every copy before the original is deleted"));
+    set_hint(ui, pal, tr!("CircleBack reads each copy back from the drive and compares it with the original. If they differ, the original stays. Moves take longer this way, up to about twice as long."));
+
     bin_ui::settings(ui, pal, &mut g.bin, &mut g.bin_days);
 
     set_heading(ui, tr!("Window"));
@@ -13082,6 +13108,7 @@ impl eframe::App for App {
             buttons_left: self.buttons_left,
             run_without_asking: self.run_without_asking,
             bin_off: !crate::drivebin::ON.load(std::sync::atomic::Ordering::Relaxed),
+            moves_unchecked: !crate::copy::CHECK_MOVES.load(std::sync::atomic::Ordering::Relaxed),
             bin_days: self.bins.days,
             bin_shares: crate::drivebin::shares(),
             language: self.language,
