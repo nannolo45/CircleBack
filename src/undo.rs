@@ -30,6 +30,9 @@ pub enum UndoStep {
     /// A folder was made to hold what was moved: remove it if it is empty
     /// again at the end.
     RemoveEmptyDir(PathBuf),
+    /// A folder was removed because all it held was moved out: make it again,
+    /// before anything goes back into it.
+    MakeDir(PathBuf),
 }
 
 impl UndoStep {
@@ -37,14 +40,14 @@ impl UndoStep {
     pub fn back_to(&self) -> Option<&Path> {
         match self {
             UndoStep::MoveBack { was: p, .. } | UndoStep::FromBin { was: p, .. } | UndoStep::Restore(p) => Some(p),
-            UndoStep::Remove(_) | UndoStep::RemoveEmptyDir(_) => None,
+            UndoStep::Remove(_) | UndoStep::RemoveEmptyDir(_) | UndoStep::MakeDir(_) => None,
         }
     }
 
     fn paths(&self) -> impl Iterator<Item = &Path> {
         let (a, b) = match self {
             UndoStep::MoveBack { now, was } | UndoStep::FromBin { now, was } => (now, Some(was)),
-            UndoStep::Remove(p) | UndoStep::RemoveEmptyDir(p) | UndoStep::Restore(p) => (p, None),
+            UndoStep::Remove(p) | UndoStep::RemoveEmptyDir(p) | UndoStep::MakeDir(p) | UndoStep::Restore(p) => (p, None),
         };
         std::iter::once(a).chain(b).map(PathBuf::as_path)
     }
@@ -90,7 +93,7 @@ impl UndoEntry {
             .map(|s| match s {
                 UndoStep::MoveBack { now, .. } | UndoStep::FromBin { now, .. } => Mark::of(now, false).ok(),
                 UndoStep::Remove(p) => Mark::of(p, true).ok(),
-                UndoStep::Restore(_) | UndoStep::RemoveEmptyDir(_) => None,
+                UndoStep::Restore(_) | UndoStep::RemoveEmptyDir(_) | UndoStep::MakeDir(_) => None,
             })
             .collect();
         let mut drives: Vec<PathBuf> = Vec::new();
@@ -118,7 +121,7 @@ impl UndoEntry {
         let (p, whole) = match &self.steps[k] {
             UndoStep::MoveBack { now, .. } | UndoStep::FromBin { now, .. } => (now, false),
             UndoStep::Remove(p) => (p, true),
-            UndoStep::Restore(_) | UndoStep::RemoveEmptyDir(_) => return Ok(true),
+            UndoStep::Restore(_) | UndoStep::RemoveEmptyDir(_) | UndoStep::MakeDir(_) => return Ok(true),
         };
         // Gone matters first, a folder needn't be read for that.
         p.symlink_metadata()?;
@@ -132,7 +135,7 @@ impl UndoEntry {
         let mut seen = HashSet::new();
         self.steps
             .iter()
-            .filter(|s| !matches!(s, UndoStep::RemoveEmptyDir(_)))
+            .filter(|s| !matches!(s, UndoStep::RemoveEmptyDir(_) | UndoStep::MakeDir(_)))
             .filter_map(|s| s.paths().last())
             .filter(|p| seen.insert(*p))
             .collect()
