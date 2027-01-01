@@ -14,10 +14,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
-      - name: Measure large copies (temporary)
-        shell: bash
-        run: |
-          for d in C D; do [ -d /${d,,} ] && CB_COPY_BENCH="$d:\\" cargo test --release --locked large_speed -- --ignored --nocapture; done; true
       - name: Check ejecting
         run: packaging/windows/test-eject.ps1
       - run: cargo build --release --locked

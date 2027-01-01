@@ -1,28 +1,20 @@
-//! One large file copied piece by piece: on one thread that reads while
-//! another writes, or on several that each copy pieces of their own. Only for
-//! fast local disks on Windows; elsewhere the system's own copy is as good.
-//! Tests run it on every system.
+//! One large file copied by several threads, each taking pieces of its own.
+//! Only between fast disks on Windows, and only where that has proven faster
+//! than the system's copy (see `copy::Route`). Tests run it on every system.
+//!
+//! One thread reading ahead while another writes was tried too (2027-01): on
+//! the Windows build machine it was no faster than the system's copy, which
+//! does that itself.
 
 use std::fs::File;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::sync_channel;
 
 /// What is read and written in one go.
 pub const PIECE: usize = 4 << 20;
 /// Reading and writing past the system's memory works in whole sectors.
 pub const SECTOR: usize = 4096;
-
-/// How to copy a file.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum How {
-    /// The system does it.
-    System,
-    /// The next piece is read while one is written.
-    Ahead,
-    /// This many threads copy pieces of it at once.
-    Pieces(usize),
-}
 
 /// Memory that starts at a sector.
 pub struct Space {
@@ -95,44 +87,6 @@ fn write_piece(f: &File, space: &mut Space, at: u64, n: usize) -> io::Result<()>
     Ok(())
 }
 
-/// Copy `len` bytes, reading the next piece while one is written. `tick`
-/// hears of what is written, and can wait or stop it.
-pub fn ahead(from: &File, to: &File, len: u64, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<()> {
-    type Read = io::Result<(Space, usize)>;
-    let (full, read): (SyncSender<Read>, Receiver<Read>) = sync_channel(2);
-    let (back, empty) = sync_channel::<Space>(4);
-    for _ in 0..3 {
-        let _ = back.send(Space::new(PIECE));
-    }
-    std::thread::scope(|s| {
-        std::thread::Builder::new().name("file-read".into()).spawn_scoped(s, move || {
-            let mut at = 0;
-            while at < len {
-                // Ends when the other side is gone.
-                let Ok(mut space) = empty.recv() else { return };
-                let r = read_piece(from, &mut space, at, len);
-                let n = *r.as_ref().unwrap_or(&0);
-                let failed = r.is_err();
-                if full.send(r.map(|n| (space, n))).is_err() || failed {
-                    return;
-                }
-                at += n as u64;
-            }
-        })?;
-        // Moved in, so that the reader sees it when this ends early.
-        let (read, back) = (read, back);
-        let mut at = 0;
-        while at < len {
-            let (mut space, n) = read.recv().map_err(|_| io::Error::other("the reading stopped"))??;
-            write_piece(to, &mut space, at, n)?;
-            at += n as u64;
-            let _ = back.send(space);
-            tick(n as u64)?;
-        }
-        Ok(())
-    })
-}
-
 /// Copy `len` bytes with one thread for each pair of handles. `tick` is only
 /// called from this thread.
 pub fn pieces(pairs: &[(File, File)], len: u64, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<()> {
@@ -198,20 +152,17 @@ mod tests {
         for len in [1, SECTOR, PIECE - 1, PIECE, PIECE + 1, 5 * PIECE + 777] {
             let data: Vec<u8> = (0..len).map(|i| (i * 31 + i / 4099) as u8).collect();
             std::fs::write(&a, &data).unwrap();
-            for how in [How::Ahead, How::Pieces(1), How::Pieces(3)] {
+            for ways in [1, 3] {
                 let go = |tick: &dyn Fn(u64) -> io::Result<()>, claimed: u64| {
                     File::create(&b).unwrap();
-                    let r = match how {
-                        How::Pieces(n) => pieces(&(0..n).map(|_| (open(&a), open(&b))).collect::<Vec<_>>(), claimed, tick),
-                        _ => ahead(&open(&a), &open(&b), claimed, tick),
-                    };
+                    let r = pieces(&(0..ways).map(|_| (open(&a), open(&b))).collect::<Vec<_>>(), claimed, tick);
                     open(&b).set_len(claimed).unwrap();
                     r
                 };
                 let seen = Cell::new(0);
                 go(&|n| { seen.set(seen.get() + n); Ok(()) }, len as u64).unwrap();
                 assert_eq!(seen.get(), len as u64);
-                assert!(std::fs::read(&b).unwrap() == data, "{how:?} {len}");
+                assert!(std::fs::read(&b).unwrap() == data, "{ways} {len}");
                 // Stopped at the first word of it, and a file that got shorter.
                 assert!(go(&|_| Err(io::Error::other("stop")), len as u64).is_err());
                 assert!(go(&|_| Ok(()), len as u64 + 1).is_err());

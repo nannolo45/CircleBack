@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.84
+- Copies from a hard disk read the files in the order they lie on it, so the disk's head moves less. This helps most with many files
+- Windows: between fast NVMe SSDs, several threads can copy one large file together. CircleBack tries it once a large file went at 1 GB/s or more, and keeps to whichever way is faster on your disks
+
 ## 0.17.82
 - New in the split view, Compare (F3): it marks what one of the two folders is missing and what is newer on one side, subfolders included. Good for checking whether a backup has everything
 - One click copies what is missing to the other side, without replacing anything. Newer files are copied separately, and CircleBack asks before it replaces the older ones. Ctrl+Z undoes both

@@ -187,6 +187,9 @@ pub struct Route {
     /// Only Windows copies large files in a way of its own.
     #[cfg_attr(not(windows), allow(dead_code))]
     to: Disk,
+    /// Tells this pair of disks from others.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    disks: u64,
 }
 
 /// Large enough for several threads to share.
@@ -198,18 +201,44 @@ impl Route {
         self.from == Disk::OneByOne
     }
 
-    /// How to copy a file of `size`, when `huge` of the job's files are
-    /// [`HUGE`].
+    /// How many threads share a file of `size`, when `huge` of the job's files
+    /// are [`HUGE`]. 1: the system copies it.
     #[cfg(any(windows, test))]
-    fn how(&self, size: u64, huge: usize) -> crate::blocks::How {
-        use crate::blocks::How;
-        let fast = |d| matches!(d, Disk::Ssd | Disk::Nvme);
-        // Files are copied side by side too; together they get this many.
+    fn ways(&self, size: u64, huge: usize) -> usize {
+        // Files are copied side by side too; together they get eight.
         let ways = 8 / huge.clamp(1, self.threads.max(1));
-        match (self.from, self.to) {
-            (Disk::Nvme, Disk::Nvme) if size >= HUGE && ways >= 2 => How::Pieces(ways),
-            (Disk::OneByOne, to) if fast(to) && size >= 8 << 20 => How::Ahead,
-            _ => How::System,
+        let fast = self.from == Disk::Nvme && self.to == Disk::Nvme;
+        if fast && size >= HUGE && ways >= 2 && PACE.lock().is_ok_and(|p| p.get(&self.disks).is_some_and(Pace::share)) { ways } else { 1 }
+    }
+}
+
+/// How fast large files went between two disks, in bytes per second: an NVMe
+/// disk can also be a slow one, and there sharing a file makes it wait.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Pace {
+    system: f64,
+    shared: f64,
+}
+
+#[cfg(any(windows, test))]
+static PACE: std::sync::Mutex<std::collections::BTreeMap<u64, Pace>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(any(windows, test))]
+impl Pace {
+    /// Only disks this fast leave something to win.
+    const FAST: f64 = 1e9;
+
+    /// The system's copy goes first. If that was fast, sharing gets a try, and
+    /// from then on the faster of the two.
+    fn share(&self) -> bool {
+        self.system >= Self::FAST && (self.shared == 0.0 || self.shared > self.system)
+    }
+
+    fn note(disks: u64, shared: bool, speed: f64) {
+        if let Ok(mut all) = PACE.lock() {
+            let p = all.entry(disks).or_default();
+            *(if shared { &mut p.shared } else { &mut p.system }) = speed;
         }
     }
 }
@@ -231,19 +260,35 @@ pub fn copy_file(src: &Path, dst: &Path, tick: &dyn Fn(u64) -> io::Result<()>) -
     imp::copy_file(src, dst, tick)
 }
 
-/// The same, in the way that suits these disks. `huge`: see [`Route::how`].
+/// The same, in the way that suits these disks. `huge`: see [`Route::ways`].
 pub fn copy_on(route: &Route, huge: usize, f: &File, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<()> {
     #[cfg(windows)]
     {
-        let how = route.how(f.size, huge);
-        if how != crate::blocks::How::System
-            && let Some(r) = imp::copy_large(&f.src, &f.dst, how, tick)
-        {
-            return r;
+        let start = std::time::Instant::now();
+        let paused = std::cell::Cell::new(std::time::Duration::ZERO);
+        let tick = |n| {
+            let t = std::time::Instant::now();
+            let r = tick(n);
+            paused.set(paused.get() + t.elapsed());
+            r
+        };
+        let ways = route.ways(f.size, huge);
+        let shared = if ways > 1 { imp::copy_large(&f.src, &f.dst, ways, &tick) } else { None };
+        let by_us = shared.is_some();
+        let r = shared.unwrap_or_else(|| copy_file(&f.src, &f.dst, &tick));
+        // Several large ones at once say little about each. One that fell back
+        // to the system took longer than that.
+        if r.is_ok() && huge == 1 && f.size >= HUGE && by_us == (ways > 1) {
+            let time = start.elapsed().saturating_sub(paused.get()).as_secs_f64();
+            Pace::note(route.disks, by_us, f.size as f64 / time.max(0.001));
         }
+        r
     }
-    let _ = (route, huge);
-    copy_file(&f.src, &f.dst, tick)
+    #[cfg(not(windows))]
+    {
+        let _ = (route, huge);
+        copy_file(&f.src, &f.dst, tick)
+    }
 }
 
 /// Sort `todo`, indexes of files, by where the files begin on their disk, so
@@ -384,7 +429,6 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
 
-    use crate::blocks::How;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Storage::FileSystem::{
         COPYPROGRESSROUTINE_PROGRESS, CopyFileExW, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_INFO_BY_HANDLE_CLASS, FindClose, FindFirstStreamW,
@@ -547,7 +591,13 @@ mod imp {
         let slowest = |disks: &mut dyn Iterator<Item = Disk>| disks.min_by_key(|d| threads_for(*d, cores)).unwrap_or(Disk::Unknown);
         let from = slowest(&mut roots.iter().map(|r| disk(r)));
         let to = slowest(&mut volume_root(dest).iter().map(|r| disk(r)));
-        Route { threads: threads_for(from, cores).min(threads_for(to, cores)), from, to }
+        let disks = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            (&roots, volume_root(dest)).hash(&mut h);
+            h.finish()
+        };
+        Route { threads: threads_for(from, cores).min(threads_for(to, cores)), from, to, disks }
     }
 
     /// Where the file begins on its disk.
@@ -581,9 +631,9 @@ mod imp {
 
     /// Copy a large file piece by piece. None when that isn't possible here,
     /// with nothing left behind: then the system copies it.
-    pub fn copy_large(src: &Path, dst: &Path, how: How, tick: &dyn Fn(u64) -> io::Result<()>) -> Option<io::Result<()>> {
+    pub fn copy_large(src: &Path, dst: &Path, ways: usize, tick: &dyn Fn(u64) -> io::Result<()>) -> Option<io::Result<()>> {
         let told = Cell::new(false);
-        let r = pieces(src, dst, how, &|n| tick(n).inspect_err(|_| told.set(true)));
+        let r = pieces(src, dst, ways, &|n| tick(n).inspect_err(|_| told.set(true)));
         match r {
             Ok(true) => Some(Ok(())),
             Ok(false) => None,
@@ -597,24 +647,21 @@ mod imp {
     }
 
     /// Ok(false): not a file for this. After an error nothing is left.
-    fn pieces(src: &Path, dst: &Path, how: How, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<bool> {
+    fn pieces(src: &Path, dst: &Path, ways: usize, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<bool> {
         use crate::blocks::{self, SECTOR};
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
         const NO_BUFFERING: u32 = 0x2000_0000;
-        const SEQUENTIAL: u32 = 0x0800_0000;
         const READ: u32 = 1; // FILE_SHARE_READ
         const DELETE: u32 = 4; // FILE_SHARE_DELETE
         const FSCTL_SET_SPARSE: u32 = 0x0009_00C4;
         // Sparse, link, compressed, offline, encrypted, only in the cloud.
         const SPECIAL: u32 = 0x200 | 0x400 | 0x800 | 0x1000 | 0x4000 | 0x4_0000 | 0x40_0000;
-        let threads = if let How::Pieces(n) = how { n } else { 1 };
-        let whole = threads > 1;
         // Nobody may write to it meanwhile.
         let open_src = || {
             std::fs::OpenOptions::new()
                 .read(true)
                 .share_mode(READ | DELETE)
-                .custom_flags(if whole { NO_BUFFERING } else { SEQUENTIAL })
+                .custom_flags(NO_BUFFERING)
                 .open(src)
         };
         let Ok(from) = open_src() else { return Ok(false) };
@@ -655,31 +702,19 @@ mod imp {
                 };
                 io::copy(&mut std::fs::File::open(with(src))?, &mut std::fs::File::create(with(dst))?)?;
             }
-            let mut pairs = Vec::new();
-            if whole {
-                for _ in 0..threads {
-                    pairs.push((open_src()?, open_dst(false)?));
-                }
-            }
+            let pairs = (0..ways).map(|_| Ok((open_src()?, open_dst(false)?))).collect::<io::Result<Vec<_>>>()?;
             doomed(true)?;
-            if whole {
-                // Windows fills a file with zeros up to where something is
-                // written, one writer at a time. A sparse file it doesn't:
-                // with its last sector there, all of it can be written at once.
-                sparse(true)?;
-                to.set_len(len)?;
-                let mut zeros = blocks::Space::new(SECTOR);
-                std::os::windows::fs::FileExt::seek_write(&to, zeros.all(), (len - 1) / SECTOR as u64 * SECTOR as u64)?;
-                blocks::pieces(&pairs, len, tick)?;
-                drop(pairs);
-                to.set_len(len)?;
-                sparse(false)?;
-            } else {
-                // Takes the space at once, in one stretch if there is one.
-                to.set_len(len)?;
-                blocks::ahead(&from, &to, len, tick)?;
-                to.set_len(len)?;
-            }
+            // Windows fills a file with zeros up to where something is
+            // written, one writer at a time. A sparse file it doesn't: with
+            // its last sector there, all of it can be written at once.
+            sparse(true)?;
+            to.set_len(len)?;
+            let mut zeros = blocks::Space::new(SECTOR);
+            std::os::windows::fs::FileExt::seek_write(&to, zeros.all(), (len - 1) / SECTOR as u64 * SECTOR as u64)?;
+            blocks::pieces(&pairs, len, tick)?;
+            drop(pairs);
+            to.set_len(len)?;
+            sparse(false)?;
             // FILE_BASIC_INFO: when it was created, read, written and changed
             // (0: leave it), and its attributes: read-only, hidden, system,
             // not indexed, and archive as for anything new.
@@ -1062,7 +1097,7 @@ mod imp {
             && to.fs == "btrfs"
             && sources.iter().all(|s| find(s).is_some_and(|m| m.fs == "btrfs" && m.from == to.from))
         {
-            return Route { threads: 1, from: Disk::Ssd, to: Disk::Ssd };
+            return Route { threads: 1, from: Disk::Ssd, to: Disk::Ssd, disks: 0 };
         }
         let mut disks: Vec<Disk> = Vec::new();
         let mut last: Option<PathBuf> = None;
@@ -1078,7 +1113,7 @@ mod imp {
         }
         let to = to.map_or(Disk::Unknown, disk);
         let from = disks.iter().copied().min_by_key(|d| threads_for(*d, cores)).unwrap_or(to);
-        Route { threads: threads_for(from, cores).min(threads_for(to, cores)), from, to }
+        Route { threads: threads_for(from, cores).min(threads_for(to, cores)), from, to, disks: 0 }
     }
 
     pub(super) struct Mount {
@@ -1149,17 +1184,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn large_files_get_their_own_way_only_on_fast_disks() {
-        use crate::blocks::How;
-        let r = |threads, from, to| Route { threads, from, to };
-        let nvme = r(16, Disk::Nvme, Disk::Nvme);
-        assert_eq!(nvme.how(HUGE, 1), How::Pieces(8));
-        assert_eq!(nvme.how(HUGE, 2), How::Pieces(4));
-        assert_eq!(nvme.how(HUGE, 50), How::System);
-        assert_eq!(nvme.how(HUGE - 1, 1), How::System);
-        assert_eq!(r(1, Disk::OneByOne, Disk::Nvme).how(HUGE, 9), How::Ahead);
-        assert_eq!(r(1, Disk::OneByOne, Disk::OneByOne).how(HUGE, 1), How::System);
-        assert_eq!(r(2, Disk::Nvme, Disk::Unknown).how(HUGE, 1), How::System);
+    fn large_files_are_shared_only_where_it_pays() {
+        let r = |threads, from, to, disks| Route { threads, from, to, disks };
+        let nvme = r(16, Disk::Nvme, Disk::Nvme, 901);
+        assert_eq!(nvme.ways(HUGE, 1), 1, "the system goes first");
+        Pace::note(901, false, 0.4e9);
+        assert_eq!(nvme.ways(HUGE, 1), 1, "a slow disk");
+        Pace::note(901, false, 2e9);
+        assert_eq!([1, 2, 50].map(|huge| nvme.ways(HUGE, huge)), [8, 4, 1]);
+        assert_eq!(nvme.ways(HUGE - 1, 1), 1);
+        assert_eq!(r(16, Disk::Nvme, Disk::Nvme, 902).ways(HUGE, 1), 1, "other disks");
+        assert_eq!(r(1, Disk::OneByOne, Disk::Nvme, 901).ways(HUGE, 1), 1);
+        Pace::note(901, true, 1.5e9);
+        assert_eq!(nvme.ways(HUGE, 1), 1, "it was slower");
+        Pace::note(901, true, 3e9);
+        assert_eq!(nvme.ways(HUGE, 1), 8);
     }
 
     #[test]
@@ -1187,7 +1226,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn large_copies_are_like_the_systems() {
-        use crate::blocks::{How, PIECE};
+        use crate::blocks::PIECE;
         use std::os::windows::fs::MetadataExt;
         let dir = std::env::temp_dir().join(format!("cb-large-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1199,7 +1238,7 @@ mod tests {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
         std::fs::File::options().write(true).open(&a).unwrap().set_modified(t).unwrap();
         assert!(std::process::Command::new("attrib").arg("+h").arg(&a).status().unwrap().success());
-        for how in [How::Ahead, How::Pieces(4)] {
+        for how in [1, 4] {
             imp::copy_large(&a, &b, how, &|_| Ok(())).expect("possible here").unwrap();
             assert!(std::fs::read(&b).unwrap() == data);
             assert_eq!(std::fs::read_to_string(dir.join("two.raw:Zone.Identifier")).unwrap(), "ZoneId=3");
@@ -1215,7 +1254,7 @@ mod tests {
         }
         // While a program writes to it, the system decides.
         let _open = std::fs::File::options().write(true).open(&a).unwrap();
-        assert!(imp::copy_large(&a, &b, How::Ahead, &|_| Ok(())).is_none());
+        assert!(imp::copy_large(&a, &b, 4, &|_| Ok(())).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1224,8 +1263,7 @@ mod tests {
     #[test]
     #[ignore]
     fn large_speed() {
-        use crate::blocks::How;
-        let dir = PathBuf::from(std::env::var("CB_COPY_BENCH").unwrap()).join("cb-large-bench");
+            let dir = PathBuf::from(std::env::var("CB_COPY_BENCH").unwrap()).join("cb-large-bench");
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a"), dir.join("b"));
         let r = route([a.as_path()].into_iter(), &b);
@@ -1237,13 +1275,13 @@ mod tests {
             (0..mb / 4).for_each(|_| std::io::Write::write_all(&mut f, &part).unwrap());
             f.sync_all().unwrap();
             drop(f);
-            let mut rows: Vec<(How, Vec<(f64, f64)>)> = [How::System, How::Ahead, How::Pieces(2), How::Pieces(4), How::Pieces(8)].map(|h| (h, vec![])).into();
+            let mut rows: Vec<(usize, Vec<(f64, f64)>)> = [1, 2, 4, 8].map(|h| (h, vec![])).into();
             for _ in 0..5 {
                 for (how, times) in &mut rows {
-                    // Opened this way, Windows forgets what it holds of it.
+                    // 1 is the system's copy. Opened this way, Windows forgets what it holds of it.
                     drop(imp::open_stored(&a).unwrap());
                     let t = std::time::Instant::now();
-                    if *how == How::System { copy_file(&a, &b, &|_| Ok(())).unwrap() } else { imp::copy_large(&a, &b, *how, &|_| Ok(())).unwrap().unwrap() }
+                    if *how == 1 { copy_file(&a, &b, &|_| Ok(())).unwrap() } else { imp::copy_large(&a, &b, *how, &|_| Ok(())).unwrap().unwrap() }
                     let done = t.elapsed().as_secs_f64();
                     std::fs::File::options().write(true).open(&b).unwrap().sync_all().unwrap();
                     times.push((done, t.elapsed().as_secs_f64()));
@@ -1252,7 +1290,7 @@ mod tests {
             }
             for (how, mut t) in rows {
                 t.sort_by(|a, b| a.1.total_cmp(&b.1));
-                println!("{mb} MB {how:?}: done {:.3} s, on the disk {:.3} s ({:.3} to {:.3})", t[2].0, t[2].1, t[0].1, t[4].1);
+                println!("{mb} MB, {how} at once: done {:.3} s, on the disk {:.3} s ({:.3} to {:.3})", t[2].0, t[2].1, t[0].1, t[4].1);
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
