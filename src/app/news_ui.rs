@@ -141,7 +141,7 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
-            since: "0.17.80",
+            since: "0.17.82",
             icon: Glyph::Split,
             title: tr!("Compare two folders"),
             why: tr!("Shows side by side what one folder is missing or has in an older version, subfolders included, and copies it over with one click. Good for checking a backup."),
