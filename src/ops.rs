@@ -274,6 +274,8 @@ pub struct Conflict {
     pub dir: bool,
     /// Two folders, so `Choice::Merge` is possible.
     pub merge: bool,
+    /// Two files that look identical: same size and date.
+    pub same: bool,
 }
 
 /// What the UI can see of a job.
@@ -597,7 +599,10 @@ const CANCELLED: &str = "cancelled";
 #[derive(Default)]
 struct Remembered {
     folders: Option<Choice>,
+    /// For files that differ.
     files: Option<Choice>,
+    /// For files that look identical.
+    same: Option<Choice>,
 }
 
 /// Something to copy or move, and the folder it goes into.
@@ -620,7 +625,7 @@ fn can_merge(src: &Path, dst: &Path) -> bool {
         }
 }
 
-/// Two files of one name, with the same size and date: nothing to bring.
+/// Two files of one name, with the same size and date.
 fn looks_same(a: &Path, b: &Path) -> bool {
     let (Ok(a), Ok(b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else { return false };
     let (Ok(x), Ok(y)) = (a.modified(), b.modified()) else { return false };
@@ -948,7 +953,12 @@ impl<'a> Worker<'a> {
         let (sm, dm) = (meta(src), meta(dst));
         let folder = [&sm, &dm].into_iter().flatten().any(|m| m.is_dir());
         let merge = folder && can_merge(src, dst);
-        let known = if folder { remembered.folders } else { remembered.files };
+        let same = looks_same(src, dst);
+        let known = match (folder, same) {
+            (true, _) => remembered.folders,
+            (_, true) => remembered.same,
+            _ => remembered.files,
+        };
         if let Some(c) = known.filter(|c| *c != Choice::Merge || merge) {
             return Some(c);
         }
@@ -961,6 +971,7 @@ impl<'a> Worker<'a> {
             dst_modified: dm.as_ref().and_then(|m| m.modified().ok()),
             dir: sm.map(|m| m.is_dir()).unwrap_or(false),
             merge,
+            same,
         };
         if let Ok(mut a) = self.ctrl.answer.lock() {
             *a = None;
@@ -991,7 +1002,15 @@ impl<'a> Worker<'a> {
                 remembered.folders = Some(choice);
             }
             if choice != Choice::Merge {
-                remembered.files = Some(choice);
+                // An earlier answer for the identical ones still holds.
+                if same || remembered.same.is_none() {
+                    remembered.same = Some(choice);
+                }
+                // Nor does what was said of identical files decide over
+                // those that differ: there, something could get lost.
+                if !same {
+                    remembered.files = Some(choice);
+                }
             }
         }
         Some(choice)
@@ -1610,7 +1629,7 @@ impl<'a> Worker<'a> {
     }
 
     /// Copy or move `sources` into `dest_dir`, asking about name clashes.
-    /// Returns how many files were left out because a merged folder has them.
+    /// Returns how many files were skipped that a merged folder has already.
     fn transfer(
         &mut self,
         sources: &[PathBuf],
@@ -1696,9 +1715,6 @@ impl<'a> Worker<'a> {
                     Some(Choice::KeepBoth)
                 } else if inside && can_merge(s, &dst) {
                     Some(Choice::Merge)
-                } else if inside && looks_same(s, &dst) {
-                    merged.there += 1;
-                    Some(Choice::Skip)
                 } else {
                     self.ask(s, &dst, &mut remembered)
                 };
@@ -1708,6 +1724,9 @@ impl<'a> Worker<'a> {
                         return;
                     }
                     Some(Choice::Skip) => {
+                        if inside && looks_same(s, &dst) {
+                            merged.there += 1;
+                        }
                         self.update(|p| p.done_items += 1);
                         continue;
                     }
@@ -2285,7 +2304,7 @@ struct Merged {
     top: Option<PathBuf>,
     /// The folders that were brought, each before those inside it.
     emptied: Vec<PathBuf>,
-    /// Files that are at the destination already.
+    /// Files the user skipped that are at the destination already.
     there: usize,
 }
 
@@ -3181,17 +3200,17 @@ mod tests {
                 merge_case(&a, &b);
                 let (before_a, before_b) = (tree(&a), tree(&b));
                 let op = |sources, dest_dir| if mv { Op::Move { sources, dest_dir } } else { Op::Copy { sources, dest_dir } };
-                // "Replace all" said of a file doesn't swap the folder "odd".
+                // "Replace all" said of a file covers the identical one too,
+                // but doesn't swap the folder "odd".
                 let (r, asked) = run_answering(
                     op(vec![a.join("trip")], b.clone()),
                     vec![(Choice::Merge, true), (Choice::Replace, true), (Choice::Skip, false)],
                 );
                 assert!(!r.is_error, "{}", r.message);
                 assert_eq!(asked, ["trip/", "edited.txt", "odd"]);
-                assert!(r.message.contains("1 item "), "{}", r.message);
                 assert_eq!(r.select, Some(b.join("trip")));
                 assert_eq!(tree(&b), MERGED);
-                let left = if mv { vec!["trip/", "trip/odd=file", "trip/same.jpg=same"] } else { before_a.iter().map(String::as_str).collect() };
+                let left = if mv { vec!["trip/", "trip/odd=file"] } else { before_a.iter().map(String::as_str).collect() };
                 assert_eq!(tree(&a), left);
                 let r = run(Op::Undo(restarted(r)));
                 assert!(!r.is_error, "{}", r.message);
@@ -3201,6 +3220,40 @@ mod tests {
         for d in [&dir, &far] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    /// Every file that exists in both is asked about. One answer covers all
+    /// that look identical, but none that differ.
+    #[test]
+    fn merging_asks_about_identical_files() {
+        let dir = std::env::temp_dir().join(format!("cb-merge-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |p: &str, text: &str| {
+            let p = dir.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            let t = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        };
+        for side in ["a", "b"] {
+            for f in ["1", "2", "sub/3", "sub/5"] {
+                put(&format!("{side}/f/{f}"), "same");
+            }
+            put(&format!("{side}/f/sub/4"), if side == "a" { "longer" } else { "short" });
+        }
+        let go = |op, answers| run_answering(op, [vec![(Choice::Merge, false)], answers].concat());
+        let sources = || vec![dir.join("a/f")];
+        // Skipped: in a move they stay, and the message counts them.
+        let (r, asked) = go(Op::Copy { sources: sources(), dest_dir: dir.join("b") }, vec![(Choice::Skip, false), (Choice::Skip, true), (Choice::Skip, false)]);
+        assert!(!r.is_error && r.message.contains("4 items "), "{}", r.message);
+        assert_eq!(asked, ["f/", "1", "2", "4"]);
+        // Replaced in a move: nothing of them stays behind.
+        let (r, asked) = go(Op::Move { sources: sources(), dest_dir: dir.join("b") }, vec![(Choice::Replace, true), (Choice::Skip, true)]);
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(asked, ["f/", "1", "4"]);
+        assert_eq!(tree(&dir.join("a")), ["f/", "f/sub/", "f/sub/4=longer"]);
+        assert!(tree(&dir.join("b")).contains(&"f/sub/4=short".to_owned()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
