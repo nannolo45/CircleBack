@@ -141,7 +141,7 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
-            since: "0.17.82",
+            since: "0.17.81",
             icon: Glyph::Split,
             title: tr!("Compare two folders"),
             why: tr!("Shows side by side what one folder is missing or has in an older version, subfolders included, and copies it over with one click. Good for checking a backup."),
@@ -151,6 +151,15 @@ fn tips() -> Vec<Tip> {
             ],
             menu: Some((tr!("Select two folders and right-click"), tr!("Compare these two folders"))),
             key: Some(keymap::Command::Compare),
+        },
+        Tip {
+            since: "0.17.80",
+            icon: Glyph::Drive,
+            title: tr!("Checked moves"),
+            why: tr!("When you move files to another drive, each copy is read back and compared before the original is deleted. This is on already."),
+            steps: vec![Step { spot: Spot::Settings, say: tr!("Click Settings. Under General, Moving files, you can turn the check off if speed matters more."), go: None }],
+            menu: None,
+            key: None,
         },
         Tip {
             since: "0.17.74",

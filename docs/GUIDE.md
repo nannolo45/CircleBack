@@ -703,6 +703,11 @@ nearly instant, because both copies share their space until one of them changes.
 - If some files in a folder can't be copied, the rest still are, and the message says
   what is missing. When you move to another drive, an original is deleted only after
   everything in it has arrived.
+- **Checked moves:** before a move to another drive deletes the originals, CircleBack reads
+  every copy back from that drive and compares it with the original. If one differs or can't be
+  read, the original stays and the message says so. This makes moves slower, up to about twice
+  as long; turn it off in **Settings (F1) → General → Moving files**. Moves within a drive only
+  change where a file is listed, so they need no check.
 - If the disk is full, the job stops and unfinished items are removed.
 
 ### The CircleBack bin
@@ -774,16 +779,24 @@ with the same size and date are pointed out as probably the same file):
 
 | Key | Choice |
 |---|---|
+| M | **Merge** (folders only: adds what the existing folder doesn't have, see below) |
 | R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back; on drives without one it goes to the CircleBack bin; if that isn't possible, it is deleted) |
 | K | **Keep both** (the new one becomes "name - Copy") |
 | S | **Skip** |
 | A | Tick **Apply to all**, for every other clash in this job |
-| Shift+R / Shift+K / Shift+S | The choice, for all clashes at once |
+| Shift+M / Shift+R / Shift+K / Shift+S | The choice, for all clashes at once |
 | Esc | Cancel the job |
 
 **Later** hides the question and lets you keep working; the job waits, and
-**Answer…** in the operations panel brings the question back. Folders are not
-merged: Replace swaps the whole folder. Copying into the same folder always keeps both.
+**Answer…** in the operations panel brings the question back. Copying into the same folder
+always keeps both.
+
+**Merging folders:** Merge puts what the new folder holds into the existing one, in all its
+subfolders too. Files that are only in the existing folder stay. Files there with the same name,
+size and date are left alone without asking, and the message at the end counts them; in a move, the
+ones you were moving stay where they were. For files that differ you get the same question as
+above. An answer for all files doesn't count for whole folders. Ctrl+Z takes the merge back.
+Replace swaps the whole folder instead.
 
 While jobs run, the taskbar button (Windows) shows their progress; it turns yellow
 while a job is paused or waiting for an answer, and flashes when a question comes up

@@ -1557,10 +1557,74 @@ Same size and date: probably the same file.
 	de=Gleiche Größe und gleiches Datum: vermutlich dieselbe Datei.
 	ru=Размер и дата совпадают: вероятно, это тот же файл.
 	it=Stessa dimensione e data: probabilmente è lo stesso file.
-Folders are not merged: Replace swaps the whole folder.
-	de=Ordner werden nicht zusammengeführt: Ersetzen tauscht den ganzen Ordner aus.
-	ru=Папки не объединяются: «Заменить» заменит папку целиком.
-	it=Le cartelle non vengono unite: Sostituisci cambia l'intera cartella.
+Replace swaps the whole folder.
+	de=Ersetzen tauscht den ganzen Ordner aus.
+	ru=«Заменить» заменит папку целиком.
+	it=Sostituisci cambia l'intera cartella.
+Merge adds what is missing and asks about files that are different. Replace swaps the whole folder.
+	de=Zusammenführen ergänzt, was fehlt, und fragt bei unterschiedlichen Dateien nach. Ersetzen tauscht den ganzen Ordner aus.
+	ru=«Объединить» добавит недостающее и спросит о различающихся файлах. «Заменить» заменит папку целиком.
+	it=Unisci aggiunge ciò che manca e chiede cosa fare con i file diversi. Sostituisci cambia l'intera cartella.
+Merge  M
+	de=Zusammenführen  M
+	ru=Объединить  M
+	it=Unisci  M
+Files with the same size and date are left as they are
+	de=Dateien mit gleicher Größe und gleichem Datum bleiben, wie sie sind
+	ru=Файлы с тем же размером и датой останутся как есть
+	it=I file con la stessa dimensione e data restano come sono
+{summary}: done. {} stayed where they were: files with the same size and date are already there
+	de={summary}: fertig. {} am alten Ort geblieben: Dateien mit gleicher Größe und gleichem Datum sind schon dort
+	ru={summary}: готово. Осталось на прежнем месте: {}. Файлы с тем же размером и датой там уже есть
+	it={summary}: fatto. {} rimasti dov'erano: nella destinazione ci sono già file con la stessa dimensione e data
+{summary}: done. {} skipped: files with the same size and date are already there
+	de={summary}: fertig. {} übersprungen: Dateien mit gleicher Größe und gleichem Datum sind schon dort
+	ru={summary}: готово. Пропущено: {}. Файлы с тем же размером и датой там уже есть
+	it={summary}: fatto. {} saltati: nella destinazione ci sono già file con la stessa dimensione e data
+{}: everything in it was moved, but the empty folder could not be removed: {e}
+	de={}: Der Inhalt wurde verschoben, aber der leere Ordner konnte nicht entfernt werden: {e}
+	ru={}: содержимое перемещено, но пустую папку не удалось удалить: {e}
+	it={}: il contenuto è stato spostato, ma non è stato possibile rimuovere la cartella vuota: {e}
+Writing everything to the drive
+	de=Alles wird auf das Laufwerk geschrieben
+	ru=Запись всех данных на диск
+	it=Scrittura di tutti i dati sull'unità
+the copy differs from the original, so the original was kept
+	de=die Kopie weicht vom Original ab, deshalb wurde das Original behalten
+	ru=копия отличается от оригинала, поэтому оригинал сохранён
+	it=la copia è diversa dall'originale, quindi l'originale è stato conservato
+the copy could not be checked, so the original was kept: {e}
+	de=die Kopie konnte nicht geprüft werden, deshalb wurde das Original behalten: {e}
+	ru=копию не удалось проверить, поэтому оригинал сохранён: {e}
+	it=non è stato possibile verificare la copia, quindi l'originale è stato conservato: {e}
+Checking the copies before the originals are deleted
+	de=Kopien werden geprüft, bevor die Originale gelöscht werden
+	ru=Проверка копий перед удалением оригиналов
+	it=Verifica delle copie prima di eliminare gli originali
+Moving files
+	de=Dateien verschieben
+	ru=Перемещение файлов
+	it=Spostamento dei file
+When moving to another drive, check every copy before the original is deleted
+	de=Beim Verschieben auf ein anderes Laufwerk jede Kopie prüfen, bevor das Original gelöscht wird
+	ru=При перемещении на другой диск проверять каждую копию перед удалением оригинала
+	it=Quando si sposta su un'altra unità, verifica ogni copia prima di eliminare l'originale
+CircleBack reads each copy back from the drive and compares it with the original. If they differ, the original stays. Moves take longer this way, up to about twice as long.
+	de=CircleBack liest jede Kopie vom Laufwerk zurück und vergleicht sie mit dem Original. Weichen sie ab, bleibt das Original. Verschieben dauert dadurch länger, bis zu etwa doppelt so lange.
+	ru=CircleBack считывает каждую копию с диска и сравнивает её с оригиналом. Если они различаются, оригинал остаётся. Перемещение занимает больше времени, примерно до двух раз.
+	it=CircleBack rilegge ogni copia dall'unità e la confronta con l'originale. Se sono diverse, l'originale resta. Così gli spostamenti durano di più, fino a circa il doppio.
+Checked moves
+	de=Geprüftes Verschieben
+	ru=Проверка при перемещении
+	it=Spostamenti verificati
+When you move files to another drive, each copy is read back and compared before the original is deleted. This is on already.
+	de=Wenn du Dateien auf ein anderes Laufwerk verschiebst, wird jede Kopie zurückgelesen und verglichen, bevor das Original gelöscht wird. Das ist schon eingeschaltet.
+	ru=При перемещении файлов на другой диск каждая копия считывается и сравнивается, прежде чем оригинал будет удалён. Это уже включено.
+	it=Quando sposti file su un'altra unità, ogni copia viene riletta e confrontata prima di eliminare l'originale. È già attivo.
+Click Settings. Under General, Moving files, you can turn the check off if speed matters more.
+	de=Klicke auf Einstellungen. Unter Allgemein, Dateien verschieben, kannst du die Prüfung ausschalten, wenn es schneller gehen soll.
+	ru=Нажмите «Настройки». В разделе «Общие», «Перемещение файлов» проверку можно отключить, если важнее скорость.
+	it=Fai clic su Impostazioni. In Generali, Spostamento dei file, puoi disattivare la verifica se conta di più la velocità.
 Replace  R
 	de=Ersetzen  R
 	ru=Заменить  R
@@ -6069,3 +6133,7 @@ Copy across
 	de=Hinüberkopieren
 	ru=Скопировать на другую сторону
 	it=Copia dall'altra parte
+{}: this folder exists on the other side now. Compare again
+	de={}: Diesen Ordner gibt es inzwischen auf der anderen Seite. Bitte neu vergleichen
+	ru={}: эта папка уже появилась на другой стороне. Сравните ещё раз
+	it={}: questa cartella ora esiste dall'altra parte. Confronta di nuovo

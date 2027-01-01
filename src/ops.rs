@@ -222,7 +222,7 @@ impl Op {
                             c.makes(was);
                         }
                         UndoStep::Remove(p) | UndoStep::RemoveEmptyDir(p) => c.takes(p),
-                        UndoStep::Restore(p) => c.makes(p),
+                        UndoStep::Restore(p) | UndoStep::MakeDir(p) => c.makes(p),
                     }
                 }
             }
@@ -245,6 +245,9 @@ pub enum UndoStep {
     /// A folder was made to hold what was moved: remove it if it is empty
     /// again at the end.
     RemoveEmptyDir(PathBuf),
+    /// A folder was removed because all it held was moved out: make it again,
+    /// before anything goes back into it.
+    MakeDir(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -278,6 +281,8 @@ pub enum Choice {
     /// Give the new one another name ("name - Copy").
     KeepBoth,
     Skip,
+    /// Only for two folders: put what the new one holds into the existing one.
+    Merge,
 }
 
 #[derive(Clone, Debug)]
@@ -289,6 +294,8 @@ pub struct Conflict {
     pub src_modified: Option<std::time::SystemTime>,
     pub dst_modified: Option<std::time::SystemTime>,
     pub dir: bool,
+    /// Two folders, so `Choice::Merge` is possible.
+    pub merge: bool,
 }
 
 /// What the UI can see of a job.
@@ -304,6 +311,8 @@ pub struct Progress {
     pub conflict: Option<Conflict>,
     /// Still counting what has to be done.
     pub scanning: bool,
+    /// Comparing copies with their originals, before a move removes those.
+    pub checking: bool,
     /// Of a deletion: how much is gone.
     pub freed: Option<Freed>,
 }
@@ -601,6 +610,42 @@ fn serial() -> u64 {
 
 const CANCELLED: &str = "cancelled";
 
+/// The answers that hold for the rest of a job.
+#[derive(Default)]
+struct Remembered {
+    folders: Option<Choice>,
+    files: Option<Choice>,
+}
+
+/// Something to copy or move, and the folder it goes into.
+struct Bring {
+    src: PathBuf,
+    into: PathBuf,
+    /// It comes out of a folder that is being merged.
+    inside: bool,
+}
+
+/// Whether what is in the folder `src` can go into the folder `dst`. Links
+/// stay out of it: behind one could be the very folder that is merged.
+fn can_merge(src: &Path, dst: &Path) -> bool {
+    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    real(src)
+        && real(dst)
+        && match (src.canonicalize(), dst.canonicalize()) {
+            (Ok(a), Ok(b)) => !a.starts_with(&b) && !b.starts_with(&a),
+            _ => false,
+        }
+}
+
+/// Two files of one name, with the same size and date: nothing to bring.
+fn looks_same(a: &Path, b: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else { return false };
+    let (Ok(x), Ok(y)) = (a.modified(), b.modified()) else { return false };
+    // FAT keeps times to two seconds.
+    let apart = x.duration_since(y).or_else(|_| y.duration_since(x)).unwrap_or(Duration::MAX);
+    a.is_file() && b.is_file() && a.len() == b.len() && apart <= Duration::from_secs(2)
+}
+
 struct Worker<'a> {
     ctrl: &'a Ctrl,
     ctx: &'a egui::Context,
@@ -651,6 +696,8 @@ fn explain_in_use(p: &Path, e: std::io::Error) -> std::io::Error {
 
 #[cfg(test)]
 thread_local! {
+    /// Tests: a copy of this name arrives damaged.
+    static DAMAGE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// Tests: pretend that Windows refuses changes under this folder.
     static DENY_UNDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
@@ -742,6 +789,29 @@ impl Report<'_> {
             p.done_bytes += f.size - sent.get();
             p.done_items += 1;
         });
+        r
+    }
+}
+
+impl Report<'_> {
+    /// Compare `f` with its copy, counting it in the progress.
+    fn compare_file(&self, f: &copy::File) -> std::io::Result<copy::Alike> {
+        self.update(|p| p.current = fs::display_name(&f.src));
+        #[cfg(test)]
+        DAMAGE.with(|d| {
+            if d.borrow().as_ref().is_some_and(|n| f.dst.ends_with(n)) {
+                std::fs::write(&f.dst, vec![b'!'; f.size as usize]).unwrap();
+            }
+        });
+        let sent = std::cell::Cell::new(0u64);
+        let r = copy::compare(&f.src, &f.dst, &|n| {
+            self.checkpoint()?;
+            let n = n.min(f.size - sent.get());
+            sent.set(sent.get() + n);
+            self.update(|p| p.done_bytes += n);
+            Ok(())
+        });
+        self.update(|p| p.done_bytes += f.size - sent.get());
         r
     }
 }
@@ -890,12 +960,15 @@ impl<'a> Worker<'a> {
     }
 
     /// Ask the UI what to do about `dst` existing; blocks until answered.
-    fn ask(&self, src: &Path, dst: &Path, remembered: &mut Option<Choice>) -> Option<Choice> {
-        if let Some(c) = remembered {
-            return Some(*c);
-        }
+    fn ask(&self, src: &Path, dst: &Path, remembered: &mut Remembered) -> Option<Choice> {
         let meta = |p: &Path| std::fs::metadata(p).ok();
         let (sm, dm) = (meta(src), meta(dst));
+        let folder = [&sm, &dm].into_iter().flatten().any(|m| m.is_dir());
+        let merge = folder && can_merge(src, dst);
+        let known = if folder { remembered.folders } else { remembered.files };
+        if let Some(c) = known.filter(|c| *c != Choice::Merge || merge) {
+            return Some(c);
+        }
         let conflict = Conflict {
             src: src.to_path_buf(),
             dst: dst.to_path_buf(),
@@ -904,6 +977,7 @@ impl<'a> Worker<'a> {
             src_modified: sm.as_ref().and_then(|m| m.modified().ok()),
             dst_modified: dm.as_ref().and_then(|m| m.modified().ok()),
             dir: sm.map(|m| m.is_dir()).unwrap_or(false),
+            merge,
         };
         if let Ok(mut a) = self.ctrl.answer.lock() {
             *a = None;
@@ -929,7 +1003,13 @@ impl<'a> Worker<'a> {
         self.update(|p| p.conflict = None);
         let (choice, all) = ans?;
         if all {
-            *remembered = Some(choice);
+            // What was said of a file never decides over a whole folder.
+            if folder {
+                remembered.folders = Some(choice);
+            }
+            if choice != Choice::Merge {
+                remembered.files = Some(choice);
+            }
         }
         Some(choice)
     }
@@ -963,6 +1043,10 @@ impl<'a> Worker<'a> {
         // The network drive where files were deleted for good: it may keep them.
         let mut kept_on: Option<PathBuf> = None;
         let from_ours = matches!(op, Op::EmptyBin { .. });
+        // Files that were not brought into a merged folder, as it has them.
+        // In a move, they stay where they were.
+        let mut there = 0;
+        let mut stays = false;
         // What is missing in a new zip, and why.
         let mut left_out: Vec<String> = Vec::new();
         match op {
@@ -973,11 +1057,12 @@ impl<'a> Worker<'a> {
             }
             Op::Copy { sources, dest_dir } => {
                 undo_label = trf!("copy of {}", count(sources.len()));
-                self.transfer(&sources, &dest_dir, false, &mut steps, &mut select, &mut errors);
+                there = self.transfer(&sources, &dest_dir, false, &mut steps, &mut select, &mut errors);
             }
             Op::Move { sources, dest_dir } => {
                 undo_label = trf!("move of {}", count(sources.len()));
-                self.transfer(&sources, &dest_dir, true, &mut steps, &mut select, &mut errors);
+                there = self.transfer(&sources, &dest_dir, true, &mut steps, &mut select, &mut errors);
+                stays = true;
             }
             Op::CopyAcross { items, to } => {
                 undo_label = trf!("copy of {}", count(items.len()));
@@ -1264,6 +1349,10 @@ impl<'a> Worker<'a> {
             OpResult {
                 message: if self.replaced_running {
                     trf!("{summary}: done. Restart CircleBack to use the new version")
+                } else if there > 0 && stays {
+                    trf!("{summary}: done. {} stayed where they were: files with the same size and date are already there", count(there))
+                } else if there > 0 {
+                    trf!("{summary}: done. {} skipped: files with the same size and date are already there", count(there))
                 } else if in_bin > 0 && in_bin == moved {
                     trf!("Moved to the CircleBack bin: {}", count(in_bin))
                 } else if in_storage > 0 && in_storage == moved {
@@ -1498,6 +1587,7 @@ impl<'a> Worker<'a> {
     }
 
     /// Copy or move `sources` into `dest_dir`, asking about name clashes.
+    /// Returns how many files were left out because a merged folder has them.
     fn transfer(
         &mut self,
         sources: &[PathBuf],
@@ -1506,13 +1596,53 @@ impl<'a> Worker<'a> {
         steps: &mut Vec<UndoStep>,
         select: &mut Option<PathBuf>,
         errors: &mut Vec<String>,
+    ) -> usize {
+        let mut merged = Merged::default();
+        self.bring(sources, dest_dir, mv, &mut merged, steps, select, errors);
+        if mv {
+            // Folders that are empty now that all they held has moved. Those
+            // inside come after the ones around them.
+            for d in merged.emptied.iter().rev() {
+                let empty = || std::fs::read_dir(d).is_ok_and(|mut rd| rd.next().is_none());
+                if !empty() {
+                    continue;
+                }
+                let r = match remove_original(d, true) {
+                    Err(e) if elevate::is_denied(&e) => self.elevated(Cmd::Remove(d), e),
+                    r => r,
+                };
+                match r {
+                    Ok(()) => steps.push(UndoStep::MakeDir(d.clone())),
+                    Err(e) => errors.push(trf!("{}: everything in it was moved, but the empty folder could not be removed: {e}", fs::display_name(d))),
+                }
+            }
+        }
+        if merged.top.is_some() {
+            *select = merged.top;
+        }
+        merged.there
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bring(
+        &mut self,
+        sources: &[PathBuf],
+        dest_dir: &Path,
+        mv: bool,
+        merged: &mut Merged,
+        steps: &mut Vec<UndoStep>,
+        select: &mut Option<PathBuf>,
+        errors: &mut Vec<String>,
     ) {
         self.update(|p| p.total_items = sources.len() as u64);
         // Names are settled first, questions included; then everything is
         // copied together. Moves within a drive are done on the way.
         let mut batch = Batch::default();
-        let mut remembered: Option<Choice> = None;
-        for s in sources {
+        let mut remembered = Remembered::default();
+        // Last one first: what is in a merged folder comes right after it.
+        let mut todo: Vec<Bring> = sources.iter().rev().map(|s| Bring { src: s.clone(), into: dest_dir.to_path_buf(), inside: false }).collect();
+        while let Some(Bring { src: s, into, inside }) = todo.pop() {
+            let (s, into) = (s.as_path(), into.as_path());
             if self.checkpoint().is_err() {
                 errors.push(CANCELLED.into());
                 return;
@@ -1521,16 +1651,16 @@ impl<'a> Worker<'a> {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let same_dir = s.parent() == Some(dest_dir);
+            let same_dir = s.parent() == Some(into);
             if mv && same_dir {
                 self.update(|p| p.done_items += 1);
                 continue; // moving into the same folder does nothing
             }
-            if dest_dir.starts_with(s) {
+            if into.starts_with(s) {
                 errors.push(trf!("{name}: cannot put a folder inside itself"));
                 continue;
             }
-            let mut dst = dest_dir.join(&name);
+            let mut dst = into.join(s.file_name().unwrap_or_default());
             // Another source of the same name is waiting: it goes first, and
             // then this one is a clash like any other.
             if batch.has(&dst) && !self.copy_batch(std::mem::take(&mut batch), dest_dir, mv, steps, select, errors) {
@@ -1541,6 +1671,11 @@ impl<'a> Worker<'a> {
                 // Copying into the same folder always makes "name - Copy".
                 let choice = if same_dir {
                     Some(Choice::KeepBoth)
+                } else if inside && can_merge(s, &dst) {
+                    Some(Choice::Merge)
+                } else if inside && looks_same(s, &dst) {
+                    merged.there += 1;
+                    Some(Choice::Skip)
                 } else {
                     self.ask(s, &dst, &mut remembered)
                 };
@@ -1554,21 +1689,45 @@ impl<'a> Worker<'a> {
                         continue;
                     }
                     Some(Choice::KeepBoth) => {
-                        dst = fs::unique_dest(dest_dir, &name);
+                        dst = fs::unique_dest(into, &name);
                         if batch.has(&dst) {
                             if !self.copy_batch(std::mem::take(&mut batch), dest_dir, mv, steps, select, errors) {
                                 return;
                             }
-                            dst = fs::unique_dest(dest_dir, &name);
+                            dst = fs::unique_dest(into, &name);
                         }
                     }
                     Some(Choice::Replace) => replace = true,
+                    Some(Choice::Merge) => {
+                        if !inside {
+                            merged.top = Some(dst.clone());
+                        }
+                        let (mut inner, mut failed) = (Vec::new(), None);
+                        match std::fs::read_dir(s) {
+                            Ok(rd) => rd.for_each(|e| match e {
+                                Ok(e) => inner.push(e.path()),
+                                Err(e) => failed = Some(e),
+                            }),
+                            Err(e) => failed = Some(e),
+                        }
+                        if let Some(e) = failed {
+                            errors.push(format!("{name}: {e}"));
+                        }
+                        inner.sort();
+                        self.update(|p| {
+                            p.total_items += inner.len() as u64;
+                            p.done_items += 1;
+                        });
+                        merged.emptied.push(s.to_path_buf());
+                        todo.extend(inner.into_iter().rev().map(|src| Bring { src, into: dst.clone(), inside: true }));
+                        continue;
+                    }
                 }
             }
             // What replaces something arrives under another name, so the old
             // item stays until the new one is all there.
-            let target = if replace { work_name(dest_dir) } else { dst.clone() };
-            let item = Pending { src: s.clone(), dst, target, replace };
+            let target = if replace { work_name(into) } else { dst.clone() };
+            let item = Pending { src: s.to_path_buf(), dst, target, replace };
             if !mv {
                 batch.add(item);
                 continue;
@@ -1577,7 +1736,7 @@ impl<'a> Worker<'a> {
                 Ok(true) => {
                     self.update(|p| p.done_items += 1);
                     if self.put_in_place(&item, steps, errors) {
-                        steps.push(UndoStep::MoveBack { now: item.dst.clone(), was: s.clone() });
+                        steps.push(UndoStep::MoveBack { now: item.dst.clone(), was: s.to_path_buf() });
                         *select = Some(item.dst);
                     } else if let Err(e) = self.rename_item(&item.target, s) {
                         errors.push(trf!("{name}: it is now called {}: {e}", item.target.display()));
@@ -1595,7 +1754,7 @@ impl<'a> Worker<'a> {
     fn copy_across(&mut self, items: &[(PathBuf, PathBuf)], to: &Path, steps: &mut Vec<UndoStep>, errors: &mut Vec<String>) {
         self.update(|p| p.total_items = items.len() as u64);
         let mut batch = Batch::default();
-        let mut remembered: Option<Choice> = None;
+        let mut remembered = Remembered::default();
         for (src, dir) in items {
             if self.checkpoint().is_err() {
                 errors.push(CANCELLED.into());
@@ -1604,13 +1763,19 @@ impl<'a> Worker<'a> {
             let Some(name) = src.file_name() else { continue };
             let mut dst = dir.join(name);
             let mut replace = false;
+            if src.is_dir() && dst.is_dir() {
+                // Made since the folders were compared. What is in it may
+                // not be lost, and only comparing again tells what it lacks.
+                errors.push(trf!("{}: this folder exists on the other side now. Compare again", fs::display_name(src)));
+                continue;
+            }
             if std::fs::symlink_metadata(&dst).is_ok() {
                 match self.ask(src, &dst, &mut remembered) {
                     None => {
                         errors.push(CANCELLED.into());
                         return;
                     }
-                    Some(Choice::Skip) => {
+                    Some(Choice::Skip | Choice::Merge) => {
                         self.update(|p| p.done_items += 1);
                         continue;
                     }
@@ -1762,6 +1927,8 @@ impl<'a> Worker<'a> {
             return true;
         }
         let report = self.report();
+        // Before originals go, their copies are read back and compared.
+        let check = mv && copy::CHECK_MOVES.load(Ordering::Relaxed);
         // What there is to do, for the progress bar too.
         self.update(|p| p.scanning = true);
         let mut parts: Vec<Part> = Vec::with_capacity(batch.items.len());
@@ -1777,9 +1944,14 @@ impl<'a> Worker<'a> {
         }
         self.update(|p| {
             p.scanning = false;
-            for part in parts.iter().filter(|_| !batch.counted) {
-                p.total_items += part.tree.items().saturating_sub(1);
-                p.total_bytes += part.tree.bytes();
+            for part in &parts {
+                if !batch.counted {
+                    p.total_items += part.tree.items().saturating_sub(1);
+                    p.total_bytes += part.tree.bytes();
+                }
+                if check {
+                    p.total_bytes += part.tree.bytes();
+                }
             }
         });
 
@@ -1882,6 +2054,14 @@ impl<'a> Worker<'a> {
             complete[*part] &= done[i];
             arrived[*part] |= done[i];
         }
+        if check {
+            let sizes: u64 = all.iter().zip(&done).filter(|((part, _), _)| !complete[*part]).map(|((_, f), _)| f.size).sum();
+            self.update(|p| p.done_bytes += sizes);
+            let pairs: Vec<(usize, &copy::File)> = all.iter().filter(|(part, _)| complete[*part]).copied().collect();
+            for (part, f, e) in self.compare(&pairs, threads, dest_dir, &mut complete) {
+                troubles.push((part, f.src.clone(), e));
+            }
+        }
         drop(all);
         for (part, src, e) in troubles {
             parts[part].failed.push((src, e));
@@ -1952,6 +2132,83 @@ impl<'a> Worker<'a> {
         !cancelled && !full
     }
 
+    /// Compare copies with their originals, before these are removed. An item
+    /// is no longer `complete` when one of its files differs, can't be read,
+    /// or wasn't compared because the job was cancelled.
+    fn compare<'f>(
+        &mut self,
+        files: &[(usize, &'f copy::File)],
+        threads: usize,
+        dest_dir: &Path,
+        complete: &mut [bool],
+    ) -> Vec<(usize, &'f copy::File, std::io::Error)> {
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let report = self.report();
+        self.update(|p| {
+            p.checking = true;
+            p.current = tr!("Writing everything to the drive").into();
+        });
+        copy::settle(dest_dir);
+        let next = AtomicUsize::new(0);
+        let results: Mutex<Vec<(usize, std::io::Result<copy::Alike>)>> = Mutex::new(Vec::with_capacity(files.len()));
+        let work = || {
+            while report.checkpoint().is_ok() {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some((_, f)) = files.get(i) else { return };
+                let r = report.compare_file(f);
+                if r.is_err() && report.cancelled() {
+                    return;
+                }
+                results.lock().unwrap_or_else(|e| e.into_inner()).push((i, r));
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 1..threads.clamp(1, files.len()) {
+                let _ = std::thread::Builder::new().name("file-check".into()).spawn_scoped(s, &work);
+            }
+            work();
+        });
+        let mut good = vec![false; files.len()];
+        let mut bad = Vec::new();
+        for (i, r) in results.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            let (part, f) = files[i];
+            let why = match r {
+                Ok(copy::Alike::Yes) => {
+                    good[i] = true;
+                    continue;
+                }
+                // The original changed since: both stay, which is said when
+                // it would be removed.
+                Ok(copy::Alike::No) if !is_unchanged(f) => {
+                    good[i] = true;
+                    continue;
+                }
+                Ok(copy::Alike::No) => {
+                    // Ours, and damaged. The original is all there.
+                    let _ = self.guarded(Cmd::Remove(&f.dst), || std::fs::remove_file(&f.dst));
+                    std::io::Error::other(tr!("the copy differs from the original, so the original was kept"))
+                }
+                Err(e) => std::io::Error::new(e.kind(), trf!("the copy could not be checked, so the original was kept: {e}")),
+            };
+            bad.push((part, f, why));
+        }
+        // Everything has to be on the disk itself before the first one goes.
+        if bad.is_empty()
+            && !report.cancelled()
+            && let Err(e) = copy::confirm(files.iter().map(|(_, f)| f.dst.as_path()))
+        {
+            good.fill(false);
+            bad.push((files[0].0, files[0].1, std::io::Error::new(e.kind(), trf!("the copy could not be checked, so the original was kept: {e}"))));
+        }
+        for ((part, _), ok) in files.iter().zip(good) {
+            complete[*part] &= ok;
+        }
+        self.update(|p| p.checking = false);
+        bad
+    }
+
     /// Remove what was copied from `tree`, and nothing else: files that came
     /// or changed since then stay. Returns the first thing that went wrong.
     fn remove_originals(&mut self, tree: &copy::Tree) -> std::io::Result<()> {
@@ -1962,8 +2219,7 @@ impl<'a> Worker<'a> {
             }
         };
         for f in tree.files.iter().filter(|f| !f.linked) {
-            let same = std::fs::symlink_metadata(&f.src).is_ok_and(|m| m.len() == f.size && m.modified().ok() == f.modified);
-            let r = if same {
+            let r = if is_unchanged(f) {
                 self.guarded(Cmd::Remove(&f.src), || remove_original(&f.src, false))
             } else {
                 Err(std::io::Error::other(tr!("it changed during the move, so it was kept")))
@@ -1984,6 +2240,23 @@ impl<'a> Worker<'a> {
         }
         first
     }
+}
+
+/// The original is as it was when the job started.
+fn is_unchanged(f: &copy::File) -> bool {
+    let meta = if f.linked { std::fs::metadata(&f.src) } else { std::fs::symlink_metadata(&f.src) };
+    meta.is_ok_and(|m| m.len() == f.size && m.modified().ok() == f.modified)
+}
+
+/// What became of the folders that were merged in a job.
+#[derive(Default)]
+struct Merged {
+    /// The last one the user asked to merge: the existing folder.
+    top: Option<PathBuf>,
+    /// The folders that were brought, each before those inside it.
+    emptied: Vec<PathBuf>,
+    /// Files that are at the destination already.
+    there: usize,
 }
 
 /// One thing the user copies or moves, with its name settled.
@@ -2176,6 +2449,14 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
         })
     };
     let mut errors = Vec::new();
+    for s in steps.iter().rev() {
+        if let UndoStep::MakeDir(p) = s
+            && !p.is_dir()
+            && let Err(e) = self.guarded(Cmd::MakeDir(p), || std::fs::create_dir(p))
+        {
+            errors.push(format!("{}: {e}", p.display()));
+        }
+    }
     // Undo renames as one batch so swapped names work.
     let moves: Vec<(PathBuf, PathBuf)> = steps
         .iter()
@@ -2216,7 +2497,7 @@ fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
                 }
             }
             UndoStep::Restore(p) => restores.push(p.clone()),
-            UndoStep::MoveBack { .. } | UndoStep::FromBin { .. } | UndoStep::RemoveEmptyDir(_) => {}
+            UndoStep::MoveBack { .. } | UndoStep::FromBin { .. } | UndoStep::RemoveEmptyDir(_) | UndoStep::MakeDir(_) => {}
         }
     }
     if !moves.is_empty() {
@@ -2587,6 +2868,203 @@ mod tests {
         // No work names are left behind.
         let left = std::fs::read_dir(dir.join("out")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".cb-")).count();
         assert_eq!(left, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Runs `op`, giving `answers` to its questions in turn. Returns the
+    /// names that were asked about, too.
+    fn run_answering(op: Op, answers: Vec<(Choice, bool)>) -> (OpResult, Vec<String>) {
+        let ctrl = Arc::new(Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        });
+        let c = ctrl.clone();
+        let over = Arc::new(AtomicBool::new(false));
+        let end = over.clone();
+        let t = std::thread::spawn(move || {
+            let (mut asked, mut last) = (Vec::new(), None);
+            let mut answers = answers.into_iter();
+            while !end.load(Ordering::Relaxed) {
+                let now = c.progress.lock().unwrap().conflict.clone().map(|q| (q.dst, q.merge));
+                if let Some((dst, merge)) = now.clone().filter(|_| now != last) {
+                    asked.push(format!("{}{}", fs::display_name(&dst), if merge { "/" } else { "" }));
+                    match answers.next() {
+                        Some(a) => *c.answer.lock().unwrap() = Some(a),
+                        None => c.cancel.store(true, Ordering::Relaxed),
+                    }
+                    c.cv.notify_all();
+                }
+                last = now;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            asked
+        });
+        let ctx = egui::Context::default();
+        let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op);
+        over.store(true, Ordering::Relaxed);
+        (r, t.join().unwrap())
+    }
+
+    /// Everything below `d` as "path=contents", folders as "path/".
+    fn tree(d: &Path) -> Vec<String> {
+        fn walk(d: &Path, root: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                let n = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                if p.is_dir() {
+                    out.push(format!("{n}/"));
+                    walk(&p, root, out);
+                } else {
+                    out.push(format!("{n}={}", std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(d, d, &mut out);
+        out.sort();
+        out
+    }
+
+    fn merge_case(a: &Path, b: &Path) {
+        for d in [a, b] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let put = |p: PathBuf, text: &str, secs: u64| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            let t = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        };
+        put(a.join("trip/same.jpg"), "same", 0);
+        put(b.join("trip/same.jpg"), "same", 1);
+        put(a.join("trip/edited.txt"), "new", 50);
+        put(b.join("trip/edited.txt"), "old", 0);
+        put(a.join("trip/day1/new.jpg"), "n1", 0);
+        put(b.join("trip/day1/there.jpg"), "t1", 0);
+        put(a.join("trip/day2/deep/x.jpg"), "x", 0);
+        std::fs::create_dir_all(a.join("trip/empty")).unwrap();
+        std::fs::create_dir_all(b.join("trip/empty")).unwrap();
+        // A file here and a folder there can't be merged.
+        put(a.join("trip/odd"), "file", 0);
+        put(b.join("trip/odd/in"), "in", 0);
+    }
+
+    const MERGED: [&str; 12] = [
+        "trip/", "trip/day1/", "trip/day1/new.jpg=n1", "trip/day1/there.jpg=t1", "trip/day2/", "trip/day2/deep/", "trip/day2/deep/x.jpg=x",
+        "trip/edited.txt=new", "trip/empty/", "trip/odd/", "trip/odd/in=in", "trip/same.jpg=same",
+    ];
+
+    #[test]
+    fn merging_adds_what_is_missing_and_can_be_undone() {
+        let dir = std::env::temp_dir().join(format!("cb-merge-{}", std::process::id()));
+        let far = if cfg!(target_os = "linux") { Path::new("/dev/shm").join(format!("cb-merge-{}", std::process::id())) } else { dir.join("far") };
+        // Within a drive, and (on Linux) from one to another.
+        for a in [dir.join("a"), far.join("a")] {
+            let b = dir.join("b");
+            for mv in [false, true] {
+                merge_case(&a, &b);
+                let (before_a, before_b) = (tree(&a), tree(&b));
+                let op = |sources, dest_dir| if mv { Op::Move { sources, dest_dir } } else { Op::Copy { sources, dest_dir } };
+                // "Replace all" said of a file doesn't swap the folder "odd".
+                let (r, asked) = run_answering(
+                    op(vec![a.join("trip")], b.clone()),
+                    vec![(Choice::Merge, true), (Choice::Replace, true), (Choice::Skip, false)],
+                );
+                assert!(!r.is_error, "{}", r.message);
+                assert_eq!(asked, ["trip/", "edited.txt", "odd"]);
+                assert!(r.message.contains("1 item "), "{}", r.message);
+                assert_eq!(r.select, Some(b.join("trip")));
+                assert_eq!(tree(&b), MERGED);
+                let left = if mv { vec!["trip/", "trip/odd=file", "trip/same.jpg=same"] } else { before_a.iter().map(String::as_str).collect() };
+                assert_eq!(tree(&a), left);
+                let r = run(Op::Undo(r.undo.unwrap()));
+                assert!(!r.is_error, "{}", r.message);
+                assert_eq!((tree(&a), tree(&b)), (before_a, before_b), "undone, move: {mv}");
+            }
+        }
+        for d in [&dir, &far] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_all_moved_goes_too() {
+        let dir = std::env::temp_dir().join(format!("cb-merge-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/f/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("b/f/sub")).unwrap();
+        std::fs::write(dir.join("a/f/sub/x"), "x").unwrap();
+        let before = tree(&dir);
+        let (r, _) = run_answering(Op::Move { sources: vec![dir.join("a/f")], dest_dir: dir.join("b") }, vec![(Choice::Merge, false)]);
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(tree(&dir), ["a/", "b/", "b/f/", "b/f/sub/", "b/f/sub/x=x"]);
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(tree(&dir), before);
+        // Cancelled at a question inside: what is done is done, the rest stays.
+        std::fs::write(dir.join("a/f/z"), "new z").unwrap();
+        std::fs::write(dir.join("b/f/z"), "z").unwrap();
+        let (r, _) = run_answering(Op::Move { sources: vec![dir.join("a/f")], dest_dir: dir.join("b") }, vec![(Choice::Merge, false)]);
+        assert!(r.undo.is_some());
+        assert!(tree(&dir).contains(&"a/f/z=new z".to_owned()) && tree(&dir).contains(&"b/f/z=z".to_owned()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_not_merged_with_itself() {
+        let dir = std::env::temp_dir().join(format!("cb-merge-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/f/in")).unwrap();
+        std::os::unix::fs::symlink("a", dir.join("b")).unwrap();
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+        std::os::unix::fs::symlink("../a/f", dir.join("c/f")).unwrap();
+        assert!(!can_merge(&dir.join("a/f"), &dir.join("b/f")));
+        assert!(!can_merge(&dir.join("a/f"), &dir.join("c/f")));
+        assert!(!can_merge(&dir.join("a/f/in"), &dir.join("b/f")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A copy that arrived damaged: the original stays, and so does all of
+    /// the folder it is in.
+    #[test]
+    fn a_damaged_copy_keeps_the_original() {
+        let dir = std::env::temp_dir().join(format!("cb-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        for f in ["one", "two", "three"] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+            std::fs::write(dir.join(f).join(f), vec![b'x'; 5000]).unwrap();
+        }
+        let ctrl = Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        };
+        let ctx = egui::Context::default();
+        let mut w = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None };
+        DAMAGE.with(|d| *d.borrow_mut() = Some("two".into()));
+        // One at a time, so that it is this thread that compares.
+        for f in ["one", "two", "three"] {
+            let mut batch = Batch::default();
+            let dst = dir.join("out").join(f);
+            batch.add(Pending { src: dir.join(f), dst: dst.clone(), target: dst, replace: false });
+            let (mut steps, mut errors) = (Vec::new(), Vec::new());
+            w.copy_batch(batch, &dir.join("out"), true, &mut steps, &mut None, &mut errors);
+            assert_eq!(errors.is_empty(), f != "two", "{errors:?}");
+            assert_eq!(dir.join(f).join(f).exists(), f == "two");
+            assert_eq!(dir.join("out").join(f).join(f).exists(), f != "two", "a damaged copy is not left lying around");
+        }
+        DAMAGE.with(|d| *d.borrow_mut() = None);
+        let p = ctrl.progress.lock().unwrap().clone();
+        assert_eq!((p.done_bytes, p.checking), (p.total_bytes, false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2995,6 +3473,10 @@ mod tests {
         let r = answered(Choice::Replace, op());
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(read("old"), "newer");
+        // A folder that came in the meantime stays as it is.
+        std::fs::write(dir.join("r/sub/new/x"), "theirs").unwrap();
+        let r = run(Op::CopyAcross { items: vec![item("sub/new", "sub")], to: dir.join("r") });
+        assert!(r.is_error && read("sub/new/x") == "theirs");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
