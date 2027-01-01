@@ -30,6 +30,7 @@ pub(super) enum Spot {
     Nearby,
     Settings,
     RulesTab,
+    Rename,
 }
 
 /// What the small picture shows around the spots.
@@ -53,6 +54,7 @@ impl Spot {
             Spot::Nearby => "nearby",
             Spot::Settings => "settings",
             Spot::RulesTab => "rules-tab",
+            Spot::Rename => "rename",
         }
     }
 
@@ -68,6 +70,7 @@ impl Spot {
             Spot::Nearby => (tr!("At the bottom of the sidebar"), tr!("Nearby")),
             Spot::Settings => (tr!("At the bottom of the sidebar"), tr!("Settings")),
             Spot::RulesTab => (tr!("At the top of Settings"), tr!("Folder rules")),
+            Spot::Rename => (tr!("Above the files"), tr!("Rename")),
         }
     }
 
@@ -79,6 +82,7 @@ impl Spot {
             Spot::Eject => Some(Glyph::Eject),
             Spot::Nearby => Some(Glyph::Send),
             Spot::Settings => Some(Glyph::Gear),
+            Spot::Rename => Some(Glyph::Rename),
             Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab => None,
         }
     }
@@ -131,6 +135,15 @@ struct Tip {
 /// The features worth showing, newest first.
 fn tips() -> Vec<Tip> {
     vec![
+        Tip {
+            since: "0.17.80",
+            icon: Glyph::Rename,
+            title: tr!("Photo names with date and camera"),
+            why: tr!("Gives many photos names such as 2026-08-26 X-T5 001. A RAF and its JPG keep the same name, and their edits (XMP) are renamed along, so darktable still finds them."),
+            steps: vec![Step { spot: Spot::Rename, say: tr!("Select several photos, click Rename, then Template and numbers. Click Date taken and Camera to put them into the name."), go: None }],
+            menu: Some((tr!("Right-click the selected photos"), tr!("Rename"))),
+            key: Some(keymap::Command::Rename),
+        },
         Tip {
             since: "0.17.74",
             icon: Glyph::Picture,
@@ -348,7 +361,7 @@ impl News {
         self.marks.iter().any(|m| m == s.key())
     }
 
-    fn found(&mut self, s: Spot) {
+    pub(super) fn found(&mut self, s: Spot) {
         self.marks.retain(|m| m != s.key());
     }
 
@@ -516,6 +529,7 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
                 Rect::from_min_size(c.right_top() + vec2(-25.0, 3.0), vec2(22.0, 11.0))
             }
             Spot::RulesTab => tab(4),
+            Spot::Rename => Rect::from_min_size(main.min + vec2(42.0, 2.0), vec2(36.0, 11.0)),
         };
         light(s.spot, q);
         numbers.push((q.right_top(), k + 1));

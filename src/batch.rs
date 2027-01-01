@@ -1,5 +1,6 @@
-//! Batch rename (find and replace, or a numbered template) and glob
+//! Batch rename (find and replace, or a template) for one name, and glob
 //! patterns for "select by pattern". Pure functions, so they are easy to test.
+//! `renames` works out the names of a whole selection.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ pub enum Mode {
     Template,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub mode: Mode,
     pub find: String,
@@ -40,7 +41,7 @@ impl Default for Spec {
     }
 }
 
-fn split_ext(name: &str) -> (&str, &str) {
+pub fn split_ext(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
@@ -81,42 +82,74 @@ fn date(t: Option<SystemTime>) -> String {
         .unwrap_or_default()
 }
 
-/// New names for `items` (name, modified), in the same order.
-pub fn new_names(items: &[(String, Option<SystemTime>)], spec: &Spec) -> Vec<String> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(k, (name, modified))| match spec.mode {
-            Mode::Replace => replace_all(name, &spec.find, &spec.replace, spec.case_sensitive),
-            Mode::Template => {
-                let (stem, ext) = split_ext(name);
-                let n = spec.start as u64 + k as u64;
-                let mut out = String::new();
-                let t = spec
-                    .template
-                    .replace("{name}", stem)
-                    .replace("{ext}", ext.trim_start_matches('.'))
-                    .replace("{date}", &date(*modified));
-                let mut chars = t.chars().peekable();
-                while let Some(c) = chars.next() {
-                    if c == '#' {
-                        let mut width = 1;
-                        while chars.peek() == Some(&'#') {
-                            chars.next();
-                            width += 1;
-                        }
-                        out.push_str(&format!("{n:0width$}"));
-                    } else {
-                        out.push(c);
-                    }
-                }
-                if spec.keep_ext {
-                    out.push_str(ext);
-                }
-                out
+/// What a camera noted about a photo, as it is written in names.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Photo {
+    /// "2026-08-26"
+    pub day: String,
+    /// "10-00-00"
+    pub time: String,
+    pub camera: String,
+}
+
+/// Words in a template that stand for something, with an example.
+pub const TAKEN: &str = "{taken}";
+pub const TIME: &str = "{time}";
+pub const CAMERA: &str = "{camera}";
+
+impl Spec {
+    /// The name for `name`, which is the `n`th. Err: what the photo doesn't say.
+    pub fn name(&self, name: &str, modified: Option<SystemTime>, n: u64, photo: &Photo) -> Result<String, &'static str> {
+        if self.mode == Mode::Replace {
+            return Ok(replace_all(name, &self.find, &self.replace, self.case_sensitive));
+        }
+        let (stem, ext) = split_ext(name);
+        let mut out = String::new();
+        let mut rest = self.template.as_str();
+        while let Some(c) = rest.chars().next() {
+            let width = rest.len() - rest.trim_start_matches('#').len();
+            if width > 0 {
+                out.push_str(&format!("{n:0width$}"));
+                rest = &rest[width..];
+                continue;
             }
-        })
-        .collect()
+            let word = rest.find('}').map_or("", |k| &rest[..=k]);
+            let noted = |s: &str, missing| if s.is_empty() { Err(missing) } else { Ok(s.to_owned()) };
+            let text = match word {
+                "{name}" => stem.to_owned(),
+                "{ext}" => ext.trim_start_matches('.').to_owned(),
+                "{date}" => date(modified),
+                TAKEN => noted(&photo.day, tr!("no date taken"))?,
+                TIME => noted(&photo.time, tr!("no date taken"))?,
+                CAMERA => noted(&photo.camera, tr!("no camera noted"))?,
+                _ => {
+                    out.push(c);
+                    rest = &rest[c.len_utf8()..];
+                    continue;
+                }
+            };
+            out.push_str(&text);
+            rest = &rest[word.len()..];
+        }
+        if self.keep_ext {
+            out.push_str(ext);
+        }
+        Ok(out)
+    }
+
+    /// The names depend on what is in the photos.
+    pub fn needs_photos(&self) -> bool {
+        self.mode == Mode::Template && [TAKEN, TIME, CAMERA].iter().any(|w| self.template.contains(w))
+    }
+
+    pub fn has_number(&self) -> bool {
+        self.mode == Mode::Template && self.template.contains('#')
+    }
+
+    /// Files that differ in their extension only still do afterwards.
+    pub fn tells_ext(&self) -> bool {
+        self.mode == Mode::Template && (self.keep_ext || self.template.contains("{ext}"))
+    }
 }
 
 /// How often each new name comes up in its folder (`folders`: where each item is).
@@ -197,28 +230,18 @@ fn wild(p: &[char], s: &[char]) -> bool {
 mod tests {
     use super::*;
 
-    fn items(names: &[&str]) -> Vec<(String, Option<SystemTime>)> {
-        names.iter().map(|n| (n.to_string(), None)).collect()
-    }
-
     #[test]
     fn replace_and_template() {
-        let spec = Spec {
-            find: "IMG".into(),
-            replace: "Photo".into(),
-            ..Default::default()
+        let p = Photo { day: "2026-08-26".into(), time: "10-00-00".into(), camera: "X-T5".into() };
+        let names = |spec: &Spec, names: &[&str]| -> Vec<String> {
+            names.iter().enumerate().map(|(k, n)| spec.name(n, None, u64::from(spec.start) + k as u64, &p).unwrap()).collect()
         };
-        assert_eq!(new_names(&items(&["img_1.jpg", "x.png"]), &spec), ["Photo_1.jpg", "x.png"]);
-        let spec = Spec {
-            mode: Mode::Template,
-            template: "Rome ###".into(),
-            start: 9,
-            ..Default::default()
-        };
-        assert_eq!(
-            new_names(&items(&["a.jpg", "b.JPG", "notes"]), &spec),
-            ["Rome 009.jpg", "Rome 010.JPG", "Rome 011"]
-        );
+        let spec = Spec { find: "IMG".into(), replace: "Photo".into(), ..Default::default() };
+        assert_eq!(names(&spec, &["img_1.jpg", "x.png"]), ["Photo_1.jpg", "x.png"]);
+        let of = |t: &str| Spec { mode: Mode::Template, template: t.into(), start: 9, ..Default::default() };
+        assert_eq!(names(&of("Rome ###"), &["a.jpg", "b.JPG", "notes"]), ["Rome 009.jpg", "Rome 010.JPG", "Rome 011"]);
+        assert_eq!(names(&of("{taken} {time} {camera} {x} é{name}"), &["a#{ext}.raf"]), ["2026-08-26 10-00-00 X-T5 {x} éa#{ext}.raf"]);
+        assert_eq!(of("{camera}").name("a.raf", None, 1, &Photo::default()), Err("no camera noted"));
         let names = vec!["a".to_string(), "A".to_string()];
         let (x, y) = (PathBuf::from("/x"), PathBuf::from("/y"));
         let same = count_names(&names, &[x.clone(), x.clone()]);

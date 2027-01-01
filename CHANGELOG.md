@@ -6,6 +6,12 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.80
+- New in batch rename: names from the date and time a photo was taken and its camera, such as 2026-08-26 X-T5 001.RAF. Select photos, press F2 and choose Template and numbers
+- The files with a photo's edits (XMP, also darktable's second versions) are now renamed along with it in every batch rename, so that the edits aren't lost. The list shows them
+- A RAF and its JPG keep the same name and number. Photos of the same second get a number by themselves, and a photo without a date keeps its name
+- Batch rename now does all or nothing: if one file can't be renamed, the others get their old names back
+
 ## 0.17.79
 - Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
 - When columns get narrow this way, dates and sizes make room so that names stay readable

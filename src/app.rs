@@ -701,8 +701,7 @@ enum Dialog {
         focus: bool,
     },
     BatchRename {
-        paths: Vec<PathBuf>,
-        items: Vec<(String, Option<std::time::SystemTime>)>,
+        names: crate::renames::Reader,
         spec: crate::batch::Spec,
         focus: bool,
     },
@@ -3113,10 +3112,13 @@ impl App {
                     let Some(view) = self.column_view(self.active) else { return };
                     (0..view.len()).map(|k| view.get(k)).map(|e| (e.path.clone(), e.modified)).collect()
                 };
-                let items = paths.iter().map(|p| (fs::display_name(p), modified.get(p).copied().flatten())).collect();
+                let items = paths
+                    .into_iter()
+                    .map(|p| crate::renames::Item { name: fs::display_name(&p), modified: modified.get(&p).copied().flatten(), path: p })
+                    .collect();
+                self.news.found(Spot::Rename);
                 self.dialog = Some(Dialog::BatchRename {
-                    paths,
-                    items,
+                    names: crate::renames::Reader::new(&self.ctx, items),
                     spec: crate::batch::Spec::default(),
                     focus: true,
                 });
@@ -5088,6 +5090,9 @@ impl App {
                         if enabled {
                             self.ring_reg(Zone::Top, r.rect, act.clone());
                         }
+                        if matches!(act, Action::Rename) {
+                            self.news.place(ui, &pal, Spot::Rename, &r, false);
+                        }
                         if r.clicked() {
                             self.actions.push(act);
                         }
@@ -5231,6 +5236,9 @@ impl App {
                 let r = label_button(ui, &pal, g, if icons_only { "" } else { text }, enabled).on_hover_text(tip);
                 if enabled {
                     this.ring_reg(Zone::Top, r.rect, act.clone());
+                }
+                if matches!(act, Action::Rename) {
+                    this.news.place(ui, &pal, Spot::Rename, &r, false);
                 }
                 if r.clicked() {
                     this.actions.push(act);
@@ -10932,10 +10940,10 @@ impl App {
                         view_renamed = Some((*index, name.trim().to_owned()));
                     }
                 }
-                Dialog::BatchRename { paths, items, spec, focus } => {
+                Dialog::BatchRename { names, spec, focus } => {
                     use crate::batch::{self, Mode};
                     ui.set_width(560.0);
-                    ui.heading(trf!("Rename {} items", paths.len()));
+                    ui.heading(trf!("Rename {} items", names.len()));
                     ui.add_space(theme::SP_S);
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut spec.mode, Mode::Replace, tr!("Find and replace"));
@@ -10971,7 +10979,26 @@ impl App {
                                 ui.end_row();
                                 f
                             }).inner;
-                            ui.label(RichText::new(tr!("{name} old name · {ext} extension · {date} modified date · ### number, padded")).weak().size(theme::TEXT_S));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(tr!("Add")).weak().size(theme::TEXT_S));
+                                for (label, word, hint) in [
+                                    (tr!("Date taken"), batch::TAKEN, tr!("When the photo was taken, such as 2026-08-26")),
+                                    (tr!("Time taken"), batch::TIME, tr!("Such as 14-30-05: hours, minutes, seconds")),
+                                    (tr!("Camera"), batch::CAMERA, tr!("The camera's model, such as X-T5")),
+                                    (tr!("Number"), "###", tr!("001, 002, 003\u{2026} Each # is a digit")),
+                                    (tr!("Old name"), "{name}", tr!("The name it has now")),
+                                    (tr!("Date modified"), "{date}", tr!("When the file was last changed, such as 2026-08-26")),
+                                    (tr!("Extension"), "{ext}", tr!("The extension, such as jpg")),
+                                ] {
+                                    let b = ui.add(egui::Button::new(RichText::new(label).size(theme::TEXT_S)).small());
+                                    if b.on_hover_text(format!("{word}\n{hint}")).clicked() {
+                                        if !spec.template.is_empty() && !spec.template.ends_with([' ', '-', '_']) {
+                                            spec.template.push(' ');
+                                        }
+                                        spec.template.push_str(word);
+                                    }
+                                }
+                            });
                             ui.checkbox(&mut spec.keep_ext, tr!("Keep the extension"));
                             r
                         }
@@ -10980,42 +11007,60 @@ impl App {
                         first.request_focus();
                         if first.has_focus() { *focus = false; } else { ui.ctx().request_repaint(); }
                     }
-                    let names = batch::new_names(items, spec);
-                    let folders: Vec<PathBuf> = paths.iter().map(|p| p.parent().unwrap_or(Path::new("")).to_path_buf()).collect();
-                    let counts = batch::count_names(&names, &folders);
-                    let mut bad = 0;
-                    let mut changed = 0;
                     ui.add_space(theme::SP_S);
+                    let rows = names.rows(ui.ctx(), spec);
                     // Long names scroll sideways instead of widening the window.
                     egui::ScrollArea::both().max_width(560.0).max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                        let rows = match &rows {
+                            Ok(rows) => rows,
+                            Err(read) => {
+                                let all = names.len();
+                                ui.label(RichText::new(if spec.needs_photos() { trf!("Reading the photos: {read} of {all}") } else { tr!("Looking at the files\u{2026}").to_owned() }).weak());
+                                if spec.needs_photos() {
+                                    thin_bar(ui, &self.pal, *read as f32 / all.max(1) as f32, 300.0, self.pal.accent);
+                                }
+                                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                                return;
+                            }
+                        };
                         egui::Grid::new("batch_preview").num_columns(3).striped(true).show(ui, |ui| {
-                            for (k, ((old, _), new)) in items.iter().zip(&names).enumerate() {
-                                let prob = if new == old { None } else { batch::problem(new, &folders[k], &counts) };
-                                if new != old { changed += 1; }
-                                if prob.is_some() { bad += 1; }
-                                ui.label(RichText::new(old).weak());
+                            for r in rows.iter() {
+                                ui.label(RichText::new(if r.along { format!("    + {}", r.old) } else { r.old.clone() }).weak());
                                 ui.label(RichText::new("»").weak());
-                                let txt = match prob {
-                                    Some(p) => RichText::new(format!("{new}   ({p})")).color(ui.visuals().error_fg_color),
-                                    None if new == old => RichText::new(new).weak(),
-                                    None => RichText::new(new).strong(),
+                                let text = match &r.note {
+                                    Some(n) => RichText::new(format!("{}   ({n})", r.new)),
+                                    None => RichText::new(&r.new),
                                 };
-                                ui.label(txt);
+                                ui.label(if r.bad {
+                                    text.color(ui.visuals().error_fg_color)
+                                } else if r.changes() && !r.along {
+                                    text.strong()
+                                } else {
+                                    text.weak()
+                                });
                                 ui.end_row();
                             }
                         });
                     });
+                    let rows = rows.unwrap_or_default();
+                    let bad = rows.iter().filter(|r| r.bad).count();
+                    let changed = rows.iter().filter(|r| r.changes() && !r.along).count();
+                    let along = rows.iter().filter(|r| r.changes() && r.along).count();
+                    let kept = rows.iter().filter(|r| !r.bad && r.note.is_some()).count();
                     ui.add_space(theme::SP_S);
+                    if kept > 0 {
+                        ui.label(RichText::new(trf!("Names that stay, as this information is missing: {kept}")).weak().size(theme::TEXT_S));
+                    }
+                    if along > 0 {
+                        ui.add(egui::Label::new(RichText::new(trf!("{along} files with edits (XMP) are renamed along with their photos. If these photos are in darktable's library, import their folder there again afterwards.")).weak().size(theme::TEXT_S)).wrap());
+                    }
                     let can = changed > 0 && bad == 0;
                     ui.horizontal(|ui| {
                         let ok = ui.add_enabled(can, primary_button(ui, &trf!("Rename {changed}"))).clicked()
                             || (can && ui.input(|i| i.key_pressed(Key::Enter)));
                         if ok {
                             close = true;
-                            let pairs: Vec<_> = paths.iter().zip(&names).zip(items.iter())
-                                .filter(|((_, new), (old, _))| *new != old)
-                                .map(|((p, new), _)| (p.clone(), p.with_file_name(new.trim())))
-                                .collect();
+                            let pairs = rows.iter().filter(|r| r.changes()).map(|r| (r.path.clone(), r.path.with_file_name(&r.new))).collect();
                             submit = Some(Op::RenameMany { pairs });
                         }
                         if ui.button(tr!("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {

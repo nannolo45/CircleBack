@@ -2067,45 +2067,52 @@ pub fn remove_any(p: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Renames that may swap names: first move everything to temporary names.
+/// Renames that may swap names: those in each other's way first get a temporary
+/// name. All or nothing, as a photo and its edits must not end up with
+/// different names.
 fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
-    let sources: std::collections::HashSet<&PathBuf> = pairs.iter().map(|p| &p.0).collect();
-    for (from, to) in pairs {
-        if from != to && to.exists() && !sources.contains(to) && !same_ignoring_case(from, to) {
-            return Err(trf!("{} already exists", to.display()));
-        }
+    let low = |p: &Path| p.to_string_lossy().to_lowercase();
+    let sources: std::collections::HashSet<String> = pairs.iter().map(|p| low(&p.0)).collect();
+    let taken = |to: &Path| trf!("{} already exists", to.display());
+    let free = |to: &Path| to.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let pairs: Vec<_> = pairs.iter().filter(|(from, to)| from != to).collect();
+    if let Some((_, to)) = pairs.iter().find(|(_, to)| !sources.contains(&low(to)) && !free(to)) {
+        return Err(taken(to));
     }
     let stamp = format!("{}-{}", std::process::id(), serial());
-    let mut temps = Vec::new();
-    for (k, (from, to)) in pairs.iter().enumerate() {
-        if from == to {
-            continue;
-        }
-        let tmp = from.with_file_name(format!(".cb-rename-{stamp}-{k}"));
-        if let Err(e) = std::fs::rename(from, &tmp) {
-            // Put back what was already moved.
-            for (t, f) in temps.iter().rev() {
-                let _ = std::fs::rename(t, f);
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut go = || -> Result<(), String> {
+        let mut step = |from: &Path, to: &Path| {
+            std::fs::rename(from, to).map_err(|e| format!("{}: {e}", from.display()))?;
+            done.push((from.to_path_buf(), to.to_path_buf()));
+            Ok::<_, String>(())
+        };
+        let mut from_now = Vec::new();
+        for (k, (from, to)) in pairs.iter().enumerate() {
+            let aside = sources.contains(&low(to)).then(|| from.with_file_name(format!(".cb-rename-{stamp}-{k}")));
+            if let Some(aside) = &aside {
+                step(from, aside)?;
             }
-            return Err(format!("{}: {e}", from.display()));
+            from_now.push(aside.unwrap_or_else(|| from.clone()));
         }
-        temps.push((tmp, from.clone()));
-        let _ = to;
+        // Those without a temporary name make room for the others.
+        let (aside, direct): (Vec<_>, Vec<_>) = from_now.iter().zip(&pairs).partition(|(now, (from, _))| *now != from);
+        for (now, (_, to)) in direct.into_iter().chain(aside) {
+            if !free(to) {
+                return Err(taken(to));
+            }
+            step(now, to)?;
+        }
+        Ok(())
+    };
+    let Err(e) = go() else { return Ok(()) };
+    let mut errors = vec![e];
+    for (was, now) in done.iter().rev() {
+        if let Err(e) = std::fs::rename(now, was) {
+            errors.push(format!("{}: {e}", now.display()));
+        }
     }
-    let mut errors = Vec::new();
-    let mut k = 0;
-    for (from, to) in pairs {
-        if from == to {
-            continue;
-        }
-        let (tmp, _) = &temps[k];
-        k += 1;
-        if let Err(e) = std::fs::rename(tmp, to) {
-            let _ = std::fs::rename(tmp, from);
-            errors.push(format!("{}: {e}", to.display()));
-        }
-    }
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+    Err(errors.join("; "))
 }
 
 impl Worker<'_> {
@@ -2823,6 +2830,17 @@ mod tests {
         let r = run(Op::Undo(r.undo.unwrap()));
         assert!(!r.is_error, "{}", r.message);
         assert_eq!(std::fs::read_to_string(dir.join("a/x")).unwrap(), "x");
+        // y makes room for x, which goes first.
+        let pairs = [(dir.join("a/x"), dir.join("a/y")), (dir.join("a/y"), dir.join("a/z"))];
+        rename_many(&pairs).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a/z")).unwrap(), "y");
+        // One can't be done: then none is, and nothing is written over.
+        let pairs = [(dir.join("a/y"), dir.join("a/x")), (dir.join("a/z"), dir.join("a/y")), (dir.join("gone"), dir.join("b/gone"))];
+        assert!(rename_many(&pairs).is_err());
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+        assert_eq!((read("a/y"), read("a/z"), dir.join("a/x").exists()), ("x".into(), "y".into(), false));
+        assert!(rename_many(&[(dir.join("a/y"), dir.join("a/z"))]).is_err());
+        assert_eq!(std::fs::read_dir(dir.join("a")).unwrap().count(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
