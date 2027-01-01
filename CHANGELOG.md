@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.86
+- Merging folders now asks about every file that is in both, also when the two look identical. Before, those were skipped without a word
+- The question says when two files look identical (same size and date), and one answer can cover all of them. It never counts for files that differ, so nothing different is replaced or skipped by it
+
 ## 0.17.85
 - Copies from a hard disk read the files in the order they lie on it, so the disk's head moves less. This helps most with many files
 - Windows: between fast NVMe SSDs, several threads can copy one large file together. CircleBack tries it once a large file went at 1 GB/s or more, and keeps to whichever way is faster on your disks
