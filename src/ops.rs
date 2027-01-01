@@ -7,6 +7,7 @@
 //! stops and waits for the user's answer (Replace / Keep both / Skip, with
 //! "apply to all").
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -216,27 +217,7 @@ impl Op {
     }
 }
 
-/// One step that reverses part of an operation. Steps run last to first.
-#[derive(Clone, Debug)]
-pub enum UndoStep {
-    /// Something was moved or renamed from `was` to `now`.
-    MoveBack { now: PathBuf, was: PathBuf },
-    /// Something was created here: send it to the Recycle Bin.
-    Remove(PathBuf),
-    /// Something at this path went to the Recycle Bin: bring it back.
-    Restore(PathBuf),
-    /// Something at `was` went to CircleBack's own bin: bring it back.
-    FromBin { now: PathBuf, was: PathBuf },
-    /// A folder was made to hold what was moved: remove it if it is empty
-    /// again at the end.
-    RemoveEmptyDir(PathBuf),
-}
-
-#[derive(Clone, Debug)]
-pub struct UndoEntry {
-    pub label: String,
-    pub steps: Vec<UndoStep>,
-}
+pub use crate::undo::{UndoEntry, UndoStep};
 
 pub struct OpResult {
     pub message: String,
@@ -451,7 +432,12 @@ impl Submitter {
                     p.started = Some(Instant::now());
                 }
                 me.ctx.request_repaint();
-                w.run(op)
+                let mut r = w.run(op);
+                // Here, as the window may be closing.
+                if let Some(u) = &mut r.undo {
+                    crate::undo::save(u);
+                }
+                r
             } else {
                 OpResult::plain(trf!("{}: cancelled", op.describe()), false)
             };
@@ -934,6 +920,7 @@ impl<'a> Worker<'a> {
         if let Op::Eject { roots } = &op {
             return self.eject(roots);
         }
+        let started = crate::undo::now();
         let summary = op.describe();
         let mut errors: Vec<String> = Vec::new();
         let mut select = None;
@@ -1124,7 +1111,7 @@ impl<'a> Worker<'a> {
             }
             Op::Rename { from, to } => {
                 undo_label = trf!("rename to {}", fs::display_name(&to));
-                if to.exists() && !same_ignoring_case(&from, &to) {
+                if !is_free(&to) && !same_item(&from, &to) {
                     errors.push(trf!("{} already exists", to.display()));
                 } else {
                     match self.guarded(Cmd::Rename(&from, &to), || std::fs::rename(&from, &to)) {
@@ -1196,18 +1183,23 @@ impl<'a> Worker<'a> {
             Op::Organize { steps, auto } => return self.organize(steps, auto),
             Op::Undo(entry) => {
                 undoable = false;
+                if let Some(d) = entry.missing_drive() {
+                    // Kept for when the drive is back.
+                    let message = trf!("Nothing was undone: {} isn't connected. Undo again once it is", d.display());
+                    let auto = entry.auto;
+                    return OpResult { undo: Some(entry), auto, ..OpResult::plain(message, true) };
+                }
                 self.update(|p| p.total_items = entry.steps.len() as u64);
-                if let Err(e) = self.undo_steps(&entry.steps) {
-                    errors.push(e);
+                let (done, stayed) = self.undo(&entry);
+                if !stayed.is_empty() {
+                    let why = by_reason(&stayed);
+                    return OpResult::plain(if done == 0 { trf!("{summary}: nothing was undone. {why}") } else { trf!("{summary}: only partly undone. {why}") }, true);
                 }
             }
         }
         self.tally = None;
         let moved = steps.len();
-        let undo = (undoable && !steps.is_empty()).then(|| UndoEntry {
-            label: undo_label,
-            steps,
-        });
+        let undo = (undoable && !steps.is_empty()).then(|| self.can_undo(undo_label, steps, started, false));
         let cancelled = errors.iter().any(|e| e.contains(CANCELLED));
         if !no_trash.is_empty() {
             let what = if no_trash.len() == 1 {
@@ -1293,6 +1285,14 @@ impl<'a> Worker<'a> {
                 auto: false,
             }
         }
+    }
+
+    /// Notes how everything looks now, which can take a moment in big folders.
+    fn can_undo(&self, label: String, steps: Vec<UndoStep>, started: i64, auto: bool) -> UndoEntry {
+        self.update(|p| p.scanning = true);
+        let u = UndoEntry::new(label, steps, started, auto);
+        self.update(|p| p.scanning = false);
+        u
     }
 
     fn show_freed(&self) {
@@ -1400,6 +1400,7 @@ impl<'a> Worker<'a> {
     fn organize(&mut self, steps: Vec<crate::rules::Step>, auto: bool) -> OpResult {
         // A rule must not bring up an administrator prompt out of nowhere.
         self.admin = Admin::Refused(None);
+        let started = crate::undo::now();
         self.update(|p| {
             p.total_items = steps.len() as u64;
             p.total_bytes = steps.iter().filter(|s| s.to.is_some()).map(|s| s.size).sum();
@@ -1453,7 +1454,7 @@ impl<'a> Worker<'a> {
             message,
             is_error: !errors.is_empty(),
             select: None,
-            undo: (sorted > 0).then(|| UndoEntry { label: trf!("sorting of {}", files(sorted)), steps: undo }),
+            undo: (sorted > 0).then(|| self.can_undo(trf!("sorting of {}", files(sorted)), undo, started, auto)),
             no_trash: Vec::new(),
             auto,
         }
@@ -1613,10 +1614,11 @@ impl<'a> Worker<'a> {
     /// Move by renaming. Ok(false): not possible, it is on another drive.
     fn rename_item(&mut self, src: &Path, dst: &Path) -> std::io::Result<bool> {
         self.update(|p| p.current = fs::display_name(src));
-        match self.guarded(Cmd::Rename(src, dst), || std::fs::rename(src, dst)) {
+        match self.guarded(Cmd::Rename(src, dst), || fs::rename_new(src, dst)) {
             Ok(()) => Ok(true),
-            // Refused, even as administrator, or held open by a program.
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy) => Err(e),
+            // Refused, even as administrator, held open by a program, or
+            // something else has just taken the name.
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy) => Err(e),
             Err(_) => Ok(false),
         }
     }
@@ -2071,21 +2073,21 @@ pub fn remove_any(p: &Path) -> std::io::Result<()> {
 fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     let sources: std::collections::HashSet<&PathBuf> = pairs.iter().map(|p| &p.0).collect();
     for (from, to) in pairs {
-        if from != to && to.exists() && !sources.contains(to) && !same_ignoring_case(from, to) {
+        if !is_free(to) && !sources.contains(to) && !same_item(from, to) {
             return Err(trf!("{} already exists", to.display()));
         }
     }
     let stamp = format!("{}-{}", std::process::id(), serial());
-    let mut temps = Vec::new();
+    let mut temps: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (k, (from, to)) in pairs.iter().enumerate() {
         if from == to {
             continue;
         }
         let tmp = from.with_file_name(format!(".cb-rename-{stamp}-{k}"));
-        if let Err(e) = std::fs::rename(from, &tmp) {
+        if let Err(e) = fs::rename_new(from, &tmp) {
             // Put back what was already moved.
             for (t, f) in temps.iter().rev() {
-                let _ = std::fs::rename(t, f);
+                let _ = fs::rename_new(t, f);
             }
             return Err(format!("{}: {e}", from.display()));
         }
@@ -2100,8 +2102,8 @@ fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
         }
         let (tmp, _) = &temps[k];
         k += 1;
-        if let Err(e) = std::fs::rename(tmp, to) {
-            let _ = std::fs::rename(tmp, from);
+        if let Err(e) = fs::rename_new(tmp, to) {
+            let _ = fs::rename_new(tmp, from);
             errors.push(format!("{}: {e}", to.display()));
         }
     }
@@ -2109,95 +2111,213 @@ fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
 }
 
 impl Worker<'_> {
-/// Reverse `steps` (last first).
-fn undo_steps(&mut self, steps: &[UndoStep]) -> Result<(), String> {
-    let tick = |w: &Self, s: String| {
-        w.update(|p| {
-            p.current = s;
-            p.done_items += 1;
-        })
-    };
-    let mut errors = Vec::new();
-    // Undo renames as one batch so swapped names work.
-    let moves: Vec<(PathBuf, PathBuf)> = steps
-        .iter()
-        .rev()
-        .filter_map(|s| match s {
-            UndoStep::MoveBack { now, was } => Some((now.clone(), was.clone())),
-            _ => None,
-        })
-        .collect();
-    let mut restores = Vec::new();
-    // A copy that replaced something: its path is about to be restored, so
-    // the copy itself is deleted outright (the original of it still exists,
-    // and a second trashed item with the same path would confuse the restore).
-    let replaced: std::collections::HashSet<&PathBuf> = steps
-        .iter()
-        .filter_map(|s| match s {
-            UndoStep::Restore(p) | UndoStep::FromBin { was: p, .. } => Some(p),
-            _ => None,
-        })
-        .collect();
-    for s in steps.iter().rev() {
-        match s {
-            UndoStep::Remove(p) if replaced.contains(p) => {
-                tick(self, fs::display_name(p));
-                if let Err(e) = self.guarded(Cmd::Remove(p), || remove_any(p)) {
-                    errors.push(format!("{}: {e}", p.display()));
+    /// Reverse an operation, last step first. It can be weeks old: only what
+    /// is still as the operation left it is touched, and nothing is put in
+    /// the place of something else. Returns how much was done, and what was
+    /// left alone.
+    fn undo(&mut self, u: &UndoEntry) -> (usize, Vec<(String, std::io::Error)>) {
+        use std::io::{Error, ErrorKind};
+        let tick = |w: &Self, p: &Path| {
+            w.update(|x| {
+                x.current = fs::display_name(p);
+                x.done_items += 1;
+            })
+        };
+        let changed = || Error::other(tr!("changed since then, so it was left alone"));
+        let taken = || Error::new(ErrorKind::AlreadyExists, tr!("something else has that name now"));
+        let mut done = 0;
+        let mut stayed: Vec<(String, Error)> = Vec::new();
+
+        // First find out what can be done at all.
+        self.update(|p| p.scanning = true);
+        let mut in_trash = find_in_trash(u);
+        // Places that stay as they are, already mentioned in `stayed`.
+        let mut held: HashSet<&Path> = HashSet::new();
+        // What can't come back to its place.
+        let mut lost: HashSet<&Path> = HashSet::new();
+        let mut go = vec![false; u.steps.len()];
+        for (k, s) in u.steps.iter().enumerate().rev() {
+            let r = match s {
+                UndoStep::Restore(p) => match in_trash.as_ref() {
+                    Ok(found) if found.contains_key(p) => Ok(true),
+                    Ok(_) => Err(Error::other(trf!("not in the {TRASH_NAME} any more"))),
+                    Err(e) => Err(Error::other(e.clone())),
+                },
+                UndoStep::FromBin { .. } => match u.untouched(k) {
+                    Err(e) if e.kind() == ErrorKind::NotFound => Err(Error::other(tr!("it is no longer in the bin"))),
+                    r => r,
+                },
+                _ => u.untouched(k),
+            };
+            match (s, r) {
+                (_, Ok(true)) => go[k] = true,
+                // Gone already, which is just as well.
+                (UndoStep::Remove(_), Err(e)) if e.kind() == ErrorKind::NotFound => {}
+                (UndoStep::Remove(p), r) => {
+                    held.insert(p);
+                    stayed.push((fs::display_name(p), r.err().unwrap_or_else(changed)));
                 }
-            }
-            UndoStep::Remove(p) => {
-                tick(self, fs::display_name(p));
-                if p.exists() {
-                    if let Err(e) = self.guarded(Cmd::Trash(p), || crate::recycle::one_or_kept(p).map(drop))
-                        // An empty folder needs no Recycle Bin.
-                        && std::fs::remove_dir(p).is_err()
-                    {
-                        errors.push(format!("{}: {e}", p.display()));
+                (_, r) => {
+                    let p = s.back_to().unwrap_or(Path::new(""));
+                    lost.insert(p);
+                    if let (UndoStep::MoveBack { now, .. }, Ok(_)) = (s, &r) {
+                        held.insert(now);
                     }
+                    stayed.push((fs::display_name(p), r.err().unwrap_or_else(changed)));
                 }
             }
-            UndoStep::Restore(p) => restores.push(p.clone()),
-            UndoStep::MoveBack { .. } | UndoStep::FromBin { .. } | UndoStep::RemoveEmptyDir(_) => {}
         }
-    }
-    if !moves.is_empty() {
-        // A move to another drive can't be a plain rename: fall back per item.
-        if rename_many(&moves).is_err() {
-            for (now, was) in &moves {
-                tick(self, fs::display_name(was));
-                // Something else took the old name meanwhile: keep it.
-                if was.symlink_metadata().is_ok() && !same_ignoring_case(now, was) {
-                    errors.push(trf!("{} already exists", was.display()));
+        self.update(|p| p.scanning = false);
+
+        // What replaced something goes only if that can come back.
+        for (k, s) in u.steps.iter().enumerate().rev() {
+            let UndoStep::Remove(p) = s else { continue };
+            if !go[k] {
+                continue;
+            }
+            tick(self, p);
+            if lost.contains(p.as_path()) {
+                held.insert(p);
+                continue;
+            }
+            if p.symlink_metadata().is_err() {
+                continue;
+            }
+            match self.guarded(Cmd::Trash(p), || crate::recycle::one_or_kept(p).map(drop)) {
+                Ok(()) => done += 1,
+                // An empty folder needs no Recycle Bin.
+                Err(_) if std::fs::remove_dir(p).is_ok() => done += 1,
+                Err(e) => {
+                    held.insert(p);
+                    stayed.push((fs::display_name(p), e));
+                }
+            }
+        }
+
+        // Names can have been swapped, so a place counts as free if what is
+        // there is about to leave. What can't leave keeps its place, too.
+        let mut moves: Vec<(PathBuf, PathBuf)> = u
+            .steps
+            .iter()
+            .zip(&go)
+            .rev()
+            .filter_map(|(s, go)| match s {
+                UndoStep::MoveBack { now, was } if *go => Some((now.clone(), was.clone())),
+                _ => None,
+            })
+            .collect();
+        loop {
+            let leaving: HashSet<PathBuf> = moves.iter().map(|m| m.0.clone()).collect();
+            let before = moves.len();
+            moves.retain(|(now, was)| {
+                let free = leaving.contains(was) || same_item(now, was) || is_free(was);
+                if !free {
+                    stayed.push((fs::display_name(was), taken()));
+                }
+                free
+            });
+            if moves.len() == before {
+                let swapped = moves.iter().any(|(now, was)| now != was && leaving.contains(was));
+                if swapped && rename_many(&moves).is_ok() {
+                    done += moves.len();
+                    moves.iter().for_each(|m| tick(self, &m.1));
+                    moves.clear();
+                }
+                break;
+            }
+        }
+        for (now, was) in &moves {
+            tick(self, was);
+            let r = if same_item(now, was) {
+                self.guarded(Cmd::Rename(now, was), || std::fs::rename(now, was))
+            } else if !is_free(was) {
+                Err(taken())
+            } else {
+                // The folder it was in may be gone by now.
+                if let Some(d) = was.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                self.move_one(now, was)
+            };
+            match r {
+                Ok(()) => done += 1,
+                Err(e) => stayed.push((fs::display_name(was), e)),
+            }
+        }
+
+        for (k, s) in u.steps.iter().enumerate().rev() {
+            let UndoStep::FromBin { now, was } = s else { continue };
+            if !go[k] || held.contains(was.as_path()) {
+                continue;
+            }
+            tick(self, was);
+            match if is_free(was) { crate::drivebin::take_out(now, was) } else { Err(taken()) } {
+                Ok(()) => done += 1,
+                Err(e) => stayed.push((fs::display_name(was), explain_in_use(now, e))),
+            }
+        }
+
+        if let Ok(found) = &mut in_trash {
+            let mut back = Vec::new();
+            for (k, s) in u.steps.iter().enumerate().rev() {
+                let UndoStep::Restore(p) = s else { continue };
+                if !go[k] || held.contains(p.as_path()) {
                     continue;
                 }
-                if let Err(e) = self.move_one(now, was) {
-                    errors.push(format!("{}: {e}", was.display()));
+                // Not twice, if the operation put it there twice.
+                let Some(item) = found.remove(p) else { continue };
+                tick(self, p);
+                if !is_free(p) {
+                    stayed.push((fs::display_name(p), taken()));
+                    continue;
+                }
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                back.push((p, item));
+            }
+            let r = restore(back.iter().map(|b| b.1.clone()).collect());
+            for (p, _) in back {
+                match &r {
+                    Err(e) if is_free(p) => stayed.push((fs::display_name(p), Error::other(e.clone()))),
+                    _ => done += 1,
                 }
             }
         }
-    }
-    for s in steps.iter().rev() {
-        if let UndoStep::FromBin { now, was } = s {
-            tick(self, fs::display_name(was));
-            if let Err(e) = crate::drivebin::take_out(now, was) {
-                errors.push(format!("{}: {}", fs::display_name(was), explain_in_use(now, e)));
+
+        for s in u.steps.iter().rev() {
+            if let UndoStep::RemoveEmptyDir(d) = s
+                && d.symlink_metadata().is_ok_and(|m| m.is_dir())
+            {
+                // Fails when there is something in it, as it should.
+                let _ = std::fs::remove_dir(d);
             }
         }
+        (done, stayed)
     }
-    if !restores.is_empty() {
-        if let Err(e) = restore_from_trash(&restores) {
-            errors.push(e);
-        }
-    }
-    for s in steps.iter().rev() {
-        if let UndoStep::RemoveEmptyDir(d) = s {
-            // Fails when there is something in it, as it should.
-            let _ = std::fs::remove_dir(d);
-        }
-    }
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
+
+/// Nothing is at `p`, not even a link that leads nowhere.
+fn is_free(p: &Path) -> bool {
+    p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Whether both names are of the same item, spelled in other letter case.
+fn same_item(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if !same_ignoring_case(a, b) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // On most Linux drives "a" and "A" are two files.
+        matches!((a.symlink_metadata(), b.symlink_metadata()), (Ok(x), Ok(y)) if (x.dev(), x.ino()) == (y.dev(), y.ino()) && (x.nlink() == 1 || x.is_dir()))
+    }
+    #[cfg(not(unix))]
+    true
 }
 
 /// Whether two paths name the same place, even when one is spelled
@@ -2221,37 +2341,39 @@ fn same_place(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Bring items back from the Recycle Bin / Trash by their original paths.
-fn restore_from_trash(paths: &[PathBuf]) -> Result<(), String> {
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+type Trashed = trash::TrashItem;
+#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+type Trashed = ();
+
+/// What the operation put in the Recycle Bin / Trash, by its old path. Not
+/// what was deleted from the same place at another time.
+fn find_in_trash(u: &UndoEntry) -> Result<HashMap<PathBuf, Trashed>, String> {
+    let paths: HashSet<&PathBuf> = u.steps.iter().filter_map(|s| match s { UndoStep::Restore(p) => Some(p), _ => None }).collect();
+    if paths.is_empty() {
+        return Ok(HashMap::new());
+    }
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
     {
-        let items = trash::os_limited::list().map_err(|e| e.to_string())?;
-        let mut chosen = Vec::new();
-        let mut missing = Vec::new();
-        for p in paths {
-            let best = items
-                .iter()
-                .filter(|i| same_place(&i.original_path(), p))
-                .max_by_key(|i| i.time_deleted);
-            match best {
-                Some(i) => chosen.push(i.clone()),
-                None => missing.push(p.display().to_string()),
-            }
-        }
-        if !chosen.is_empty() {
-            trash::os_limited::restore_all(chosen).map_err(|e| e.to_string())?;
-        }
-        if missing.is_empty() {
-            Ok(())
-        } else {
-            Err(trf!("not in the Recycle Bin any more: {}", missing.join(", ")))
-        }
+        // The bin has whole seconds, and rounds them as it likes.
+        let then = u.started - 2..=u.ended + 2;
+        let mut items = trash::os_limited::list().map_err(|e| e.to_string())?;
+        items.retain(|i| then.contains(&i.time_deleted));
+        items.sort_by_key(|i| std::cmp::Reverse(i.time_deleted));
+        Ok(paths.into_iter().filter_map(|p| Some((p.clone(), items.iter().find(|i| same_place(&i.original_path(), p))?.clone()))).collect())
     }
     #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
-    {
-        let _ = paths;
-        Err(tr!("restoring from the trash is not supported here").into())
+    Err(tr!("restoring from the trash is not supported here").into())
+}
+
+/// Bring these back to where they were. Their places are free.
+fn restore(items: Vec<Trashed>) -> Result<(), String> {
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    if !items.is_empty() {
+        return trash::os_limited::restore_all(items).map_err(|e| e.to_string());
     }
+    let _ = items;
+    Ok(())
 }
 
 fn same_ignoring_case(a: &Path, b: &Path) -> bool {
@@ -2861,6 +2983,134 @@ mod tests {
         assert!(r.is_error, "{}", r.message);
         assert_eq!((read("a.pdf"), read("Docs/a (2).pdf")), ("newer".into(), "a.pdf".into()));
         assert!(dir.join("b.jpg").exists() && !dir.join("Pics").exists(), "folders made for it are gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// As it comes back from the settings folder after a restart.
+    fn restarted(r: OpResult) -> UndoEntry {
+        assert!(!r.is_error, "{}", r.message);
+        serde_json::from_slice(&serde_json::to_vec(&r.undo.unwrap()).unwrap()).unwrap()
+    }
+
+    fn fresh(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        dir
+    }
+
+    /// Like a file that was saved long after the operation.
+    fn edit(p: &Path, text: &str) {
+        std::fs::write(p, text).unwrap();
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+    }
+
+    fn read(p: PathBuf) -> String {
+        std::fs::read_to_string(p).unwrap()
+    }
+
+    #[test]
+    fn a_late_undo_leaves_newer_copies_alone() {
+        let dir = fresh("late-copy");
+        for n in ["same.txt", "edited.txt"] {
+            std::fs::write(dir.join("a").join(n), "one").unwrap();
+        }
+        std::fs::create_dir(dir.join("a/folder")).unwrap();
+        std::fs::write(dir.join("a/folder/x"), "x").unwrap();
+        let u = restarted(run(Op::Copy { sources: ["same.txt", "edited.txt", "folder"].map(|n| dir.join("a").join(n)).to_vec(), dest_dir: dir.join("b") }));
+        edit(&dir.join("b/edited.txt"), "two");
+        std::fs::write(dir.join("b/folder/new"), "mine").unwrap();
+        let r = run(Op::Undo(u));
+        assert!(r.is_error && r.message.contains("changed since") && r.message.contains("partly"), "{}", r.message);
+        assert!(!dir.join("b/same.txt").exists());
+        assert_eq!(read(dir.join("b/edited.txt")), "two");
+        assert_eq!(read(dir.join("b/folder/new")), "mine");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_late_undo_never_writes_over_a_file() {
+        let dir = fresh("late-move");
+        for n in ["x.txt", "y.txt"] {
+            std::fs::write(dir.join("a").join(n), n).unwrap();
+        }
+        let u = restarted(run(Op::Move { sources: vec![dir.join("a/x.txt"), dir.join("a/y.txt")], dest_dir: dir.join("b") }));
+        // One was edited since, which is no reason to keep it where it is;
+        // the place of the other is taken.
+        edit(&dir.join("b/x.txt"), "x, longer");
+        std::fs::write(dir.join("a/y.txt"), "newer").unwrap();
+        let r = run(Op::Undo(u));
+        assert!(r.is_error && r.message.contains("has that name now"), "{}", r.message);
+        assert_eq!(read(dir.join("a/x.txt")), "x, longer");
+        assert_eq!(read(dir.join("a/y.txt")), "newer");
+        assert_eq!(read(dir.join("b/y.txt")), "y.txt");
+
+        // The folder it was in is gone, too.
+        std::fs::create_dir(dir.join("gone")).unwrap();
+        std::fs::write(dir.join("gone/z"), "z").unwrap();
+        let u = restarted(run(Op::Move { sources: vec![dir.join("gone/z")], dest_dir: dir.join("b") }));
+        std::fs::remove_dir(dir.join("gone")).unwrap();
+        let r = run(Op::Undo(u));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(read(dir.join("gone/z")), "z");
+
+        // Swapped names, and then one of them is needed elsewhere.
+        for n in ["1", "2"] {
+            std::fs::write(dir.join("b").join(n), n).unwrap();
+        }
+        let p = |n: &str| dir.join("b").join(n);
+        let u = restarted(run(Op::RenameMany { pairs: vec![(p("1"), p("2")), (p("2"), p("3"))] }));
+        std::fs::write(p("1"), "new one").unwrap();
+        let r = run(Op::Undo(u));
+        assert!(r.is_error && r.message.contains("nothing was undone"), "{}", r.message);
+        assert_eq!([read(p("1")), read(p("2")), read(p("3"))], ["new one", "1", "2"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a copy replaced is no longer in the bin: then the copy is all
+    /// there is, and stays.
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    #[test]
+    fn a_late_undo_only_trades_for_what_is_still_there() {
+        let dir = fresh("late-bin");
+        let p = dir.join("b/p.txt");
+        std::fs::write(&p, "old").unwrap();
+        let mut u = restarted(run(Op::Trash { paths: vec![p.clone()] }));
+        std::fs::write(&p, "copy").unwrap();
+        u = UndoEntry::new(u.label, vec![UndoStep::Restore(p.clone()), UndoStep::Remove(p.clone())], u.started, false);
+        // Deleted from the same place, but at another time.
+        let (from, to) = (u.started, u.ended);
+        (u.started, u.ended) = (from - 100, from - 50);
+        let r = run(Op::Undo(u.clone()));
+        assert!(r.is_error && r.message.contains("not in the"), "{}", r.message);
+        assert_eq!(read(p.clone()), "copy");
+        (u.started, u.ended) = (from, to);
+        let r = run(Op::Undo(u));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(read(p), "old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_taken_name_is_never_written_over() {
+        let dir = fresh("taken");
+        std::fs::write(dir.join("a/f"), "f").unwrap();
+        std::fs::write(dir.join("b/f"), "other").unwrap();
+        let e = fs::rename_new(&dir.join("a/f"), &dir.join("b/f")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(read(dir.join("b/f")), "other");
+        fs::rename_new(&dir.join("a/f"), &dir.join("b/g")).unwrap();
+        // Only the letter case: on most Linux drives that is another file.
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::write(dir.join("b/G"), "big").unwrap();
+            let r = run(Op::Rename { from: dir.join("b/g"), to: dir.join("b/G") });
+            assert!(r.is_error, "{}", r.message);
+            assert_eq!(read(dir.join("b/G")), "big");
+        }
+        #[cfg(windows)]
+        fs::rename_new(&dir.join("b/g"), &dir.join("b/G")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

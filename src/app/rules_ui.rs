@@ -63,18 +63,55 @@ impl App {
             self.auto_note = Some((message, std::time::Instant::now()));
         }
         if let Some(u) = undo {
-            self.auto_undo.push(u);
-            if self.auto_undo.len() > 100 {
-                self.auto_undo.remove(0);
-            }
+            crate::undo::push(&mut self.auto_undo, u);
         }
     }
 
     pub(super) fn undo_auto_sort(&mut self) {
         self.auto_note = None;
-        match self.auto_undo.pop() {
-            Some(u) => self.start_undo(u),
-            None => self.status = Some((tr!("No automatic sorting to undo").to_owned(), false)),
+        if !self.undo_last(true) {
+            self.status = Some((tr!("No automatic sorting to undo").to_owned(), false));
+        }
+    }
+
+    /// What earlier runs left to undo goes below what this one did. `wait`
+    /// for it, or see whether it is there.
+    pub(super) fn undo_from_before(&mut self, wait: bool) {
+        if let Some(t) = self.undo_before.take_if(|t| wait || t.is_finished()) {
+            let (auto, own): (Vec<_>, Vec<_>) = t.join().unwrap_or_default().into_iter().partition(|u| u.auto);
+            self.auto_undo.splice(0..0, auto);
+            self.undo_stack.splice(0..0, own);
+        }
+    }
+
+    /// Undo the last operation (or sorting by the rules by themselves). One
+    /// from before the last start is asked about, as nobody may remember it.
+    /// False when there is nothing.
+    pub(super) fn undo_last(&mut self, auto: bool) -> bool {
+        self.undo_from_before(true);
+        let list = if auto { &mut self.auto_undo } else { &mut self.undo_stack };
+        while let Some(mut u) = list.pop() {
+            if u.old {
+                self.dialog = Some(super::Dialog::Undo(Box::new(u.clone())));
+                list.push(u);
+                return true;
+            }
+            if crate::undo::take(&mut u) {
+                self.start_undo(u);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The user said yes to this one.
+    pub(super) fn undo_this(&mut self, u: &UndoEntry) {
+        let list = if u.auto { &mut self.auto_undo } else { &mut self.undo_stack };
+        let Some(mut u) = list.iter().rposition(|x| x.same_as(u)).map(|k| list.remove(k)) else { return };
+        if crate::undo::take(&mut u) {
+            self.start_undo(u);
+        } else {
+            self.status = Some((tr!("Another CircleBack window has already undone this").to_owned(), false));
         }
     }
 

@@ -727,6 +727,8 @@ enum Dialog {
     Bin,
     /// What the folder rules are about to do.
     SortByRules(Box<rules_ui::SortDlg>),
+    /// Undo something from before the last start?
+    Undo(Box<crate::ops::UndoEntry>),
 }
 
 /// The Properties dialog (Linux; Windows opens the Explorer one).
@@ -1276,6 +1278,8 @@ pub struct App {
     global_bar: Option<GlobalBar>,
     /// File operations that can be undone, newest last.
     undo_stack: Vec<crate::ops::UndoEntry>,
+    /// What earlier runs left to undo, while it is being read.
+    undo_before: Option<std::thread::JoinHandle<Vec<crate::ops::UndoEntry>>>,
     /// Dolphin-style: arrows move a cursor, Space selects.
     selection_mode: bool,
     /// Set just before drawing the cursor row in selection mode.
@@ -1829,6 +1833,10 @@ impl App {
             palette: None,
             global_bar: None,
             undo_stack: Vec::new(),
+            undo_before: eframe::storage_dir(nearby_ui::APP_ID).and_then(|d| {
+                crate::undo::keep_in(d.join("undo"));
+                std::thread::Builder::new().name("undo-load".into()).spawn(crate::undo::load).ok()
+            }),
             selection_mode: false,
             cursor_outline: false,
             conflict_all: false,
@@ -3256,9 +3264,10 @@ impl App {
                 self.global_search = false;
                 self.focus_search = true;
             }
-            Action::Undo => match self.undo_stack.pop() {
-                Some(u) => self.start_undo(u),
-                None => self.status = Some((tr!("Nothing to undo").to_owned(), false)),
+            Action::Undo => {
+                if !self.undo_last(false) {
+                    self.status = Some((tr!("Nothing to undo").to_owned(), false));
+                }
             },
             Action::SortByRules => self.sort_by_rules(),
             Action::UndoAutoSort => self.undo_auto_sort(),
@@ -10862,6 +10871,7 @@ impl App {
         let mut view_renamed: Option<(usize, String)> = None;
         let mut act: Option<Action> = None;
         let mut extract_go: Option<(Vec<Op>, Option<PathBuf>)> = None;
+        let mut undo_go: Option<crate::ops::UndoEntry> = None;
         egui::Modal::new(Id::unique("dialog"))
             .frame(egui::Frame::window(&ctx.global_style()).fill(self.pal.chrome).inner_margin(egui::Margin::symmetric(theme::SP_XL as i8, theme::SP_L as i8)))
             .show(ctx, |ui| {
@@ -11087,6 +11097,32 @@ impl App {
                 Dialog::Extract(d) => {
                     extract_go = extract_ui::extract_ui(ui, d, &mut close);
                 }
+                Dialog::Undo(u) => {
+                    ui.heading(tr!("Undo this?"));
+                    ui.add_space(theme::SP_S);
+                    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(u.ended.max(0) as u64);
+                    ui.label(format!("{}, {}", u.label, fs::format_time(Some(at))));
+                    ui.add_space(theme::SP_XS);
+                    let about = u.about();
+                    for p in about.iter().take(6) {
+                        ui.label(RichText::new(p.display().to_string()).color(ui.visuals().weak_text_color()));
+                    }
+                    if about.len() > 6 {
+                        ui.label(trf!("…and {} more", about.len() - 6));
+                    }
+                    ui.add_space(theme::SP_XS);
+                    ui.label(tr!("Files that have changed since then are left alone."));
+                    ui.add_space(theme::SP_S);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary_button(ui, tr!("Undo"))).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                            close = true;
+                            undo_go = Some((**u).clone());
+                        }
+                        if ui.button(tr!("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            close = true;
+                        }
+                    });
+                }
                 Dialog::ConfirmDelete { paths, no_trash } => {
                     ui.heading(tr!("Delete permanently?"));
                     ui.add_space(theme::SP_S);
@@ -11135,6 +11171,9 @@ impl App {
         }
         if let Some(a) = act {
             self.actions.push(a);
+        }
+        if let Some(u) = undo_go {
+            self.undo_this(&u);
         }
         if let Some((ops, show)) = extract_go {
             for op in ops {
@@ -12516,6 +12555,7 @@ impl eframe::App for App {
         self.col_zones.clear();
         self.spring_zones.clear();
         self.loader.poll();
+        self.undo_from_before(false);
         self.poll_rules();
         let ended = self.ops.poll();
         self.note_new_jobs(ended.iter().map(|e| e.0).max());
@@ -12538,10 +12578,7 @@ impl eframe::App for App {
             self.refresh_results(r.undo.as_ref());
             self.cleanup_ops_done(id, &r.no_trash);
             if let Some(u) = r.undo {
-                self.undo_stack.push(u);
-                if self.undo_stack.len() > 100 {
-                    self.undo_stack.remove(0);
-                }
+                crate::undo::push(&mut self.undo_stack, u);
             }
             if !r.no_trash.is_empty() {
                 self.ask_delete.extend(r.no_trash);

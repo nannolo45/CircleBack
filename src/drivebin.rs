@@ -635,7 +635,7 @@ pub fn take_out(stored: &Path, to: &Path) -> io::Result<()> {
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::rename(stored, to)?;
+    fs::rename_new(stored, to)?;
     tidy_after(stored);
     changed();
     Ok(())

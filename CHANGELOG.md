@@ -6,6 +6,13 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.80
+- Ctrl+Z still works after a restart: CircleBack now remembers the last 100 file operations for 30 days. Before it undoes one from an earlier start, it shows what that was and asks
+- Undo leaves alone what has changed since: a copy you edited stays, and nothing is put in the place of another file. CircleBack says what it left
+- Undo of a copy that replaced a file keeps the copy if the old file is no longer in the Recycle Bin
+- If a drive isn't connected, undo waits until it is, instead of giving up
+- Fixed on Linux: renaming a file to the same name in other letter case could replace another file
+
 ## 0.17.79
 - Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
 - When columns get narrow this way, dates and sizes make room so that names stay readable

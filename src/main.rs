@@ -59,6 +59,7 @@ mod single;
 mod taskbar;
 mod terminal;
 mod theme;
+mod undo;
 mod update;
 #[cfg(target_os = "linux")]
 mod wl_drag;
