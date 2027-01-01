@@ -6,6 +6,9 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.87
+- Merging folders works as it did before 0.17.86 again: files with the same name, size and date are left alone without asking, and the message at the end counts them. You are asked only about files that differ
+
 ## 0.17.86
 - Merging folders now asks about every file that is in both, also when the two look identical. Before, those were skipped without a word
 - The question says when two files look identical (same size and date), and one answer can cover all of them. It never counts for files that differ, so nothing different is replaced or skipped by it

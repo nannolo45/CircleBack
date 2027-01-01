@@ -817,7 +817,7 @@ their turn. On a hard disk, two big copies at once are slower than one after the
 
 When a name already exists, the job stops and asks in a box over the whole window,
 showing both items with their sizes and dates (the newer one is marked, and items
-with the same size and date are pointed out as looking identical):
+with the same size and date are pointed out as probably the same file):
 
 | Key | Choice |
 |---|---|
@@ -825,8 +825,8 @@ with the same size and date are pointed out as looking identical):
 | R | **Replace** (once the new item is all there, the existing one goes to the Recycle Bin, so Ctrl+Z brings it back; on drives without one it goes to the CircleBack bin; if that isn't possible, it is deleted) |
 | K | **Keep both** (the new one becomes "name - Copy") |
 | S | **Skip** |
-| A | Tick **Do the same for every other…**: all clashes in this job, or, if the two files look identical, all others that do |
-| Shift+M / Shift+R / Shift+K / Shift+S | The choice, with that box ticked |
+| A | Tick **Apply to all**, for every other clash in this job |
+| Shift+M / Shift+R / Shift+K / Shift+S | The choice, for all clashes at once |
 | Esc | Cancel the job |
 
 **Later** hides the question and lets you keep working; the job waits, and
@@ -834,11 +834,10 @@ with the same size and date are pointed out as looking identical):
 always keeps both.
 
 **Merging folders:** Merge puts what the new folder holds into the existing one, in all its
-subfolders too. Files that are only in the existing folder stay. For every file that is in both you
-get the same question as above, also when the two look identical (same size and date). One answer can
-cover all identical files; it never counts for files that differ. Skipped files stay where they were
-in a move, and the message at the end counts the identical ones. An answer for all files doesn't
-count for whole folders. Ctrl+Z takes the merge back.
+subfolders too. Files that are only in the existing folder stay. Files there with the same name,
+size and date are left alone without asking, and the message at the end counts them; in a move, the
+ones you were moving stay where they were. For files that differ you get the same question as
+above. An answer for all files doesn't count for whole folders. Ctrl+Z takes the merge back.
 Replace swaps the whole folder instead.
 
 While jobs run, the taskbar button (Windows) shows their progress; it turns yellow

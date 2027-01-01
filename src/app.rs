@@ -7844,6 +7844,8 @@ impl App {
         let newer = |a: Option<std::time::SystemTime>, b: Option<std::time::SystemTime>| {
             matches!((a, b), (Some(a), Some(b)) if a.duration_since(b).is_ok_and(|d| d.as_secs() >= 2))
         };
+        let same_time = !newer(c.src_modified, c.dst_modified) && !newer(c.dst_modified, c.src_modified);
+        let same = !c.dir && c.src_size == c.dst_size && same_time;
         let mut act = None;
         let mut later = false;
         egui::Modal::new(Id::unique("conflict"))
@@ -7878,10 +7880,10 @@ impl App {
                         ui.end_row();
                     }
                 });
-                if c.same {
-                    ui.label(RichText::new(tr!("These two look identical: same size and date.")).size(theme::TEXT_M).strong().color(pal.text));
+                if same {
+                    ui.label(RichText::new(tr!("Same size and date: probably the same file.")).size(theme::TEXT_S).color(pal.muted));
                 } else if c.merge {
-                    ui.label(RichText::new(tr!("Merge adds what is missing and asks about files that are in both. Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
+                    ui.label(RichText::new(tr!("Merge adds what is missing and asks about files that are different. Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
                 } else if c.dir {
                     ui.label(RichText::new(tr!("Replace swaps the whole folder.")).size(theme::TEXT_S).color(pal.muted));
                 }
@@ -7892,10 +7894,10 @@ impl App {
                     ui.spacing_mut().interact_size.y = 28.0;
                     let all = self.conflict_all;
                     use crate::ops::Choice;
-                    if c.merge && ui.add(primary_button(ui, tr!("Merge  M"))).clicked() {
+                    if c.merge && ui.add(primary_button(ui, tr!("Merge  M"))).on_hover_text(tr!("Files with the same size and date are left as they are")).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::Merge, all));
                     }
-                    let replace = if c.merge || c.same { ui.button(tr!("Replace  R")) } else { ui.add(primary_button(ui, tr!("Replace  R"))) };
+                    let replace = if c.merge { ui.button(tr!("Replace  R")) } else { ui.add(primary_button(ui, tr!("Replace  R"))) };
                     if replace.on_hover_text(if cfg!(windows) {
                         tr!("The existing item goes to the Recycle Bin. Where there is none, as on network drives, it is deleted.").to_owned()
                     } else {
@@ -7906,18 +7908,12 @@ impl App {
                     if ui.button(tr!("Keep both  K")).on_hover_text(tr!("The new one gets \u{201c}- Copy\u{201d} in its name")).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::KeepBoth, all));
                     }
-                    let skip = if c.same { ui.add(primary_button(ui, tr!("Skip  S"))) } else { ui.button(tr!("Skip  S")) };
-                    if skip.clicked() {
+                    if ui.button(tr!("Skip  S")).clicked() {
                         act = Some(Action::AnswerConflict(id, Choice::Skip, all));
                     }
                 });
                 ui.add_space(theme::SP_XS);
-                let all = if c.same {
-                    tr!("Do the same for every other file that looks identical  (A, or Shift+key)")
-                } else {
-                    tr!("Do the same for every other clash in this job  (A, or Shift+key)")
-                };
-                ui.checkbox(&mut self.conflict_all, RichText::new(all).size(theme::TEXT_S));
+                ui.checkbox(&mut self.conflict_all, RichText::new(tr!("Do the same for every other clash in this job  (A, or Shift+key)")).size(theme::TEXT_S));
                 ui.add_space(theme::SP_S);
                 ui.separator();
                 ui.horizontal(|ui| {

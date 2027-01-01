@@ -1553,22 +1553,26 @@ newer
 	de=neuer
 	ru=новее
 	it=più recente
-These two look identical: same size and date.
-	de=Diese beiden sehen identisch aus: gleiche Größe, gleiches Datum.
-	ru=Эти файлы выглядят одинаковыми: размер и дата совпадают.
-	it=Questi due sembrano identici: stessa dimensione e data.
+Same size and date: probably the same file.
+	de=Gleiche Größe und gleiches Datum: vermutlich dieselbe Datei.
+	ru=Размер и дата совпадают: вероятно, это тот же файл.
+	it=Stessa dimensione e data: probabilmente è lo stesso file.
 Replace swaps the whole folder.
 	de=Ersetzen tauscht den ganzen Ordner aus.
 	ru=«Заменить» заменит папку целиком.
 	it=Sostituisci cambia l'intera cartella.
-Merge adds what is missing and asks about files that are in both. Replace swaps the whole folder.
-	de=Zusammenführen ergänzt, was fehlt, und fragt bei Dateien nach, die es in beiden gibt. Ersetzen tauscht den ganzen Ordner aus.
-	ru=«Объединить» добавит недостающее и спросит о файлах, которые есть в обеих. «Заменить» заменит папку целиком.
-	it=Unisci aggiunge ciò che manca e chiede cosa fare con i file presenti in entrambe. Sostituisci cambia l'intera cartella.
+Merge adds what is missing and asks about files that are different. Replace swaps the whole folder.
+	de=Zusammenführen ergänzt, was fehlt, und fragt bei unterschiedlichen Dateien nach. Ersetzen tauscht den ganzen Ordner aus.
+	ru=«Объединить» добавит недостающее и спросит о различающихся файлах. «Заменить» заменит папку целиком.
+	it=Unisci aggiunge ciò che manca e chiede cosa fare con i file diversi. Sostituisci cambia l'intera cartella.
 Merge  M
 	de=Zusammenführen  M
 	ru=Объединить  M
 	it=Unisci  M
+Files with the same size and date are left as they are
+	de=Dateien mit gleicher Größe und gleichem Datum bleiben, wie sie sind
+	ru=Файлы с тем же размером и датой останутся как есть
+	it=I file con la stessa dimensione e data restano come sono
 {summary}: done. {} stayed where they were: files with the same size and date are already there
 	de={summary}: fertig. {} am alten Ort geblieben: Dateien mit gleicher Größe und gleichem Datum sind schon dort
 	ru={summary}: готово. Осталось на прежнем месте: {}. Файлы с тем же размером и датой там уже есть
@@ -1641,10 +1645,6 @@ Skip  S
 	de=Überspringen  S
 	ru=Пропустить  S
 	it=Salta  S
-Do the same for every other file that looks identical  (A, or Shift+key)
-	de=Bei allen weiteren Dateien, die identisch aussehen, genauso  (A oder Umschalt+Taste)
-	ru=Так же для остальных файлов, которые выглядят одинаковыми  (A или Shift+клавиша)
-	it=Fai lo stesso per tutti gli altri file che sembrano identici  (A, o Maiusc+tasto)
 Do the same for every other clash in this job  (A, or Shift+key)
 	de=Bei allen weiteren Konflikten dieses Vorgangs genauso  (A oder Umschalt+Taste)
 	ru=Так же для остальных совпадений в этой операции  (A или Shift+клавиша)
