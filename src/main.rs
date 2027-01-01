@@ -20,6 +20,7 @@ mod copy;
 mod crash;
 mod default_fm;
 mod elevate;
+mod mft;
 mod filter;
 mod fs;
 mod gap;
@@ -61,6 +62,7 @@ mod taskbar;
 mod terminal;
 mod theme;
 mod update;
+mod usage;
 #[cfg(target_os = "linux")]
 mod wl_drag;
 #[cfg(target_os = "linux")]

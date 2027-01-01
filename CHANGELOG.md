@@ -6,11 +6,17 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
-## 0.17.81
+## 0.17.82
 - New in the split view, Compare (F3): it marks what one of the two folders is missing and what is newer on one side, subfolders included. Good for checking whether a backup has everything
 - One click copies what is missing to the other side, without replacing anything. Newer files are copied separately, and CircleBack asks before it replaces the older ones. Ctrl+Z undoes both
 - While comparing, opening a folder opens the same one on the other side, and you can list only the differences
 - Two folders can also be selected, right-clicked and compared from any view
+
+## 0.17.81
+- New Drive map in the sidebar (Ctrl+6): a map of what fills a drive, with a list next to it. Click a folder to look into it, or right-click a drive and choose Show what fills it…
+- Folders show their size in the lists once their drive was scanned, and sorting by size works for folders too. A ~ in front means something in the folder was added or removed since the scan
+- What grew shows which folders got bigger since an earlier scan
+- On Windows drives the scan can read the whole drive at once as administrator, which takes a fraction of the time. If you say no, or on network drives, folders are read one by one
 
 ## 0.17.80
 - New check when you move files to another drive: every copy is read back and compared before the original is deleted. If one differs or can't be read, the original stays. Moves take longer this way; you can turn it off in Settings > General > Moving files

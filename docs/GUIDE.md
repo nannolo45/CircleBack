@@ -261,6 +261,33 @@ cards, and typing filters them. Drop files on a card to put them on that drive. 
 layout buttons (Ctrl+1, 2, 3) show the drives as a plain list instead; **Ctrl+4**
 brings the cards back.
 
+### Drive map
+
+**Drive map** in the sidebar (or **Ctrl+6**) shows what fills a drive. Choose the drive,
+press **Scan**, and every folder and large file gets a box as big as the space it takes.
+To start from a drive or a folder, right-click it and choose **Show what fills it…**
+
+![The Drive map](img/36-drive-map.png)
+
+- Click a folder to look into it. **Backspace** or the path above the map lead back out.
+- The list next to the map shows the same, the biggest first, and can be filtered and sorted.
+- Right-click a box or a line to open the folder, or to show the item in its folder.
+  **Delete** moves what is selected in the list to the Recycle Bin; Ctrl+Z brings it back.
+- **Not seen** is space that is taken, but not by anything the scan could see: folders that
+  are closed to you, or what the system keeps for itself.
+
+**Folder sizes.** Once a drive was scanned, its folders show their size in all folder lists,
+and sorting by size puts the biggest folder first. The sizes are those of the last scan: a
+**~** in front means that something in the folder was added or removed since.
+
+**What grew** compares the last scan with an earlier one and lists the folders that got
+bigger. Pick another date to look further back: CircleBack keeps up to 12 scans of each drive.
+
+On Windows, **Fast scan as administrator** reads the list that Windows itself keeps of all files
+on an NTFS drive. That takes a fraction of the time and sees every folder. Windows asks for your
+permission first, and CircleBack only reads. Without it, and on network drives, memory
+cards and Linux, the folders are read one by one. Nothing is scanned by itself.
+
 ### Clean up
 
 **Clean up** in the sidebar (or **Ctrl+5**) finds what takes up space for nothing. Tick
@@ -548,7 +575,7 @@ Right-click a folder and choose **Open in other pane** to send it across.
 
 ### Compare two folders
 
-![Two folders compared](img/36-compare.png)
+![Two folders compared](img/37-compare.png)
 
 Open one folder in each pane and press **F3**, or click **Compare** below the panes. Or
 select two folders anywhere, right-click and choose **Compare these two folders**.
@@ -1096,6 +1123,7 @@ and maximize buttons on the left or the right.
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Drives: all drives and their free space | Ctrl+4 |
 | Clean up: duplicates, large files and more | Ctrl+5 |
+| Drive map: what fills a drive, and which folders grew | Ctrl+6 |
 | Wider / narrower column | Ctrl+Shift+Right / Ctrl+Shift+Left |
 | Fit column / all columns to content | Ctrl+Shift+W / Ctrl+Shift+A |
 | Bigger / smaller pictures (thumbnails, row height) | Ctrl+Plus / Ctrl+Minus, Ctrl+mouse wheel |

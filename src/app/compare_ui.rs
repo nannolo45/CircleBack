@@ -481,7 +481,7 @@ impl App {
 
     /// For the panel with the operations, while the bar can't be seen.
     pub(super) fn compare_work(&self) -> Option<cleanup_ui::Work> {
-        let s = self.compare.as_ref().filter(|_| self.cleanup.open)?.scan.as_ref()?;
+        let s = self.compare.as_ref().filter(|_| self.cleanup.open || self.usage.open)?.scan.as_ref()?;
         let (info, part) = Self::compare_progress(s);
         Some(cleanup_ui::Work { title: tr!("Comparing two folders").to_owned(), part, info, current: String::new(), stop: Some(Action::CompareStop) })
     }
