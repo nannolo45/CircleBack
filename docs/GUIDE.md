@@ -663,6 +663,9 @@ drives, and one after the other on hard disks, USB sticks and memory cards, whic
 slower otherwise. On Fedora's usual disk format (Btrfs), copies within the same drive are
 nearly instant, because both copies share their space until one of them changes.
 
+- **From a hard disk,** files are read in the order they lie on it, so its head moves less.
+- **Large files (Windows):** between NVMe SSDs, one file of 64 MB or more is copied by several threads
+  at once, and from a hard disk to an SSD the next part is read while the current one is written.
 - Copies keep their dates, attributes and permissions. The mark that Windows puts on
   downloaded files stays too, so Windows still warns about a copied program.
 - **Links:** on Linux a link is copied as a link. On Windows, what it points to is

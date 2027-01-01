@@ -750,10 +750,10 @@ impl Report<'_> {
     }
 
     /// Copy `f`, counting it in the progress; `stop` ends it early.
-    fn copy_file(&self, f: &copy::File, stop: &AtomicBool) -> std::io::Result<()> {
+    fn copy_file(&self, route: &copy::Route, huge: usize, f: &copy::File, stop: &AtomicBool) -> std::io::Result<()> {
         self.update(|p| p.current = fs::display_name(&f.src));
         let sent = std::cell::Cell::new(0u64);
-        let r = copy::copy_file(&f.src, &f.dst, &|n| {
+        let r = copy::copy_on(route, huge, f, &|n| {
             self.checkpoint()?;
             if stop.load(Ordering::Relaxed) {
                 return Err(std::io::Error::other("stopped"));
@@ -1930,17 +1930,19 @@ impl<'a> Worker<'a> {
                 None => todo.push(i),
             }
         }
-        let threads = match todo.len() {
-            0 | 1 => todo.len(),
-            n => copy::threads(parts.iter().map(|p| p.item.src.as_path()), dest_dir).min(n),
-        };
+        let route = copy::route(parts.iter().map(|p| p.item.src.as_path()), dest_dir);
+        let threads = route.threads.min(todo.len());
+        let huge = todo.iter().filter(|&&i| all[i].1.size >= copy::HUGE).count();
+        if route.in_order() && todo.len() > 1 {
+            copy::by_position(&mut todo, |i| all[i].1.src.as_path());
+        }
         let full = AtomicBool::new(false);
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<(usize, std::io::Result<()>)>> = Mutex::new(Vec::with_capacity(todo.len()));
         let work = || {
             while !full.load(Ordering::Relaxed) && report.checkpoint().is_ok() {
                 let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
-                let r = report.copy_file(all[i].1, &full);
+                let r = report.copy_file(&route, huge, all[i].1, &full);
                 if let Err(e) = &r {
                     if e.kind() == std::io::ErrorKind::StorageFull {
                         full.store(true, Ordering::Relaxed);
@@ -1993,7 +1995,11 @@ impl<'a> Worker<'a> {
         if check {
             let sizes: u64 = all.iter().zip(&done).filter(|((part, _), _)| !complete[*part]).map(|((_, f), _)| f.size).sum();
             self.update(|p| p.done_bytes += sizes);
-            let pairs: Vec<(usize, &copy::File)> = all.iter().filter(|(part, _)| complete[*part]).copied().collect();
+            // In the order they were copied, which is how they lie on the disk.
+            let mut in_turn = todo.clone();
+            let copied: std::collections::HashSet<usize> = todo.iter().copied().collect();
+            in_turn.extend((0..all.len()).filter(|i| !copied.contains(i)));
+            let pairs: Vec<(usize, &copy::File)> = in_turn.iter().map(|&i| all[i]).filter(|(part, _)| complete[*part]).collect();
             for (part, f, e) in self.compare(&pairs, threads, dest_dir, &mut complete) {
                 troubles.push((part, f.src.clone(), e));
             }
@@ -3037,7 +3043,7 @@ mod tests {
             }
             times.remove(0); // reads the files into memory
             times.sort_by(f64::total_cmp);
-            let threads = copy::threads(std::iter::once(src.as_path()), &to);
+            let threads = copy::route(std::iter::once(src.as_path()), &to).threads;
             println!("{name}: {:.2} s ({:.2} to {:.2}), {threads} at a time at most", times[1], times[0], times[2]);
             std::fs::remove_dir_all(&src).unwrap();
         }

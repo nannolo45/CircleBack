@@ -177,14 +177,50 @@ fn threads_for(disk: Disk, cores: usize) -> usize {
     }
 }
 
-/// How many files to copy at once from `sources` to `dest`: what the slowest
-/// disk involved takes.
-pub fn threads<'a>(sources: impl Iterator<Item = &'a Path>, dest: &Path) -> usize {
+/// What the disks of a job take.
+#[derive(Clone, Copy, Debug)]
+pub struct Route {
+    /// How many files to copy at once: what the slowest disk involved takes.
+    pub threads: usize,
+    /// Of the disks that are read, the slowest kind.
+    from: Disk,
+    /// Only Windows copies large files in a way of its own.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    to: Disk,
+}
+
+/// Large enough for several threads to share.
+pub const HUGE: u64 = 64 << 20;
+
+impl Route {
+    /// Reading files in the order they lie on the disk saves time there.
+    pub fn in_order(&self) -> bool {
+        self.from == Disk::OneByOne
+    }
+
+    /// How to copy a file of `size`, when `huge` of the job's files are
+    /// [`HUGE`].
+    #[cfg(any(windows, test))]
+    fn how(&self, size: u64, huge: usize) -> crate::blocks::How {
+        use crate::blocks::How;
+        let fast = |d| matches!(d, Disk::Ssd | Disk::Nvme);
+        // Files are copied side by side too; together they get this many.
+        let ways = 8 / huge.clamp(1, self.threads.max(1));
+        match (self.from, self.to) {
+            (Disk::Nvme, Disk::Nvme) if size >= HUGE && ways >= 2 => How::Pieces(ways),
+            (Disk::OneByOne, to) if fast(to) && size >= 8 << 20 => How::Ahead,
+            _ => How::System,
+        }
+    }
+}
+
+/// The disks between `sources` and `dest`.
+pub fn route<'a>(sources: impl Iterator<Item = &'a Path>, dest: &Path) -> Route {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let mut folders: Vec<&Path> = sources.filter_map(|s| s.parent()).collect();
     folders.sort();
     folders.dedup();
-    imp::threads(&folders, dest, cores)
+    imp::route(&folders, dest, cores)
 }
 
 /// Copy one file to a name that doesn't exist yet, with its dates, its
@@ -193,6 +229,41 @@ pub fn threads<'a>(sources: impl Iterator<Item = &'a Path>, dest: &Path) -> usiz
 /// copy that fails leaves nothing behind.
 pub fn copy_file(src: &Path, dst: &Path, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<()> {
     imp::copy_file(src, dst, tick)
+}
+
+/// The same, in the way that suits these disks. `huge`: see [`Route::how`].
+pub fn copy_on(route: &Route, huge: usize, f: &File, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        let how = route.how(f.size, huge);
+        if how != crate::blocks::How::System
+            && let Some(r) = imp::copy_large(&f.src, &f.dst, how, tick)
+        {
+            return r;
+        }
+    }
+    let _ = (route, huge);
+    copy_file(&f.src, &f.dst, tick)
+}
+
+/// Sort `todo`, indexes of files, by where the files begin on their disk, so
+/// that its head moves less. Asking takes a moment each: after a few seconds
+/// the rest keeps its order.
+pub fn by_position<'a>(todo: &mut [usize], path: impl Fn(usize) -> &'a Path) {
+    const MOST: std::time::Duration = std::time::Duration::from_secs(3);
+    let start = std::time::Instant::now();
+    let mut at: Vec<(u64, usize)> = Vec::with_capacity(todo.len());
+    for &i in todo.iter() {
+        if start.elapsed() > MOST {
+            break;
+        }
+        // Tiny ones have no place of their own: they come first.
+        at.push((imp::position(path(i)).unwrap_or(0), i));
+    }
+    at.sort();
+    for (slot, (_, i)) in todo.iter_mut().zip(at) {
+        *slot = i;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -311,10 +382,13 @@ mod imp {
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
 
+    use crate::blocks::How;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Storage::FileSystem::{
-        COPYPROGRESSROUTINE_PROGRESS, CopyFileExW, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        COPYPROGRESSROUTINE_PROGRESS, CopyFileExW, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_INFO_BY_HANDLE_CLASS, FindClose, FindFirstStreamW,
+        FindNextStreamW, FindStreamInfoStandard, SetFileInformationByHandle, WIN32_FIND_STREAM_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE,
         GetDriveTypeW, GetFileAttributesW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW, INVALID_FILE_ATTRIBUTES,
         LPPROGRESS_ROUTINE_CALLBACK_REASON, OPEN_EXISTING, SetFileAttributesW,
     };
@@ -466,11 +540,217 @@ mod imp {
         }
     }
 
-    pub fn threads(sources: &[&Path], dest: &Path, cores: usize) -> usize {
-        let mut roots: Vec<Vec<u16>> = sources.iter().chain([&dest]).filter_map(|p| volume_root(p)).collect();
+    pub fn route(sources: &[&Path], dest: &Path, cores: usize) -> Route {
+        let mut roots: Vec<Vec<u16>> = sources.iter().filter_map(|p| volume_root(p)).collect();
         roots.sort();
         roots.dedup();
-        roots.iter().map(|r| threads_for(disk(r), cores)).min().unwrap_or(2)
+        let slowest = |disks: &mut dyn Iterator<Item = Disk>| disks.min_by_key(|d| threads_for(*d, cores)).unwrap_or(Disk::Unknown);
+        let from = slowest(&mut roots.iter().map(|r| disk(r)));
+        let to = slowest(&mut volume_root(dest).iter().map(|r| disk(r)));
+        Route { threads: threads_for(from, cores).min(threads_for(to, cores)), from, to }
+    }
+
+    /// Where the file begins on its disk.
+    pub fn position(p: &Path) -> Option<u64> {
+        const FSCTL_GET_RETRIEVAL_POINTERS: u32 = 0x0009_0073;
+        let f = std::fs::File::open(p).ok()?;
+        let from = 0u64;
+        // How many, where the first starts in the file; then where it ends
+        // and its place on the disk.
+        let mut out = [0u64; 4];
+        let mut got = 0u32;
+        // SAFETY: an open file; the buffers and their sizes match. There is
+        // mostly more to tell, which makes this an error with a filled buffer.
+        let r = unsafe {
+            DeviceIoControl(
+                HANDLE(f.as_raw_handle()),
+                FSCTL_GET_RETRIEVAL_POINTERS,
+                Some(&from as *const u64 as *const c_void),
+                8,
+                Some(out.as_mut_ptr() as *mut c_void),
+                32,
+                Some(&mut got),
+                None,
+            )
+        };
+        const ERROR_MORE_DATA: u32 = 0x8007_00EA;
+        (r.is_ok() || r.is_err_and(|e| e.code().0 as u32 == ERROR_MORE_DATA)).then_some(())?;
+        // All ones: a hole at the start.
+        (out[0] as u32 > 0 && out[3] != u64::MAX).then_some(out[3])
+    }
+
+    /// Copy a large file piece by piece. None when that isn't possible here,
+    /// with nothing left behind: then the system copies it.
+    pub fn copy_large(src: &Path, dst: &Path, how: How, tick: &dyn Fn(u64) -> io::Result<()>) -> Option<io::Result<()>> {
+        let told = Cell::new(false);
+        let r = pieces(src, dst, how, &|n| tick(n).inspect_err(|_| told.set(true)));
+        match r {
+            Ok(true) => Some(Ok(())),
+            Ok(false) => None,
+            // Cancelled, or no space: the system can't do any better.
+            Err(e) if told.get() || matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::AlreadyExists) => Some(Err(e)),
+            Err(e) => {
+                crate::crash::log(&format!("large copy of {}: {e}", src.display()));
+                None
+            }
+        }
+    }
+
+    /// Ok(false): not a file for this. After an error nothing is left.
+    fn pieces(src: &Path, dst: &Path, how: How, tick: &dyn Fn(u64) -> io::Result<()>) -> io::Result<bool> {
+        use crate::blocks::{self, SECTOR};
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const NO_BUFFERING: u32 = 0x2000_0000;
+        const SEQUENTIAL: u32 = 0x0800_0000;
+        const READ: u32 = 1; // FILE_SHARE_READ
+        const DELETE: u32 = 4; // FILE_SHARE_DELETE
+        const FSCTL_SET_SPARSE: u32 = 0x0009_00C4;
+        // Sparse, link, compressed, offline, encrypted, only in the cloud.
+        const SPECIAL: u32 = 0x200 | 0x400 | 0x800 | 0x1000 | 0x4000 | 0x4_0000 | 0x40_0000;
+        let threads = if let How::Pieces(n) = how { n } else { 1 };
+        let whole = threads > 1;
+        // Nobody may write to it meanwhile.
+        let open_src = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(READ | DELETE)
+                .custom_flags(if whole { NO_BUFFERING } else { SEQUENTIAL })
+                .open(src)
+        };
+        let Ok(from) = open_src() else { return Ok(false) };
+        let meta = from.metadata()?;
+        let len = meta.len();
+        if len == 0 || meta.file_attributes() & SPECIAL != 0 || has_extras(&from) {
+            return Ok(false);
+        }
+        let Some(streams) = streams(src) else { return Ok(false) };
+        let open_dst = |new: bool| {
+            std::fs::OpenOptions::new()
+                .access_mode(0xC001_0000) // GENERIC_READ | GENERIC_WRITE | DELETE
+                .share_mode(READ | 2 | DELETE)
+                .create_new(new)
+                .write(true)
+                .custom_flags(NO_BUFFERING)
+                .open(dst)
+        };
+        let to = match open_dst(true) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => return Ok(false),
+        };
+        let sparse = |on: bool| {
+            let on = [u8::from(on)];
+            // SAFETY: an open file, and a buffer with its size.
+            unsafe { DeviceIoControl(HANDLE(to.as_raw_handle()), FSCTL_SET_SPARSE, Some(on.as_ptr() as *const c_void), 1, None, 0, None, None) }.map_err(win_err)
+        };
+        // While this is on, the file goes away when CircleBack does: half a
+        // copy must not look like a whole one.
+        let doomed = |on: bool| set_info(&to, 4, &[u8::from(on)]); // FileDispositionInfo
+        let work = || -> io::Result<()> {
+            for s in &streams {
+                let with = |p: &Path| {
+                    let mut n = p.as_os_str().to_owned();
+                    n.push(s);
+                    PathBuf::from(n)
+                };
+                io::copy(&mut std::fs::File::open(with(src))?, &mut std::fs::File::create(with(dst))?)?;
+            }
+            let mut pairs = Vec::new();
+            if whole {
+                for _ in 0..threads {
+                    pairs.push((open_src()?, open_dst(false)?));
+                }
+            }
+            doomed(true)?;
+            if whole {
+                // Windows fills a file with zeros up to where something is
+                // written, one writer at a time. A sparse file it doesn't:
+                // with its last sector there, all of it can be written at once.
+                sparse(true)?;
+                to.set_len(len)?;
+                let mut zeros = blocks::Space::new(SECTOR);
+                std::os::windows::fs::FileExt::seek_write(&to, zeros.all(), (len - 1) / SECTOR as u64 * SECTOR as u64)?;
+                blocks::pieces(&pairs, len, tick)?;
+                drop(pairs);
+                to.set_len(len)?;
+                sparse(false)?;
+            } else {
+                // Takes the space at once, in one stretch if there is one.
+                to.set_len(len)?;
+                blocks::ahead(&from, &to, len, tick)?;
+                to.set_len(len)?;
+            }
+            // FILE_BASIC_INFO: when it was created, read, written and changed
+            // (0: leave it), and its attributes: read-only, hidden, system,
+            // not indexed, and archive as for anything new.
+            let mut info = [0u8; 40];
+            info[16..24].copy_from_slice(&meta.last_write_time().to_le_bytes());
+            info[32..36].copy_from_slice(&(meta.file_attributes() & (0x1 | 0x2 | 0x4 | 0x2000) | 0x20).to_le_bytes());
+            set_info(&to, 0, &info)?;
+            doomed(false)
+        };
+        let r = work();
+        if r.is_err() {
+            let _ = doomed(true);
+        }
+        drop(to);
+        if r.is_err() && dst.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(dst);
+        }
+        r.map(|()| true)
+    }
+
+    fn set_info(f: &std::fs::File, class: i32, info: &[u8]) -> io::Result<()> {
+        #[repr(C, align(8))]
+        struct Aligned([u8; 40]);
+        let mut a = Aligned([0; 40]);
+        a.0[..info.len()].copy_from_slice(info);
+        // SAFETY: an open file; the buffer is aligned and its size goes along.
+        unsafe { SetFileInformationByHandle(HANDLE(f.as_raw_handle()), FILE_INFO_BY_HANDLE_CLASS(class), a.0.as_ptr() as *const c_void, info.len() as u32) }
+            .map_err(win_err)
+    }
+
+    /// Extended attributes, which Linux on Windows (WSL) uses: rare, and the
+    /// system's copy keeps them. Also true when it can't be told.
+    fn has_extras(f: &std::fs::File) -> bool {
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn NtQueryInformationFile(file: *mut c_void, status: *mut [usize; 2], info: *mut c_void, len: u32, class: u32) -> i32;
+        }
+        let (mut status, mut size) = ([0usize; 2], 0u32);
+        // SAFETY: an open file, and room for a FILE_EA_INFORMATION (class 7).
+        let r = unsafe { NtQueryInformationFile(f.as_raw_handle(), &mut status, &mut size as *mut u32 as *mut c_void, 4, 7) };
+        r != 0 || size != 0
+    }
+
+    /// What is attached to a file, as ":name:$DATA". None: not known.
+    fn streams(p: &Path) -> Option<Vec<std::ffi::OsString>> {
+        use std::os::windows::ffi::OsStringExt;
+        let name = wide(p);
+        let mut d = WIN32_FIND_STREAM_DATA::default();
+        let data = &mut d as *mut WIN32_FIND_STREAM_DATA as *mut c_void;
+        // ERROR_HANDLE_EOF: no (more) streams.
+        let eof = |e: &windows::core::Error| e.code().0 as u32 == 0x8007_0026;
+        // SAFETY: the name ends in 0, and `data` has room for the level asked for.
+        let h = match unsafe { FindFirstStreamW(PCWSTR(name.as_ptr()), FindStreamInfoStandard, data, None) } {
+            Ok(h) => h,
+            Err(e) => return eof(&e).then(Vec::new),
+        };
+        let mut out = Vec::new();
+        let ok = loop {
+            let n = d.cStreamName.iter().position(|&c| c == 0).unwrap_or(d.cStreamName.len());
+            let s = std::ffi::OsString::from_wide(&d.cStreamName[..n]);
+            if s != "::$DATA" {
+                out.push(s);
+            }
+            // SAFETY: as above, with a handle from there.
+            if let Err(e) = unsafe { FindNextStreamW(h, data) } {
+                break eof(&e);
+            }
+        };
+        // SAFETY: opened above.
+        let _ = unsafe { FindClose(h) };
+        ok.then_some(out)
     }
 
     /// "C:\", "\\server\share\" or the folder a disk is mounted on.
@@ -744,7 +1024,30 @@ mod imp {
         let _ = std::fs::set_permissions(dst, meta.permissions());
     }
 
-    pub fn threads(sources: &[&Path], dest: &Path, cores: usize) -> usize {
+    /// Where the file begins on its disk.
+    #[cfg(target_os = "linux")]
+    pub fn position(p: &Path) -> Option<u64> {
+        use std::os::fd::AsRawFd;
+        const FS_IOC_FIEMAP: u64 = 0xC020_660B;
+        let f = std::fs::File::open(p).ok()?;
+        // struct fiemap with room for one extent: from 0 to the end, and how
+        // many extents fit in the upper half of the fourth number.
+        let mut map = [0u64; 11];
+        map[1] = u64::MAX;
+        // struct fields: start, length, (flags, found), (room, reserved).
+        let room = |n: u32| u64::from_ne_bytes([n.to_ne_bytes(), [0; 4]].concat().try_into().unwrap_or_default());
+        map[3] = room(1);
+        // SAFETY: an open file, and a buffer as large as it says.
+        let r = unsafe { libc::ioctl(f.as_raw_fd(), FS_IOC_FIEMAP as _, map.as_mut_ptr()) };
+        let found = u32::from_ne_bytes(map[2].to_ne_bytes()[4..].try_into().ok()?);
+        (r == 0 && found > 0).then_some(map[5])
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn position(_p: &Path) -> Option<u64> {
+        None
+    }
+
+    pub fn route(sources: &[&Path], dest: &Path, cores: usize) -> Route {
         let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
         let mounts = mounts(&table);
         let find = |p: &Path| {
@@ -759,11 +1062,11 @@ mod imp {
             && to.fs == "btrfs"
             && sources.iter().all(|s| find(s).is_some_and(|m| m.fs == "btrfs" && m.from == to.from))
         {
-            return 1;
+            return Route { threads: 1, from: Disk::Ssd, to: Disk::Ssd };
         }
         let mut disks: Vec<Disk> = Vec::new();
         let mut last: Option<PathBuf> = None;
-        for m in sources.iter().map(|s| find(s)).chain([to]) {
+        for m in sources.iter().map(|s| find(s)) {
             // Thousands of folders are mostly on one disk.
             if let Some(m) = m
                 && last.as_ref() == Some(&m.at)
@@ -773,7 +1076,9 @@ mod imp {
             last = m.map(|m| m.at.clone());
             disks.push(m.map_or(Disk::Unknown, disk));
         }
-        disks.into_iter().map(|d| threads_for(d, cores)).min().unwrap_or(2)
+        let to = to.map_or(Disk::Unknown, disk);
+        let from = disks.iter().copied().min_by_key(|d| threads_for(*d, cores)).unwrap_or(to);
+        Route { threads: threads_for(from, cores).min(threads_for(to, cores)), from, to }
     }
 
     pub(super) struct Mount {
@@ -844,6 +1149,116 @@ mod tests {
     use super::*;
 
     #[test]
+    fn large_files_get_their_own_way_only_on_fast_disks() {
+        use crate::blocks::How;
+        let r = |threads, from, to| Route { threads, from, to };
+        let nvme = r(16, Disk::Nvme, Disk::Nvme);
+        assert_eq!(nvme.how(HUGE, 1), How::Pieces(8));
+        assert_eq!(nvme.how(HUGE, 2), How::Pieces(4));
+        assert_eq!(nvme.how(HUGE, 50), How::System);
+        assert_eq!(nvme.how(HUGE - 1, 1), How::System);
+        assert_eq!(r(1, Disk::OneByOne, Disk::Nvme).how(HUGE, 9), How::Ahead);
+        assert_eq!(r(1, Disk::OneByOne, Disk::OneByOne).how(HUGE, 1), How::System);
+        assert_eq!(r(2, Disk::Nvme, Disk::Unknown).how(HUGE, 1), How::System);
+    }
+
+    #[test]
+    fn files_are_put_in_the_order_of_the_disk() {
+        let dir = std::env::temp_dir().join(format!("cb-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = (0..20).map(|i| dir.join(format!("{i}"))).collect();
+        for f in &files {
+            std::fs::write(f, vec![1u8; 200_000]).unwrap();
+            std::fs::File::options().write(true).open(f).unwrap().sync_all().unwrap();
+        }
+        let mut todo: Vec<usize> = (0..20).rev().chain([20]).collect();
+        let gone = dir.join("gone");
+        by_position(&mut todo, |i| files.get(i).unwrap_or(&gone));
+        let at: Vec<u64> = todo.iter().map(|&i| files.get(i).and_then(|f| imp::position(f)).unwrap_or(0)).collect();
+        assert!(at.is_sorted(), "{at:?}");
+        todo.sort();
+        assert_eq!(todo, (0..21).collect::<Vec<_>>());
+        // NTFS always knows.
+        assert!(cfg!(not(windows)) || at[1] > 0, "{at:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Our own way of copying keeps what the system's copy does.
+    #[cfg(windows)]
+    #[test]
+    fn large_copies_are_like_the_systems() {
+        use crate::blocks::{How, PIECE};
+        use std::os::windows::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("cb-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let data: Vec<u8> = (0..3 * PIECE + 12345).map(|i| (i * 31 + i / 4099) as u8).collect();
+        std::fs::write(&a, &data).unwrap();
+        std::fs::write(dir.join("a:Zone.Identifier"), "ZoneId=3").unwrap();
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::File::options().write(true).open(&a).unwrap().set_modified(t).unwrap();
+        assert!(std::process::Command::new("attrib").arg("+h").arg(&a).status().unwrap().success());
+        for how in [How::Ahead, How::Pieces(4)] {
+            imp::copy_large(&a, &b, how, &|_| Ok(())).expect("possible here").unwrap();
+            assert!(std::fs::read(&b).unwrap() == data);
+            assert_eq!(std::fs::read_to_string(dir.join("b:Zone.Identifier")).unwrap(), "ZoneId=3");
+            let m = std::fs::metadata(&b).unwrap();
+            assert_eq!(m.modified().unwrap(), t);
+            assert_eq!(m.file_attributes() & 0x202, 0x2, "hidden, and no longer sparse");
+            // Never over a file, and nothing is left of one that was stopped.
+            assert!(imp::copy_large(&a, &b, how, &|_| Ok(())).unwrap().is_err());
+            assert!(std::fs::read(&b).unwrap() == data);
+            std::fs::remove_file(&b).unwrap();
+            assert!(imp::copy_large(&a, &b, how, &|_| Err(io::Error::other("stop"))).unwrap().is_err());
+            assert!(b.symlink_metadata().is_err());
+        }
+        // While a program writes to it, the system decides.
+        let _open = std::fs::File::options().write(true).open(&a).unwrap();
+        assert!(imp::copy_large(&a, &b, How::Ahead, &|_| Ok(())).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// By hand, on Windows: CB_COPY_BENCH=D:\folder cargo test large_speed -- --ignored --nocapture
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn large_speed() {
+        use crate::blocks::How;
+        let dir = PathBuf::from(std::env::var("CB_COPY_BENCH").unwrap()).join("cb-large-bench");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let r = route([a.as_path()].into_iter(), &b);
+        println!("{r:?}");
+        let mut x = 1u64;
+        let part: Vec<u8> = (0..4 << 20).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect();
+        for mb in [64, 1024] {
+            let mut f = std::fs::File::create(&a).unwrap();
+            (0..mb / 4).for_each(|_| std::io::Write::write_all(&mut f, &part).unwrap());
+            f.sync_all().unwrap();
+            drop(f);
+            let mut rows: Vec<(How, Vec<(f64, f64)>)> = [How::System, How::Ahead, How::Pieces(2), How::Pieces(4), How::Pieces(8)].map(|h| (h, vec![])).into();
+            for _ in 0..5 {
+                for (how, times) in &mut rows {
+                    // Opened this way, Windows forgets what it holds of it.
+                    drop(imp::open_stored(&a).unwrap());
+                    let t = std::time::Instant::now();
+                    if *how == How::System { copy_file(&a, &b, &|_| Ok(())).unwrap() } else { imp::copy_large(&a, &b, *how, &|_| Ok(())).unwrap().unwrap() }
+                    let done = t.elapsed().as_secs_f64();
+                    std::fs::File::options().write(true).open(&b).unwrap().sync_all().unwrap();
+                    times.push((done, t.elapsed().as_secs_f64()));
+                    std::fs::remove_file(&b).unwrap();
+                }
+            }
+            for (how, mut t) in rows {
+                t.sort_by(|a, b| a.1.total_cmp(&b.1));
+                println!("{mb} MB {how:?}: done {:.3} s, on the disk {:.3} s ({:.3} to {:.3})", t[2].0, t[2].1, t[0].1, t[4].1);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn copies_are_compared_to_the_last_byte() {
         let dir = std::env::temp_dir().join(format!("cb-compare-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -887,7 +1302,7 @@ mod tests {
         assert_eq!(threads_for(Disk::Nvme, 32), 16);
         assert_eq!(threads_for(Disk::Nvme, 2), 4);
         let tmp = std::env::temp_dir();
-        let n = threads([tmp.join("a"), tmp.join("b")].iter().map(PathBuf::as_path), &tmp);
+        let n = route([tmp.join("a"), tmp.join("b")].iter().map(PathBuf::as_path), &tmp).threads;
         println!("the temp folder's disk takes {n} at a time");
         assert!((1..=16).contains(&n));
     }
