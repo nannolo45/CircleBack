@@ -6,6 +6,10 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.80
+- New check when you move files to another drive: every copy is read back and compared before the original is deleted. If one differs or can't be read, the original stays. Moves take longer this way; you can turn it off in Settings > General > Moving files
+- Folders can be merged: when a folder of the same name exists, Merge adds only what is missing, in all subfolders, and asks about files that differ. Ctrl+Z takes it back
+
 ## 0.17.79
 - Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
 - When columns get narrow this way, dates and sizes make room so that names stay readable

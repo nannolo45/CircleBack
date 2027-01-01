@@ -132,6 +132,15 @@ struct Tip {
 fn tips() -> Vec<Tip> {
     vec![
         Tip {
+            since: "0.17.80",
+            icon: Glyph::Drive,
+            title: tr!("Checked moves"),
+            why: tr!("When you move files to another drive, each copy is read back and compared before the original is deleted. This is on already."),
+            steps: vec![Step { spot: Spot::Settings, say: tr!("Click Settings. Under General, Moving files, you can turn the check off if speed matters more."), go: None }],
+            menu: None,
+            key: None,
+        },
+        Tip {
             since: "0.17.74",
             icon: Glyph::Picture,
             title: tr!("Edits back to their photos"),
