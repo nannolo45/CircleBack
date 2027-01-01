@@ -6,6 +6,14 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.84
+- Ctrl+Z still works after a restart: CircleBack now remembers the last 100 file operations for 30 days. Before it undoes one from an earlier start, it shows what that was and asks
+- Undo leaves alone what has changed since: a copy you edited stays, and nothing is put in the place of another file. CircleBack says what it left
+- Undo of a copy that replaced a file keeps the copy if the old file is no longer in the Recycle Bin
+- If a drive isn't connected, undo waits until it is, instead of giving up
+- Fixed on Linux: renaming a file to the same name in other letter case could replace another file
+- Undoing the rename of a photo brings its edits (XMP) along, also those you made since. They go back together or not at all
+
 ## 0.17.83
 - New in batch rename: names from the date and time a photo was taken and its camera, such as 2026-08-26 X-T5 001.RAF. Select photos, press F2 and choose Template and numbers
 - The files with a photo's edits (XMP, also darktable's second versions) are now renamed along with it, for one photo or many, so that the edits aren't lost. Batch rename shows them in its list

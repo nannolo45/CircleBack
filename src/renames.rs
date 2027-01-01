@@ -147,6 +147,73 @@ pub fn along(from: &Path, to: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> 
     Ok(out)
 }
 
+/// Which of some files are the same shot: a photo, its JPG, and their edits.
+pub struct Shots(HashSet<(PathBuf, String)>);
+
+impl Shots {
+    pub fn new<'a>(files: impl Iterator<Item = &'a Path>) -> Self {
+        let photos = files.filter_map(|p| {
+            let n = p.file_name()?.to_str().filter(|n| sidecars::is_photo(n))?;
+            Some((folder_of(p), split_ext(n).0.to_lowercase()))
+        });
+        Self(photos.collect())
+    }
+
+    /// None: neither one of the photos nor the edits of one.
+    pub fn of(&self, p: &Path) -> Option<(PathBuf, String)> {
+        let n = p.file_name()?.to_str()?;
+        if !sidecars::is_photo(n) && sidecars::named(n).is_none() {
+            return None;
+        }
+        let dir = folder_of(p);
+        // A photo can be called "a_01" itself, so that comes first.
+        stems(n).into_iter().map(|s| (dir.clone(), s)).find(|k| self.0.contains(k))
+    }
+}
+
+/// Before renamed photos get their old names back: the edits next to them that
+/// aren't in `moves` and go along. Err: this photo can't go back, and why.
+pub fn along_back(moves: &[(PathBuf, PathBuf)]) -> Vec<Result<(PathBuf, PathBuf), (PathBuf, String)>> {
+    let leaving: HashSet<&Path> = moves.iter().map(|m| m.0.as_path()).collect();
+    let mut folders: HashMap<PathBuf, Option<Folder>> = HashMap::new();
+    let mut added = HashSet::new();
+    let mut out = Vec::new();
+    for (now, was) in moves {
+        let (Some(a), Some(b)) = (now.file_name().and_then(|n| n.to_str()), was.file_name().and_then(|n| n.to_str())) else { continue };
+        let dir = folder_of(now);
+        if a == b || !sidecars::is_photo(a) || !sidecars::is_photo(b) || folder_of(was) != dir {
+            continue;
+        }
+        let f = folders.entry(dir.clone()).or_insert_with(|| {
+            let names = std::fs::read_dir(&dir).and_then(|r| r.map(|e| Ok(e?.file_name())).collect::<std::io::Result<Vec<_>>>());
+            Some(Folder::new(names.ok()?.into_iter().filter_map(|n| n.into_string().ok()).collect()))
+        });
+        let Some(f) = f else { continue };
+        let stays = |n: &str| !leaving.contains(dir.join(n).as_path());
+        let sides: Vec<&str> = f.sides(a).into_iter().filter(|s| stays(s)).collect();
+        // Edits that are there already, with no photo of that name.
+        let mut near = f.near(b).to_vec();
+        near.retain(|n| stays(n) && !sides.contains(&n.as_str()));
+        near.push(b.to_owned());
+        if let Some((n, _)) = sidecars::of(b, &near).first() {
+            out.push(Err((now.clone(), format!("{n}: {}", tr!("another photo's edits have this name")))));
+            continue;
+        }
+        if let Some((side, o)) = sides.iter().find_map(|s| f.owners(s).into_iter().find(|o| *o != a && stays(o)).map(|o| (s, o))) {
+            out.push(Err((now.clone(), format!("{side}: {}", trf!("also belongs to {o}")))));
+            continue;
+        }
+        for s in sides {
+            if let Some(n) = sidecars::renamed(s, a, b, f.near(a)).filter(|n| n != s)
+                && added.insert(dir.join(s))
+            {
+                out.push(Ok((dir.join(s), dir.join(n))));
+            }
+        }
+    }
+    out
+}
+
 /// "2026:08:26 10:00:00" and the camera, as names have them.
 fn in_names(taken: &str, model: &str) -> Photo {
     let b = taken.as_bytes();
