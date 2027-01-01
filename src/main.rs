@@ -7,6 +7,8 @@ extern crate i18n_macro;
 mod app;
 mod archive;
 mod backdrop;
+#[cfg(any(windows, test))]
+mod blocks;
 mod blur;
 mod volumes;
 mod batch;

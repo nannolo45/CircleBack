@@ -723,6 +723,10 @@ drives, and one after the other on hard disks, USB sticks and memory cards, whic
 slower otherwise. On Fedora's usual disk format (Btrfs), copies within the same drive are
 nearly instant, because both copies share their space until one of them changes.
 
+- **From a hard disk,** files are read in the order they lie on it, so its head moves less.
+- **Large files (Windows):** between fast NVMe SSDs, several threads can share one file of 64 MB or
+  more. CircleBack tries this after a large file went at 1 GB/s or more, and keeps to whichever
+  way was faster on those disks until you close it.
 - Copies keep their dates, attributes and permissions. The mark that Windows puts on
   downloaded files stays too, so Windows still warns about a copied program.
 - **Links:** on Linux a link is copied as a link. On Windows, what it points to is
