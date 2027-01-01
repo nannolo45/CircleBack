@@ -26,6 +26,7 @@ pub enum Command {
     NextTab,
     PrevTab,
     ToggleSplit,
+    Compare,
     CopyToOther,
     MoveToOther,
     ColumnsView,
@@ -71,7 +72,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 60] = [
+    pub const ALL: [Command; 61] = [
         Command::Palette,
         Command::FocusSidebar,
         Command::FocusTop,
@@ -90,6 +91,7 @@ impl Command {
         Command::NextTab,
         Command::PrevTab,
         Command::ToggleSplit,
+        Command::Compare,
         Command::CopyToOther,
         Command::MoveToOther,
         Command::ColumnsView,
@@ -154,6 +156,7 @@ impl Command {
             Command::NextTab => tr!("Next tab"),
             Command::PrevTab => tr!("Previous tab"),
             Command::ToggleSplit => tr!("Split view on/off"),
+            Command::Compare => tr!("Compare the folders of the split view, or two selected folders"),
             Command::CopyToOther => tr!("Copy to other pane (split view)"),
             Command::MoveToOther => tr!("Move to other pane (split view)"),
             Command::ColumnsView => tr!("Columns layout"),
@@ -267,6 +270,7 @@ impl Command {
             Command::NextTab => vec![c(K::Tab)],
             Command::PrevTab => vec![cs(K::Tab)],
             Command::ToggleSplit => vec![cs(K::E)],
+            Command::Compare => vec![n(K::F3)],
             Command::CopyToOther => vec![n(K::F5)],
             Command::MoveToOther => vec![n(K::F6)],
             Command::ColumnsView => vec![c(K::Num1)],

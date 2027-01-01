@@ -565,12 +565,45 @@ switches between the panes, and the F-key bar at the bottom works on the active 
 | Key | Action |
 |---|---|
 | F2 | Rename |
+| F3 | Compare the two folders (again: stop) |
 | F5 | Copy the selection to the other pane |
 | F6 | Move the selection to the other pane |
 | F7 | New folder |
 | F8 | Delete |
 
 Right-click a folder and choose **Open in other pane** to send it across.
+
+### Compare two folders
+
+![Two folders compared](img/37-compare.png)
+
+Open one folder in each pane and press **F3**, or click **Compare** below the panes. Or
+select two folders anywhere, right-click and choose **Compare these two folders**.
+CircleBack looks through both, subfolders included, and marks what is different:
+
+| Mark | Meaning |
+|---|---|
+| green + | Only on this side |
+| blue ↑ | Both have it, and the one here is newer |
+| gray ↓ | Both have it, and the one here is older |
+| orange ≠ | Different, but the dates are the same |
+| red ! | A file on one side and a folder on the other, or it can't be read |
+| gray … | Not compared: a link, only in the cloud, or not read yet |
+| orange dot | A folder with differences inside. Point at it to see how many |
+
+- **Copy missing to the right** (or left) copies everything the other side lacks to the
+  same place there. Nothing is replaced.
+- **Copy newer** asks before it replaces the older files (Shift+R: replace them all).
+  The replaced ones go to the Recycle Bin where the drive has one.
+- **Ctrl+Z** undoes either. To copy only some of it, select files or folders and right-click.
+- **Show only differences** leaves out everything that is the same.
+- Opening a folder opens the same one in the other pane.
+
+Files with the same size and date count as the same. With the same size but another date,
+both are read and compared, which can take a while for large files on a network drive:
+**Stop** ends that and keeps what was found. Hidden files are compared only while they are
+shown. Changes in the two open folders are noticed by themselves; after changes deeper
+inside, press **Ctrl+R**.
 
 ## 8. Tabs and saved views
 
@@ -1085,6 +1118,7 @@ and maximize buttons on the left or the right.
 | New tab / Close tab | Ctrl+T / Ctrl+W |
 | Next / Previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Split view on/off | Ctrl+Shift+E |
+| Compare two folders | F3 |
 | Copy / Move to other pane | F5 / F6 (split view) |
 | Columns / Details / Thumbnails layout | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Drives: all drives and their free space | Ctrl+4 |

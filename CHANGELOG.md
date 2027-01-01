@@ -6,6 +6,12 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.82
+- New in the split view, Compare (F3): it marks what one of the two folders is missing and what is newer on one side, subfolders included. Good for checking whether a backup has everything
+- One click copies what is missing to the other side, without replacing anything. Newer files are copied separately, and CircleBack asks before it replaces the older ones. Ctrl+Z undoes both
+- While comparing, opening a folder opens the same one on the other side, and you can list only the differences
+- Two folders can also be selected, right-clicked and compared from any view
+
 ## 0.17.81
 - New Drive map in the sidebar (Ctrl+6): a map of what fills a drive, with a list next to it. Click a folder to look into it, or right-click a drive and choose Show what fills it…
 - Folders show their size in the lists once their drive was scanned, and sorting by size works for folders too. A ~ in front means something in the folder was added or removed since the scan

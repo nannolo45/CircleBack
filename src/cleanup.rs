@@ -708,7 +708,7 @@ pub fn online_only(m: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn online_only(_m: &std::fs::Metadata) -> bool {
+pub(crate) fn online_only(_m: &std::fs::Metadata) -> bool {
     false
 }
 

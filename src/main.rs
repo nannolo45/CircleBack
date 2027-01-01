@@ -15,6 +15,7 @@ mod cleanup;
 mod cleanup_log;
 mod cleanup_memory;
 mod clipboard;
+mod compare;
 mod copy;
 mod crash;
 mod default_fm;

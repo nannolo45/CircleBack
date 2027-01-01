@@ -31,6 +31,8 @@ pub(super) enum Spot {
     Nearby,
     Settings,
     RulesTab,
+    Split,
+    Compare,
 }
 
 /// What the small picture shows around the spots.
@@ -55,6 +57,8 @@ impl Spot {
             Spot::Nearby => "nearby",
             Spot::Settings => "settings",
             Spot::RulesTab => "rules-tab",
+            Spot::Split => "split",
+            Spot::Compare => "compare",
         }
     }
 
@@ -71,6 +75,8 @@ impl Spot {
             Spot::Nearby => (tr!("At the bottom of the sidebar"), tr!("Nearby")),
             Spot::Settings => (tr!("At the bottom of the sidebar"), tr!("Settings")),
             Spot::RulesTab => (tr!("At the top of Settings"), tr!("Folder rules")),
+            Spot::Split => (tr!("In the bar at the top"), tr!("Split view")),
+            Spot::Compare => (tr!("Below the two panes"), tr!("Compare")),
         }
     }
 
@@ -83,7 +89,8 @@ impl Spot {
             Spot::Eject => Some(Glyph::Eject),
             Spot::Nearby => Some(Glyph::Send),
             Spot::Settings => Some(Glyph::Gear),
-            Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab => None,
+            Spot::Split => Some(Glyph::Split),
+            Spot::DriveHealth | Spot::CleanupFolders | Spot::RulesTab | Spot::Compare => None,
         }
     }
 
@@ -105,6 +112,8 @@ impl Spot {
             Action::Cleanup(_) => Some(Spot::Cleanup),
             Action::DriveMap(_) => Some(Spot::DriveMap),
             Action::OpenBin => Some(Spot::Bin),
+            Action::ToggleSplit | Action::OpenSplit => Some(Spot::Split),
+            Action::Compare => Some(Spot::Compare),
             Action::Nearby | Action::SendNearby => Some(Spot::Nearby),
             Action::OpenSettingsAt(SettingsPage::Rules) => Some(Spot::RulesTab),
             _ => None,
@@ -136,6 +145,18 @@ struct Tip {
 /// The features worth showing, newest first.
 fn tips() -> Vec<Tip> {
     vec![
+        Tip {
+            since: "0.17.82",
+            icon: Glyph::Split,
+            title: tr!("Compare two folders"),
+            why: tr!("Shows side by side what one folder is missing or has in an older version, subfolders included, and copies it over with one click. Good for checking a backup."),
+            steps: vec![
+                Step { spot: Spot::Split, say: tr!("Click Split view, unless it is open already, and open one of the two folders in each pane."), go: Some(Action::OpenSplit) },
+                Step { spot: Spot::Compare, say: tr!("Click Compare. The bar above the panes tells what is different and copies it over."), go: None },
+            ],
+            menu: Some((tr!("Select two folders and right-click"), tr!("Compare these two folders"))),
+            key: Some(keymap::Command::Compare),
+        },
         Tip {
             since: "0.17.81",
             icon: Glyph::Map,
@@ -540,6 +561,8 @@ fn picture(p: &egui::Painter, pal: &Palette, r: Rect, tip: &Tip, sidebar_left: b
                 Rect::from_min_size(c.right_top() + vec2(-25.0, 3.0), vec2(22.0, 11.0))
             }
             Spot::RulesTab => tab(4),
+            Spot::Split => Rect::from_min_size(main.right_top() + vec2(-40.0, 4.0), vec2(34.0, 11.0)),
+            Spot::Compare => Rect::from_min_size(main.center_bottom() + vec2(-22.0, -15.0), vec2(44.0, 11.0)),
         };
         light(s.spot, q);
         numbers.push((q.right_top(), k + 1));
