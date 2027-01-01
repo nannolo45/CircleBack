@@ -6,7 +6,7 @@
 //! CircleBack with the "runas" verb (Windows shows its UAC prompt), and
 //! hands it the refused steps one at a time over a private named pipe. The
 //! helper has no window, does only these few plain steps (and reads a disk's
-//! health, see `health`), and exits when
+//! health, see `health`, and a drive's file table, see `mft`), and exits when
 //! the job is over (when the pipe closes). One prompt covers a whole job.
 //!
 //! Before asking, a refused file is checked for a program holding it open
@@ -135,11 +135,42 @@ impl Helper {
         serde_json::from_str(&answer).map_err(io::Error::other)
     }
 
+    /// Read how big all folders of a drive are from its file table.
+    pub fn usage(&mut self, drive: char, progress: &crate::usage::Progress) -> io::Result<crate::usage::Tree> {
+        use std::sync::atomic::Ordering::Relaxed;
+        writeln!(self.writer, "usage\t{drive}")?;
+        self.writer.flush()?;
+        loop {
+            if progress.stopped() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let answer = self.answer()?;
+            let mut n = answer.split('\t').map(|n| n.parse::<u64>().unwrap_or(0));
+            match (n.next(), n.next()) {
+                (Some(done), Some(all)) => {
+                    progress.table.0.store(done, Relaxed);
+                    progress.table.1.store(all, Relaxed);
+                }
+                // The tree follows, this long.
+                (Some(len), None) => {
+                    let mut tree = Vec::new();
+                    Read::by_ref(&mut self.reader).take(len).read_to_end(&mut tree)?;
+                    return crate::usage::Tree::read(&tree[..]);
+                }
+                _ => return Err(io::ErrorKind::InvalidData.into()),
+            }
+        }
+    }
+
     /// Send a line, and get what comes after "ok" in the answer.
     fn ask(&mut self, line: &str) -> io::Result<String> {
         self.writer.write_all(line.as_bytes())?;
         self.writer.write_all(b"\n")?;
         self.writer.flush()?;
+        self.answer()
+    }
+
+    fn answer(&mut self) -> io::Result<String> {
         let mut reply = String::new();
         if self.reader.read_line(&mut reply)? == 0 {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, tr!("the administrator helper stopped")));
@@ -164,20 +195,52 @@ impl Helper {
 pub fn serve(input: impl Read, mut out: impl Write) {
     for line in BufReader::new(input).lines() {
         let Ok(line) = line else { break };
+        if let Some(drive) = line.strip_prefix("usage\t") {
+            if serve_usage(drive, &mut out).is_err() {
+                break;
+            }
+            continue;
+        }
         let reply = match execute(&line) {
             Ok(a) if a.is_empty() => "ok".to_owned(),
             // JSON on one line: tabs and line breaks in it are escaped.
             Ok(a) => format!("ok\t{a}"),
-            Err(e) => format!(
-                "err\t{}\t{}",
-                e.raw_os_error().unwrap_or(-1),
-                e.to_string().replace(['\t', '\n', '\r'], " ")
-            ),
+            Err(e) => failed(&e),
         };
         if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
             break;
         }
     }
+}
+
+fn failed(e: &io::Error) -> String {
+    format!("err\t{}\t{}", e.raw_os_error().unwrap_or(-1), e.to_string().replace(['\t', '\n', '\r'], " "))
+}
+
+/// Says "ok", how much is done and how much there is, now and then while it
+/// reads; then "ok" with a length, and that many bytes. `Err`: nobody listens.
+fn serve_usage(drive: &str, out: &mut impl Write) -> io::Result<()> {
+    let mut told = std::time::Instant::now();
+    let mut gone = false;
+    let tree = crate::mft::read_drive(drive, |done, all| {
+        if told.elapsed().as_millis() >= 100 {
+            told = std::time::Instant::now();
+            gone = writeln!(out, "ok\t{done}\t{all}").and_then(|_| out.flush()).is_err();
+        }
+        !gone
+    });
+    if gone {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    let mut bytes = Vec::new();
+    match tree.and_then(|t| t.write(&mut bytes)) {
+        Ok(()) => {
+            writeln!(out, "ok\t{}", bytes.len())?;
+            out.write_all(&bytes)?;
+        }
+        Err(e) => writeln!(out, "{}", failed(&e))?,
+    }
+    out.flush()
 }
 
 fn execute(line: &str) -> io::Result<String> {
@@ -706,6 +769,7 @@ mod tests {
         assert!(dir.join("d/b.txt").exists() && dir.join("d/c.txt").exists());
         // There is no disk to read as administrator here, and it says so.
         assert!(h.disk_health(0).is_err());
+        assert!(h.usage('C', &crate::usage::Progress::default()).is_err());
         // Errors come back with their code.
         let e = h.call(Cmd::Remove(&dir.join("nope"))).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
