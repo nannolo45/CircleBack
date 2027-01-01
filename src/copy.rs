@@ -1192,17 +1192,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cb-large-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, b) = (dir.join("a"), dir.join("b"));
+        let (a, b) = (dir.join("one.raw"), dir.join("two.raw"));
         let data: Vec<u8> = (0..3 * PIECE + 12345).map(|i| (i * 31 + i / 4099) as u8).collect();
         std::fs::write(&a, &data).unwrap();
-        std::fs::write(dir.join("a:Zone.Identifier"), "ZoneId=3").unwrap();
+        std::fs::write(dir.join("one.raw:Zone.Identifier"), "ZoneId=3").unwrap();
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
         std::fs::File::options().write(true).open(&a).unwrap().set_modified(t).unwrap();
         assert!(std::process::Command::new("attrib").arg("+h").arg(&a).status().unwrap().success());
         for how in [How::Ahead, How::Pieces(4)] {
             imp::copy_large(&a, &b, how, &|_| Ok(())).expect("possible here").unwrap();
             assert!(std::fs::read(&b).unwrap() == data);
-            assert_eq!(std::fs::read_to_string(dir.join("b:Zone.Identifier")).unwrap(), "ZoneId=3");
+            assert_eq!(std::fs::read_to_string(dir.join("two.raw:Zone.Identifier")).unwrap(), "ZoneId=3");
             let m = std::fs::metadata(&b).unwrap();
             assert_eq!(m.modified().unwrap(), t);
             assert_eq!(m.file_attributes() & 0x202, 0x2, "hidden, and no longer sparse");
