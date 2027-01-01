@@ -567,6 +567,8 @@ impl App {
             | Action::SetFilter(_)
             | Action::SetView(_)
             | Action::ToggleSplit
+            | Action::OpenSplit
+            | Action::Compare
             | Action::FocusPane(_) => {
                 self.cleanup.open = false;
                 false

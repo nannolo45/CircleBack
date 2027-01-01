@@ -6,6 +6,12 @@ New versions go at the top, under a "## x.y.z" heading. An item that starts
 with "New " announces a feature: it also needs a Tip in src/app/news_ui.rs,
 which shows people where it is and what it is for.
 
+## 0.17.80
+- New in the split view, Compare (F3): it marks what one of the two folders is missing and what is newer on one side, subfolders included. Good for checking whether a backup has everything
+- One click copies what is missing to the other side, without replacing anything. Newer files are copied separately, and CircleBack asks before it replaces the older ones. Ctrl+Z undoes both
+- While comparing, opening a folder opens the same one on the other side, and you can list only the differences
+- Two folders can also be selected, right-clicked and compared from any view
+
 ## 0.17.79
 - Fixed: in a small window, picking a folder in the column view left its contents out of sight, with no way to click into it. The folder and its contents now share the space, side by side
 - When columns get narrow this way, dates and sizes make room so that names stay readable

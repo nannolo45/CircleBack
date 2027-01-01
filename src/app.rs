@@ -45,6 +45,7 @@ pub(crate) use list_tools::Click;
 mod cleanup_ui;
 mod results_ui;
 mod news_ui;
+mod compare_ui;
 use news_ui::Spot;
 use results_ui::{Picked, ResultCols, outermost, result_row, result_titles};
 
@@ -504,6 +505,8 @@ struct ViewCache {
     show_hidden: bool,
     /// None: as listed.
     sort: Option<Sort>,
+    /// Only what a comparison found different, and which result that is.
+    compare: Option<u64>,
     indices: Arc<Vec<usize>>,
 }
 
@@ -1027,6 +1030,21 @@ enum Action {
     OmniPath,
     TogglePreview,
     ToggleSplit,
+    /// Open the split view if it isn't.
+    OpenSplit,
+    /// Compare the two folders of the split view, or stop doing so.
+    Compare,
+    /// Compare the folders that are open now.
+    CompareAgain,
+    CompareStop,
+    /// List only what is different, or everything.
+    CompareOnly,
+    /// Copy what the other side lacks or has older; `within`: only these.
+    CompareCopy {
+        from: crate::compare::Side,
+        what: crate::compare::What,
+        within: Option<Vec<PathBuf>>,
+    },
     /// Give keyboard focus to pane 0 (left) or 1 (right) of the split view.
     FocusPane(usize),
     /// F5 / F6 in the split view: copy or move the selection to the other pane.
@@ -1226,6 +1244,10 @@ pub struct App {
     /// lives in `columns`/`active`/`back`/`forward`; the other one in `other`.
     pane: usize,
     other: Option<TabState>,
+    /// The two folders of the split view are being compared.
+    compare: Option<compare_ui::Comparison>,
+    /// Whether hidden files were shown when they were compared.
+    compare_hidden: bool,
     /// Whether the pane being drawn right now is the focused one.
     drawing_focused: bool,
     pins: Vec<PathBuf>,
@@ -1755,6 +1777,8 @@ impl App {
             split: false,
             pane: 0,
             other: None,
+            compare: None,
+            compare_hidden: false,
             drawing_focused: true,
             pins: persisted.pins,
             recent_dirs: persisted.recent_dirs,
@@ -2368,14 +2392,18 @@ impl App {
         let entries = listing.entries.clone();
         let error = listing.error.clone();
 
+        let compare = self.compare.as_ref().and_then(|c| c.filter(&col.dir).map(|v| (c, v)));
+        let version = compare.map(|c| c.1);
+
         let valid = matches!(&col.cache, Some(c) if c.generation == generation
-            && c.filter == col.filter && c.show_hidden == show_hidden && c.sort == sort);
+            && c.compare == version && c.filter == col.filter && c.show_hidden == show_hidden && c.sort == sort);
         if !valid {
             let f = Filter::parse(&col.filter);
             let mut indices: Vec<usize> = entries
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| (show_hidden || !e.hidden) && (f.is_empty() || f.matches(e)))
+                .filter(|(_, e)| compare.is_none_or(|(c, _)| c.mark(&e.path).is_some()))
                 .map(|(k, _)| k)
                 .collect();
             if let Some(sort) = sort {
@@ -2386,8 +2414,18 @@ impl App {
                 filter: col.filter.clone(),
                 show_hidden,
                 sort,
+                compare: version,
                 indices: Arc::new(indices),
             });
+            // What a comparison leaves out of the list must not stay selected:
+            // Delete would take a file that nobody sees.
+            if let Some((c, _)) = compare {
+                col.marked.retain(|p| c.mark(p).is_some());
+                if col.selected.as_ref().is_some_and(|p| c.mark(p).is_none()) {
+                    col.selected = None;
+                    col.anchor = None;
+                }
+            }
             col.sel_hint = None;
         }
         let indices = col
@@ -2936,6 +2974,9 @@ impl App {
                 self.loader.refresh_all();
                 self.counts.clear();
                 self.drives.expire();
+                if let Some(c) = self.compare.as_mut() {
+                    c.touch();
+                }
                 self.status = Some((tr!("Refreshed").to_owned(), false));
             }
             Action::ColumnWidth(d) if self.search.is_some() => {
@@ -3191,6 +3232,16 @@ impl App {
                     self.open_split(&dir);
                 }
             }
+            Action::OpenSplit => {
+                if !self.split {
+                    self.apply(Action::ToggleSplit);
+                }
+            }
+            Action::Compare => self.compare_toggle(),
+            Action::CompareAgain => self.compare_start(),
+            Action::CompareStop => self.compare_stop(),
+            Action::CompareOnly => self.compare_only(),
+            Action::CompareCopy { from, what, within } => self.compare_copy(from, what, within),
             Action::FocusPane(k) => self.focus_pane(k),
             Action::CopyToOther { mv } => {
                 let Some(dest) = self
@@ -4702,6 +4753,7 @@ impl App {
                     C::NextTab => Action::SwitchTab((tab + 1) % ntabs),
                     C::PrevTab => Action::SwitchTab((tab + ntabs - 1) % ntabs),
                     C::ToggleSplit => Action::ToggleSplit,
+                    C::Compare => Action::Compare,
                     C::ColumnsView => Action::SetView(ViewMode::Columns),
                     C::DetailsView => Action::SetView(ViewMode::Details),
                     C::GridView => Action::SetView(ViewMode::Grid),
@@ -5134,6 +5186,9 @@ impl App {
                         };
                         let r = icon_button(ui, &pal, g, true, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
                         self.ring_reg(Zone::Top, r.rect, act.clone());
+                        if item == ToolItem::Split {
+                            self.news.place(ui, &pal, Spot::Split, &r, false);
+                        }
                         if r.clicked() {
                             self.actions.push(act);
                         }
@@ -6444,6 +6499,7 @@ impl App {
         add(tr!("View"), if self.list_thumbs { tr!("Hide small thumbnails in lists").into() } else { tr!("Show small thumbnails in lists").into() }, String::new(), vec![Action::ToggleListThumbs]);
         add(tr!("View"), if self.show_preview { tr!("Hide preview pane").into() } else { tr!("Show preview pane").into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
         add(tr!("View"), if self.split { tr!("Close split view").into() } else { tr!("Split view").into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
+        add(tr!("View"), if self.compare.is_some() { tr!("Stop comparing").into() } else { tr!("Compare two folders").into() }, k(C::Compare), vec![Action::Compare]);
         add(tr!("View"), if self.show_hidden { tr!("Hide hidden files").into() } else { tr!("Show hidden files").into() }, k(C::ToggleHidden), vec![Action::ToggleHidden]);
         let fields = match self.view {
             ViewMode::Columns => self.miller_fields.clone(),
@@ -8252,6 +8308,7 @@ impl App {
         };
         let keys = [
             (key(C::Rename), tr!("Rename").to_owned(), Action::Rename),
+            (key(C::Compare), if self.compare.is_some() { tr!("Stop comparing").to_owned() } else { tr!("Compare").to_owned() }, Action::Compare),
             (key(C::CopyToOther), if right { trf!("Copy to right") } else { trf!("Copy to left") }, Action::CopyToOther { mv: false }),
             (key(C::MoveToOther), if right { trf!("Move to right") } else { trf!("Move to left") }, Action::CopyToOther { mv: true }),
             (key(C::NewFolder), tr!("New folder").to_owned(), Action::NewFolder(self.current_dir())),
@@ -8274,8 +8331,13 @@ impl App {
                 5.0,
                 if resp.hovered() { pal.hover_solid() } else { pal.chrome },
             );
+            if matches!(act, Action::Compare) {
+                self.news.place(ui, &pal, Spot::Compare, &resp, false);
+            }
             let g1 = ui.painter().layout_no_wrap(key, FontId::proportional(theme::TEXT_S), pal.accent);
-            let g2 = ui.painter().layout_no_wrap(label, FontId::proportional(theme::TEXT_S), pal.text);
+            let mut job = egui::text::LayoutJob::simple_singleline(label, FontId::proportional(theme::TEXT_S), pal.text);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((w - g1.size().x - 16.0).max(0.0));
+            let g2 = ui.painter().layout_job(job);
             let total = g1.size().x + 8.0 + g2.size().x;
             let x0 = r.center().x - total / 2.0;
             let y = r.center().y - g1.size().y / 2.0;
@@ -9256,7 +9318,7 @@ impl App {
 
     fn split_view(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let full = ui.max_rect();
+        let full = ui.available_rect_before_wrap();
         if !pal.glass() {
             ui.painter().rect_filled(full, 0.0, pal.tabbar);
         }
@@ -9591,7 +9653,9 @@ impl App {
         if view.len() == 0 {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
-                RichText::new(if self.columns[i].filter.is_empty() {
+                RichText::new(if let Some(t) = self.compare_empty(i) {
+                    t
+                } else if self.columns[i].filter.is_empty() {
                     tr!("    Empty folder")
                 } else {
                     tr!("    No matches here.\n    Enter searches subfolders.")
@@ -9935,7 +9999,11 @@ impl App {
             },
         } }
         let dir_of_row = self.columns[col].dir.clone();
-        if let Some(m) = self.git.mark(&self.ctx, &dir_of_row, &e.path) {
+        if self.compare.is_some() {
+            if let Some(c) = self.compare_badge(painter, icon_rect, &e.path, &resp).filter(|_| !strong_sel) {
+                color = if e.hidden || cut { c.gamma_multiply(0.5) } else { c };
+            }
+        } else if let Some(m) = self.git.mark(&self.ctx, &dir_of_row, &e.path) {
             use crate::git::Mark;
             let c = match m {
                 Mark::Modified | Mark::Dirty => Color32::from_rgb(230, 160, 60),
@@ -10112,6 +10180,7 @@ impl App {
             self.actions.push(Action::Navigate(path.to_path_buf()));
             ui.close();
         }
+        self.compare_menu(ui);
         if is_dir && !at_root && !self.pins.iter().any(|p| p == path) {
             if ui.button(tr!("Add to Favorites")).clicked() {
                 self.actions.push(Action::Pin(path.to_path_buf()));
@@ -10582,7 +10651,9 @@ impl App {
         if view.len() == 0 {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
-                RichText::new(if self.columns[a].filter.is_empty() {
+                RichText::new(if let Some(t) = self.compare_empty(a) {
+                    t
+                } else if self.columns[a].filter.is_empty() {
                     tr!("      Empty folder")
                 } else {
                     tr!("      No matches here. Press Enter to search subfolders.")
@@ -10687,7 +10758,9 @@ impl App {
         if view.len() == 0 {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
-                RichText::new(if self.columns[a].filter.is_empty() {
+                RichText::new(if let Some(t) = self.compare_empty(a) {
+                    t
+                } else if self.columns[a].filter.is_empty() {
                     tr!("      Empty folder")
                 } else {
                     tr!("      No matches here. Press Enter to search subfolders.")
@@ -10818,6 +10891,10 @@ impl App {
             paint_glyph(&painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
         }
         let mut color = if strong_sel { pal.sel_text } else { pal.text };
+        let corner = Rect::from_min_max(pic.min + vec2(8.0, 0.0), pic.max - vec2(0.0, 6.0));
+        if let Some(c) = self.compare_badge(&painter, corner, &e.path, &resp).filter(|_| !strong_sel) {
+            color = c;
+        }
         if dim {
             color = color.gamma_multiply(0.5);
         }
@@ -12537,6 +12614,9 @@ impl eframe::App for App {
             self.eject_done(id);
             self.refresh_results(r.undo.as_ref());
             self.cleanup_ops_done(id, &r.no_trash);
+            if let Some(c) = self.compare.as_mut() {
+                c.touch();
+            }
             if let Some(u) = r.undo {
                 self.undo_stack.push(u);
                 if self.undo_stack.len() > 100 {
@@ -12559,6 +12639,7 @@ impl eframe::App for App {
         self.updater.poll(&ctx);
         self.nearby_poll();
         self.cleanup_poll();
+        self.compare_poll();
         self.health.poll();
         self.bin_poll();
         if let Some(t) = self.search_restart {
@@ -12688,7 +12769,8 @@ impl eframe::App for App {
         } else {
             self.term_rect = None;
         }
-        let work = self.cleanup_work();
+        let mut work = self.cleanup_work();
+        work.extend(self.compare_work());
         if !self.ops.jobs.is_empty() || !work.is_empty() {
             egui::Panel::bottom("ops")
                 .frame(bar(pal.chrome, 12, 6))
@@ -12812,6 +12894,13 @@ impl eframe::App for App {
                 if cleaning {
                     self.cleanup_view(ui);
                 } else if self.split {
+                    if self.compare.is_some() {
+                        let m = egui::Margin::symmetric(theme::SP_M as i8, 6);
+                        egui::Panel::top("compare")
+                            .frame(egui::Frame::new().inner_margin(m))
+                            .show_separator_line(false)
+                            .show(ui, |ui| self.compare_bar(ui));
+                    }
                     self.split_view(ui);
                 } else {
                     self.drawing_focused = true;
