@@ -15,7 +15,7 @@ use crate::share::{Answer, Peer, Share, State, Transfer, View};
 use crate::theme::{self, Glyph, Palette, paint_glyph};
 
 /// Where eframe keeps the settings, too.
-const APP_ID: &str = "io.github.nannolo45.CircleBack";
+pub(super) const APP_ID: &str = "io.github.nannolo45.CircleBack";
 
 #[derive(Default)]
 pub(super) struct Nearby {

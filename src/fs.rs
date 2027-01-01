@@ -560,6 +560,45 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// Rename to a name that must be free. `std::fs::rename` replaces a file that
+/// is there, even one that came a moment ago.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+        let (a, b) = (wide(from), wide(to));
+        // SAFETY: names that end in 0 and outlive the call.
+        let r = unsafe { MoveFileExW(windows::core::PCWSTR(a.as_ptr()), windows::core::PCWSTR(b.as_ptr()), MOVE_FILE_FLAGS(0)) };
+        match r.map_err(|_| std::io::Error::last_os_error()) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+            // Perhaps a path that is too long for this function.
+            Err(_) => {}
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+        let (a, b) = (c(from)?, c(to)?);
+        // SAFETY: names that end in 0 and outlive the call.
+        if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        // Not every kind of drive can do this.
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
+            return Err(e);
+        }
+    }
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
 pub fn format_time(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return String::new() };
     let Ok(ts) = jiff::Timestamp::try_from(t) else {

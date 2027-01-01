@@ -785,9 +785,20 @@ search results, and you can just start typing to find a file.
 **Ctrl+Z** reverses the last file operation: a copy (the copies go to the Recycle
 Bin), a move (the items go back), a rename or batch rename, a new folder or file,
 compress and extract, and a delete to the Recycle Bin (the items come back). Press it
-again to go further back; CircleBack remembers the last 100 operations while it is
-open. A permanent delete (Shift+Delete) can't be undone, which is why it asks first.
+again to go further back. CircleBack remembers the last 100 operations for 30 days,
+also after a restart. Before it undoes one from an earlier start, it shows what that was
+and asks. A permanent delete (Shift+Delete) can't be undone, which is why it asks first.
 The command palette shows what Ctrl+Z will undo ("Undo move of 3 items").
+
+Files may have changed in the meantime, so an undo never replaces or deletes anything newer:
+
+- A copy, or a new file or folder, that was changed since then stays.
+- If something else has the old name now, the item stays where it is.
+- If a copy replaced a file that is no longer in the Recycle Bin, the copy stays.
+- A photo and its edits (XMP) get their old names back together or not at all.
+- If a drive isn't connected, nothing happens, and you can undo again once it is.
+
+CircleBack tells you what it left alone.
 
 ### The operations panel
 

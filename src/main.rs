@@ -64,6 +64,7 @@ mod single;
 mod taskbar;
 mod terminal;
 mod theme;
+mod undo;
 mod update;
 mod usage;
 #[cfg(target_os = "linux")]

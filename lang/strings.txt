@@ -4485,10 +4485,50 @@ cancelled
 	de=; und {} weitere
 	ru=; и ещё {}
 	it=; e altri {}
-not in the Recycle Bin any more: {}
-	de=nicht mehr im Papierkorb: {}
-	ru=больше нет в корзине: {}
-	it=non più nel Cestino: {}
+not in the {TRASH_NAME} any more
+	de=nicht mehr im Papierkorb
+	ru=больше нет в корзине
+	it=non più nel Cestino
+changed since then, so it was left alone
+	de=seitdem geändert, daher unverändert gelassen
+	ru=изменено с тех пор, поэтому оставлено как есть
+	it=modificato da allora, quindi lasciato com'è
+it stays with its photo or edits, which can't go back
+	de=bleibt bei seinem Foto oder dessen Bearbeitungen, die nicht zurück können
+	ru=остаётся вместе со своим фото или правками, которые нельзя вернуть
+	it=resta con la sua foto o le sue modifiche, che non possono tornare indietro
+something else has that name now
+	de=etwas anderes hat jetzt diesen Namen
+	ru=это имя теперь занято
+	it=ora qualcos'altro ha quel nome
+Nothing was undone: {} isn't connected. Undo again once it is
+	de=Nichts wurde rückgängig gemacht: {} ist nicht verbunden. Danach erneut rückgängig machen
+	ru=Ничего не отменено: {} не подключён. Повторите отмену после подключения
+	it=Nulla è stato annullato: {} non è collegato. Annulla di nuovo quando lo è
+{summary}: nothing was undone. {why}
+	de={summary}: nichts wurde rückgängig gemacht. {why}
+	ru={summary}: ничего не отменено. {why}
+	it={summary}: nulla è stato annullato. {why}
+{summary}: only partly undone. {why}
+	de={summary}: nur teilweise rückgängig gemacht. {why}
+	ru={summary}: отменено только частично. {why}
+	it={summary}: annullato solo in parte. {why}
+Undo this?
+	de=Das rückgängig machen?
+	ru=Отменить это?
+	it=Annullare questa operazione?
+Files that have changed since then are left alone.
+	de=Dateien, die sich seitdem geändert haben, bleiben, wie sie sind.
+	ru=Файлы, изменённые с тех пор, остаются как есть.
+	it=I file modificati da allora restano come sono.
+Another CircleBack window has already undone this
+	de=Ein anderes CircleBack-Fenster hat das schon rückgängig gemacht
+	ru=Другое окно CircleBack это уже отменило
+	it=Un'altra finestra di CircleBack l'ha già annullata
+Undo
+	de=Rückgängig
+	ru=Отменить
+	it=Annulla operazione
 restoring from the trash is not supported here
 	de=Wiederherstellen aus dem Papierkorb wird hier nicht unterstützt
 	ru=восстановление из корзины здесь не поддерживается
