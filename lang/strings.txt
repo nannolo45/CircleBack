@@ -5945,3 +5945,147 @@ Click Clean up, scan the drives with your photos and open Edits without their ph
 	de=Klicken Sie auf Aufräumen, durchsuchen Sie die Laufwerke mit Ihren Fotos und öffnen Sie Bearbeitungen ohne ihr Foto.
 	ru=Нажмите «Очистка», просканируйте диски с фотографиями и откройте «Правки без своего фото».
 	it=Fai clic su Pulizia, analizza le unità con le tue foto e apri Modifiche senza la loro foto.
+Drive map
+	de=Speicherkarte
+	ru=Карта диска
+	it=Mappa del disco
+Drive map: what fills a drive, and which folders grew
+	de=Speicherkarte: was ein Laufwerk füllt und welche Ordner gewachsen sind
+	ru=Карта диска: что занимает место и какие папки выросли
+	it=Mappa del disco: cosa occupa spazio e quali cartelle sono cresciute
+See what fills a drive, and which folders grew ({})
+	de=Zeigt, was ein Laufwerk füllt und welche Ordner gewachsen sind ({})
+	ru=Показывает, что занимает место на диске и какие папки выросли ({})
+	it=Mostra cosa occupa spazio su un disco e quali cartelle sono cresciute ({})
+Show what fills it…
+	de=Zeigen, was ihn füllt…
+	ru=Показать, что занимает место…
+	it=Mostra cosa occupa spazio…
+Shows what fills a drive, as a map you can click into. After a scan, folders show their size in all lists, and later scans tell you which folders grew.
+	de=Zeigt als Karte zum Hineinklicken, was ein Laufwerk füllt. Nach einem Scan zeigen Ordner in allen Listen ihre Größe, und spätere Scans sagen, welche Ordner gewachsen sind.
+	ru=Показывает, что занимает место на диске, в виде карты, по которой можно щёлкать. После сканирования размер папок виден во всех списках, а следующие сканирования покажут, какие папки выросли.
+	it=Mostra cosa occupa spazio su un disco, come una mappa in cui entrare con un clic. Dopo una scansione le cartelle mostrano la loro dimensione in tutti gli elenchi, e le scansioni successive dicono quali cartelle sono cresciute.
+Click Drive map, choose a drive and press Scan. What grew shows the folders that got bigger since an earlier scan.
+	de=Klicke auf Speicherkarte, wähle ein Laufwerk und drücke Scannen. Unter Gewachsen stehen die Ordner, die seit einem früheren Scan größer geworden sind.
+	ru=Щёлкните «Карта диска», выберите диск и нажмите «Сканировать». «Что выросло» показывает папки, которые стали больше с прошлого сканирования.
+	it=Fai clic su Mappa del disco, scegli un disco e premi Scansiona. Cosa è cresciuto mostra le cartelle diventate più grandi rispetto a una scansione precedente.
+Scanned without administrator rights: that takes longer, and some folders stay closed to it
+	de=Ohne Administratorrechte gescannt: Das dauert länger, und manche Ordner bleiben verschlossen
+	ru=Просканировано без прав администратора: это дольше, и некоторые папки недоступны
+	it=Scansione senza diritti di amministratore: richiede più tempo e alcune cartelle restano inaccessibili
+The fast scan didn't work, so the folders were read one by one: {e}
+	de=Der schnelle Scan hat nicht funktioniert, darum wurden die Ordner einzeln gelesen: {e}
+	ru=Быстрое сканирование не удалось, поэтому папки прочитаны по одной: {e}
+	it=La scansione veloce non ha funzionato, quindi le cartelle sono state lette una per una: {e}
+The sizes could not be saved for next time: {e}
+	de=Die Größen konnten nicht für das nächste Mal gespeichert werden: {e}
+	ru=Не удалось сохранить размеры на будущее: {e}
+	it=Non è stato possibile salvare le dimensioni per la prossima volta: {e}
+Everything smaller
+	de=Alles Kleinere
+	ru=Всё, что меньше
+	it=Tutto il resto, più piccolo
+Everything smaller in {}
+	de=Alles Kleinere in {}
+	ru=Всё, что меньше, в {}
+	it=Tutto il resto, più piccolo, in {}
+{} of the drive
+	de={} des Laufwerks
+	ru={} диска
+	it={} del disco
+Show what fills it
+	de=Zeigen, was ihn füllt
+	ru=Показать, что занимает место
+	it=Mostra cosa occupa spazio
+Show in the map
+	de=In der Karte zeigen
+	ru=Показать на карте
+	it=Mostra nella mappa
+Measuring folders on {}
+	de=Ordner auf {} werden gemessen
+	ru=Измерение папок на {}
+	it=Misurazione delle cartelle su {}
+Could not read {}: {e}
+	de={} konnte nicht gelesen werden: {e}
+	ru=Не удалось прочитать {}: {e}
+	it=Impossibile leggere {}: {e}
+Choose a drive
+	de=Laufwerk wählen
+	ru=Выберите диск
+	it=Scegli un disco
+Fast scan as administrator
+	de=Schneller Scan als Administrator
+	ru=Быстрое сканирование с правами администратора
+	it=Scansione veloce come amministratore
+Windows asks for your permission. Then the whole drive is read at once instead of folder by folder, including folders that are closed to you. Nothing is changed.
+	de=Windows fragt um Erlaubnis. Dann wird das ganze Laufwerk auf einmal gelesen statt Ordner für Ordner, auch Ordner, die dir verschlossen sind. Nichts wird verändert.
+	ru=Windows попросит разрешения. Затем весь диск читается сразу, а не папка за папкой, включая недоступные вам папки. Ничего не меняется.
+	it=Windows chiede il permesso. Poi l'intero disco viene letto in una volta invece che cartella per cartella, comprese le cartelle a cui non hai accesso. Non viene modificato nulla.
+Scanned: {}
+	de=Gescannt: {}
+	ru=Просканировано: {}
+	it=Scansione: {}
+{} in {}
+	de={} in {}
+	ru={}, {}
+	it={} in {}
+not seen: {}
+	de=nicht gesehen: {}
+	ru=не видно: {}
+	it=non visti: {}
+Shows which folders and files take up the space on a drive, as a map. After a scan, folders also show their size in all lists, and later scans tell you which folders grew.
+	de=Zeigt als Karte, welche Ordner und Dateien den Platz auf einem Laufwerk belegen. Nach einem Scan zeigen Ordner auch in allen Listen ihre Größe, und spätere Scans sagen, welche Ordner gewachsen sind.
+	ru=Показывает в виде карты, какие папки и файлы занимают место на диске. После сканирования размер папок виден и во всех списках, а следующие сканирования покажут, какие папки выросли.
+	it=Mostra come una mappa quali cartelle e file occupano lo spazio su un disco. Dopo una scansione le cartelle mostrano la loro dimensione anche in tutti gli elenchi, e le scansioni successive dicono quali cartelle sono cresciute.
+A network drive is read folder by folder, which can take a while. You can go on working meanwhile.
+	de=Ein Netzlaufwerk wird Ordner für Ordner gelesen, das kann eine Weile dauern. Du kannst währenddessen weiterarbeiten.
+	ru=Сетевой диск читается папка за папкой, это может занять время. Тем временем можно продолжать работу.
+	it=Un'unità di rete viene letta cartella per cartella, e può volerci un po'. Intanto puoi continuare a lavorare.
+Map
+	de=Karte
+	ru=Карта
+	it=Mappa
+What grew
+	de=Gewachsen
+	ru=Что выросло
+	it=Cosa è cresciuto
+Growth
+	de=Zuwachs
+	ru=Прирост
+	it=Crescita
+Smaller files in this folder: {} in {}
+	de=Kleinere Dateien in diesem Ordner: {} in {}
+	ru=Меньшие файлы в этой папке: {}, {}
+	it=File più piccoli in questa cartella: {} in {}
+This was the first fast scan of this drive. After the next one you see here which folders grew.
+	de=Das war der erste schnelle Scan dieses Laufwerks. Nach dem nächsten siehst du hier, welche Ordner gewachsen sind.
+	ru=Это было первое быстрое сканирование этого диска. После следующего здесь будет видно, какие папки выросли.
+	it=Questa è stata la prima scansione veloce di questo disco. Dopo la prossima vedrai qui quali cartelle sono cresciute.
+This was the first scan of this drive. After the next one you see here which folders grew.
+	de=Das war der erste Scan dieses Laufwerks. Nach dem nächsten siehst du hier, welche Ordner gewachsen sind.
+	ru=Это было первое сканирование этого диска. После следующего здесь будет видно, какие папки выросли.
+	it=Questa è stata la prima scansione di questo disco. Dopo la prossima vedrai qui quali cartelle sono cresciute.
+Compared with
+	de=Verglichen mit
+	ru=По сравнению с
+	it=Rispetto a
+the whole drive: {}
+	de=das ganze Laufwerk: {}
+	ru=весь диск: {}
+	it=l'intero disco: {}
+No folder grew notably.
+	de=Kein Ordner ist nennenswert gewachsen.
+	ru=Ни одна папка заметно не выросла.
+	it=Nessuna cartella è cresciuta in modo rilevante.
+new, {}
+	de=neu, {}
+	ru=новая, {}
+	it=nuova, {}
+This folder is empty
+	de=Dieser Ordner ist leer
+	ru=Эта папка пуста
+	it=Questa cartella è vuota
+{} before, {} now
+	de=vorher {}, jetzt {}
+	ru=было {}, стало {}
+	it=prima {}, ora {}
