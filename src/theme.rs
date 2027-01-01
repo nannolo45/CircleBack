@@ -853,6 +853,7 @@ pub enum Glyph {
     Send,
     Broom,
     Eject,
+    Map,
 }
 
 pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
@@ -1082,6 +1083,12 @@ pub fn paint_glyph(p: &egui::Painter, rect: Rect, g: Glyph, color: Color32) {
                 color,
                 Stroke::NONE,
             ));
+        }
+        Glyph::Map => {
+            rect_at(2.0, 2.5, 14.0, 13.5, 1.0);
+            line(&[(8.5, 2.5), (8.5, 13.5)]);
+            line(&[(8.5, 8.5), (14.0, 8.5)]);
+            line(&[(11.5, 8.5), (11.5, 13.5)]);
         }
         Glyph::Broom => {
             line(&[(13.5, 2.0), (9.3, 6.7)]);

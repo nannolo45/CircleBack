@@ -43,8 +43,10 @@ mod bin_ui;
 mod list_tools;
 pub(crate) use list_tools::Click;
 mod cleanup_ui;
+mod usage_ui;
 mod results_ui;
 mod news_ui;
+mod compare_ui;
 use news_ui::Spot;
 use results_ui::{Picked, ResultCols, outermost, result_row, result_titles};
 
@@ -155,7 +157,7 @@ impl Field {
         self == Field::Size
     }
 
-    /// `extra` is what a folder shows under Size: its item count, or the
+    /// `extra` is what a folder shows under Size: its size, item count, or the
     /// free space of a drive.
     fn text(self, e: &Entry, miller: bool, extra: Option<&str>) -> String {
         match self {
@@ -402,6 +404,8 @@ struct Persisted {
     custom_titlebar: bool,
     /// Close, minimize and maximize on the left of the title bar.
     buttons_left: bool,
+    /// The Drive map asks for administrator rights to scan faster.
+    fast_scan: bool,
     /// Double-click or Enter on a program runs it without asking.
     run_without_asking: bool,
     /// CircleBack's own bin on drives without a Recycle Bin.
@@ -462,6 +466,7 @@ impl Default for Persisted {
             pins: Vec::new(),
             custom_titlebar: true,
             buttons_left: false,
+            fast_scan: true,
             run_without_asking: false,
             bin_off: false,
             moves_unchecked: false,
@@ -507,6 +512,10 @@ struct ViewCache {
     show_hidden: bool,
     /// None: as listed.
     sort: Option<Sort>,
+    /// Only what a comparison found different, and which result that is.
+    compare: Option<u64>,
+    /// The sizes of folders it is sorted by (`usage_ui::Page::rev`), or 0.
+    sizes: u64,
     indices: Arc<Vec<usize>>,
 }
 
@@ -935,6 +944,7 @@ enum Action {
     CancelAllOps,
     /// Stop the comparison before a removal, or the Clean up scan (None).
     CleanupStop(Option<u64>),
+    DriveMapStop,
     AnswerConflict(u64, crate::ops::Choice, bool),
     /// Bring back a conflict question put off with "Later".
     ShowConflict,
@@ -997,6 +1007,8 @@ enum Action {
     SendNearby,
     /// The Clean up page, for one drive when given.
     Cleanup(Option<PathBuf>),
+    /// What fills a drive; with the folder in front, when given.
+    DriveMap(Option<PathBuf>),
     /// How the disk behind a drive is doing; without one, the drive in front.
     DiskHealth(Option<PathBuf>),
     /// These drives, which leave together.
@@ -1030,6 +1042,21 @@ enum Action {
     OmniPath,
     TogglePreview,
     ToggleSplit,
+    /// Open the split view if it isn't.
+    OpenSplit,
+    /// Compare the two folders of the split view, or stop doing so.
+    Compare,
+    /// Compare the folders that are open now.
+    CompareAgain,
+    CompareStop,
+    /// List only what is different, or everything.
+    CompareOnly,
+    /// Copy what the other side lacks or has older; `within`: only these.
+    CompareCopy {
+        from: crate::compare::Side,
+        what: crate::compare::What,
+        within: Option<Vec<PathBuf>>,
+    },
     /// Give keyboard focus to pane 0 (left) or 1 (right) of the split view.
     FocusPane(usize),
     /// F5 / F6 in the split view: copy or move the selection to the other pane.
@@ -1068,6 +1095,8 @@ struct TabState {
     search: Option<Search>,
     /// The Clean up page is open in this tab.
     cleanup: bool,
+    /// The Drive map page is open in this tab.
+    map: bool,
 }
 
 pub struct App {
@@ -1229,6 +1258,10 @@ pub struct App {
     /// lives in `columns`/`active`/`back`/`forward`; the other one in `other`.
     pane: usize,
     other: Option<TabState>,
+    /// The two folders of the split view are being compared.
+    compare: Option<compare_ui::Comparison>,
+    /// Whether hidden files were shown when they were compared.
+    compare_hidden: bool,
     /// Whether the pane being drawn right now is the focused one.
     drawing_focused: bool,
     pins: Vec<PathBuf>,
@@ -1313,6 +1346,7 @@ pub struct App {
     /// Sending to and receiving from devices on the network.
     nearby: nearby_ui::Nearby,
     cleanup: cleanup_ui::Page,
+    usage: usage_ui::Page,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1324,6 +1358,7 @@ enum SideTarget {
     Recent,
     Starred,
     Cleanup,
+    DriveMap,
     Bin,
 }
 
@@ -1760,6 +1795,8 @@ impl App {
             split: false,
             pane: 0,
             other: None,
+            compare: None,
+            compare_hidden: false,
             drawing_focused: true,
             pins: persisted.pins,
             recent_dirs: persisted.recent_dirs,
@@ -1848,6 +1885,7 @@ impl App {
             news: news_ui::News::new(&persisted.last_version, persisted.news_cards, persisted.news_marks.clone(), persisted.news_marked),
             nearby: nearby_ui::Nearby::default(),
             cleanup: cleanup_ui::Page::default(),
+            usage: usage_ui::Page::new(&ctx, persisted.fast_scan),
         };
         app.organizer.set(&app.rules);
         app.nearby_startup();
@@ -2367,32 +2405,55 @@ impl App {
         let dir = &self.columns[i].dir;
         let as_listed = fs::is_drives(dir) && !self.folder_sorts.iter().any(|(p, _)| p == dir);
         let sort = (!as_listed).then(|| self.sort_for(dir));
-        let col = &mut self.columns[i];
+        let by_size = sort.is_some_and(|s| s.level_of(SortKey::Size).is_some());
+        let sizes = if by_size { self.usage.rev } else { 0 };
+        let col = &self.columns[i];
         let listing = self.loader.get(&col.dir)?;
         let generation = listing.generation;
         let entries = listing.entries.clone();
         let error = listing.error.clone();
 
+        let compare = self.compare.as_ref().and_then(|c| c.filter(&col.dir).map(|v| (c, v)));
+        let version = compare.map(|c| c.1);
+
         let valid = matches!(&col.cache, Some(c) if c.generation == generation
-            && c.filter == col.filter && c.show_hidden == show_hidden && c.sort == sort);
+            && c.compare == version && c.filter == col.filter && c.show_hidden == show_hidden && c.sort == sort && c.sizes == sizes);
+        let known: Vec<u64> = match sizes {
+            0 => Vec::new(),
+            _ if valid => Vec::new(),
+            _ => entries.iter().map(|e| if e.is_dir { self.folder_size(e).map_or(0, |s| s.0) } else { e.size }).collect(),
+        };
+        let col = &mut self.columns[i];
         if !valid {
             let f = Filter::parse(&col.filter);
             let mut indices: Vec<usize> = entries
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| (show_hidden || !e.hidden) && (f.is_empty() || f.matches(e)))
+                .filter(|(_, e)| compare.is_none_or(|(c, _)| c.mark(&e.path).is_some()))
                 .map(|(k, _)| k)
                 .collect();
             if let Some(sort) = sort {
-                sort_indices(&entries, &mut indices, sort);
+                sort_indices(&entries, &mut indices, sort, &known);
             }
             col.cache = Some(ViewCache {
                 generation,
                 filter: col.filter.clone(),
                 show_hidden,
                 sort,
+                compare: version,
+                sizes,
                 indices: Arc::new(indices),
             });
+            // What a comparison leaves out of the list must not stay selected:
+            // Delete would take a file that nobody sees.
+            if let Some((c, _)) = compare {
+                col.marked.retain(|p| c.mark(p).is_some());
+                if col.selected.as_ref().is_some_and(|p| c.mark(p).is_none()) {
+                    col.selected = None;
+                    col.anchor = None;
+                }
+            }
             col.sel_hint = None;
         }
         let indices = col
@@ -2501,7 +2562,7 @@ impl App {
 
     fn apply(&mut self, action: Action) {
         self.news.did(&action);
-        if self.cleanup_gate(&action) {
+        if self.cleanup_gate(&action) || self.usage_gate(&action) {
             return;
         }
         match action {
@@ -2668,6 +2729,7 @@ impl App {
                 self.ops.submit(Op::Compress { sources, dest });
             }
             Action::Cleanup(drive) => self.cleanup_open(drive),
+            Action::DriveMap(at) => self.usage_open(at),
             Action::DiskHealth(drive) => self.health_open(drive),
             Action::Eject(roots) => self.eject(roots),
             Action::OpenBin => self.bin_open(),
@@ -2941,6 +3003,9 @@ impl App {
                 self.loader.refresh_all();
                 self.counts.clear();
                 self.drives.expire();
+                if let Some(c) = self.compare.as_mut() {
+                    c.touch();
+                }
                 self.status = Some((tr!("Refreshed").to_owned(), false));
             }
             Action::ColumnWidth(d) if self.search.is_some() => {
@@ -3196,6 +3261,16 @@ impl App {
                     self.open_split(&dir);
                 }
             }
+            Action::OpenSplit => {
+                if !self.split {
+                    self.apply(Action::ToggleSplit);
+                }
+            }
+            Action::Compare => self.compare_toggle(),
+            Action::CompareAgain => self.compare_start(),
+            Action::CompareStop => self.compare_stop(),
+            Action::CompareOnly => self.compare_only(),
+            Action::CompareCopy { from, what, within } => self.compare_copy(from, what, within),
             Action::FocusPane(k) => self.focus_pane(k),
             Action::CopyToOther { mv } => {
                 let Some(dest) = self
@@ -3359,6 +3434,7 @@ impl App {
                 self.cleanup_stop_checks();
             }
             Action::CleanupStop(id) => self.cleanup_stop_work(id),
+            Action::DriveMapStop => self.usage_stop(),
             Action::AnswerConflict(id, c, all) => {
                 self.conflict_later.retain(|l| l.0 != id);
                 self.ops.answer(id, c, all);
@@ -3497,6 +3573,7 @@ impl App {
             scroll: true,
             search: None,
             cleanup: false,
+            map: false,
         });
         self.split = true;
         self.pane = 0;
@@ -3682,6 +3759,7 @@ impl App {
             scroll: true,
             search: self.search.take(),
             cleanup: std::mem::take(&mut self.cleanup.open),
+            map: std::mem::take(&mut self.usage.open),
         }
     }
 
@@ -3693,6 +3771,8 @@ impl App {
         self.search = t.search;
         self.cleanup.open = t.cleanup;
         self.cleanup.over = None;
+        self.usage.open = t.map;
+        self.usage.over = None;
         self.global_search = false;
         self.search_restart = None;
         self.path_edit = None;
@@ -3881,10 +3961,13 @@ impl App {
             let icon_x = (r.width() / 2.0).min(18.0);
             let icon = Rect::from_center_size(r.left_center() + vec2(icon_x, 0.0), Vec2::splat(15.0f32.min(r.width())));
             let cleaning = if k == self.tab { self.cleanup.open } else { self.tabs[k].cleanup };
+            let mapping = if k == self.tab { self.usage.open } else { self.tabs[k].map };
             let searching = if k == self.tab { self.search.as_ref() } else { self.tabs[k].search.as_ref() };
             let search_label = searching.map(|s| s.title.clone().unwrap_or_else(|| format!("“{}”", s.query)));
             if cleaning {
                 paint_glyph(&painter, icon, Glyph::Broom, pal.accent);
+            } else if mapping {
+                paint_glyph(&painter, icon, Glyph::Map, pal.accent);
             } else if search_label.is_some() {
                 paint_glyph(&painter, icon, Glyph::Search, pal.accent);
             } else if fs::is_drives(&dir) {
@@ -3902,6 +3985,7 @@ impl App {
                     Align2::LEFT_CENTER,
                     match &search_label {
                         _ if cleaning => tr!("Clean up").to_owned(),
+                        _ if mapping => tr!("Drive map").to_owned(),
                         Some(q) => q.clone(),
                         None => fs::display_name(&dir),
                     },
@@ -4678,7 +4762,7 @@ impl App {
         let filter_empty = self.columns[self.active].filter.is_empty();
         let selection_mode = self.selection_mode;
         let searching = self.search.is_some();
-        let cleaning = self.cleanup.open;
+        let cleaning = self.page_open();
         ctx.input_mut(|i| {
             use keymap::Command as C;
             // Split view: F5/F6 copy or move across (Total Commander style).
@@ -4707,11 +4791,13 @@ impl App {
                     C::NextTab => Action::SwitchTab((tab + 1) % ntabs),
                     C::PrevTab => Action::SwitchTab((tab + ntabs - 1) % ntabs),
                     C::ToggleSplit => Action::ToggleSplit,
+                    C::Compare => Action::Compare,
                     C::ColumnsView => Action::SetView(ViewMode::Columns),
                     C::DetailsView => Action::SetView(ViewMode::Details),
                     C::GridView => Action::SetView(ViewMode::Grid),
                     C::Drives => Action::Navigate(fs::drives_dir()),
                     C::Cleanup => Action::Cleanup(None),
+                    C::DriveMap => Action::DriveMap(None),
                     C::TogglePreview => Action::TogglePreview,
                     C::InfoPanel => Action::ToggleInfo,
                     C::Terminal => Action::ToggleTerminal,
@@ -4793,6 +4879,10 @@ impl App {
         }
         if self.cleanup.open {
             self.cleanup_keys(ctx);
+            return;
+        }
+        if self.usage.open {
+            self.usage_keys(ctx);
             return;
         }
         if self.search_keys(ctx) {
@@ -5112,7 +5202,7 @@ impl App {
                                     (Glyph::Details, ViewMode::Details, keymap::Command::DetailsView),
                                     (Glyph::Grid, ViewMode::Grid, keymap::Command::GridView),
                                 ] {
-                                    let on = self.view == v && !self.at_overview() && !self.cleanup.open;
+                                    let on = self.view == v && !self.at_overview() && !self.page_open();
                                     let r = small_toggle(ui, &pal, g, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
                                     self.ring_reg(Zone::Top, r.rect, Action::SetView(v));
                                     if r.clicked() {
@@ -5139,6 +5229,9 @@ impl App {
                         };
                         let r = icon_button(ui, &pal, g, true, on).on_hover_text(format!("{} ({})", c.label(), km.label(c)));
                         self.ring_reg(Zone::Top, r.rect, act.clone());
+                        if item == ToolItem::Split {
+                            self.news.place(ui, &pal, Spot::Split, &r, false);
+                        }
                         if r.clicked() {
                             self.actions.push(act);
                         }
@@ -5314,6 +5407,9 @@ impl App {
     fn list_sort(&self) -> Option<(crate::search::ResultSort, bool, usize)> {
         if self.cleanup.open {
             return self.cleanup_sort();
+        }
+        if self.usage.open {
+            return self.usage_sort();
         }
         let l = &self.search.as_ref()?.sort;
         l.first().map(|&(by, up)| (by, up, l.len() - 1))
@@ -6014,9 +6110,9 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let cleaning = self.cleanup.open;
-        // No folder is lit up while the Clean up page is in front of it.
-        let cur = if cleaning { PathBuf::from("\0") } else { self.current_dir() };
+        // No folder is lit up while a page is in front of it.
+        let paged = self.page_open();
+        let cur = if paged { PathBuf::from("\0") } else { self.current_dir() };
         self.side_items_next.clear();
         // Settings, always at the bottom left.
         egui::Panel::bottom("side_settings")
@@ -6056,7 +6152,7 @@ impl App {
                         self.actions.push(Action::Navigate(h));
                     }
                 }
-                let showing = self.search.as_ref().filter(|_| !cleaning).and_then(|s| s.title.clone());
+                let showing = self.search.as_ref().filter(|_| !paged).and_then(|s| s.title.clone());
                 let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Clock), tr!("Recent"), "", showing.as_deref() == Some(tr!("Recent")));
                 self.side_register(&r, SideTarget::Recent, tr!("Recent"));
                 if r.clicked() {
@@ -6079,12 +6175,19 @@ impl App {
                 if r.middle_clicked() {
                     self.actions.push(Action::NewTab(all));
                 }
-                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Broom), tr!("Clean up"), "", cleaning)
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Broom), tr!("Clean up"), "", self.cleanup.open)
                     .on_hover_text(trf!("Find duplicates, large files and more ({})", self.keymap.label(keymap::Command::Cleanup)));
                 self.news.place(ui, &pal, Spot::Cleanup, &r, true);
                 self.side_register(&r, SideTarget::Cleanup, tr!("Clean up"));
                 if r.clicked() {
                     self.actions.push(Action::Cleanup(None));
+                }
+                let r = side_item(ui, &pal, SideIcon::Glyph(Glyph::Map), tr!("Drive map"), "", self.usage.open)
+                    .on_hover_text(trf!("See what fills a drive, and which folders grew ({})", self.keymap.label(keymap::Command::DriveMap)));
+                self.news.place(ui, &pal, Spot::DriveMap, &r, true);
+                self.side_register(&r, SideTarget::DriveMap, tr!("Drive map"));
+                if r.clicked() {
+                    self.actions.push(Action::DriveMap(None));
                 }
                 let n = self.bins.count();
                 if n > 0 || self.bins.possible() || self.news.is_new(Spot::Bin) || self.news.aim() == Some(Spot::Bin) {
@@ -6410,6 +6513,7 @@ impl App {
         add(tr!("Saved view"), tr!("Save current view…").into(), String::new(), vec![Action::SaveViewDialog]);
         add(tr!("Go to"), tr!("Drives: free space on all drives").into(), k(C::Drives), vec![Action::Navigate(fs::drives_dir())]);
         add(tr!("Go to"), tr!("Clean up: duplicates, large files and more").into(), k(C::Cleanup), vec![Action::Cleanup(None)]);
+        add(tr!("Go to"), tr!("Drive map: what fills a drive, and which folders grew").into(), k(C::DriveMap), vec![Action::DriveMap(None)]);
         add(tr!("Go to"), tr!("Disk health: is this drive about to fail?").into(), String::new(), vec![Action::DiskHealth(None)]);
         for roots in ejectable {
             add(tr!("Go to"), trf!("Eject {}", platform_drive_name(&roots[0])), String::new(), vec![Action::Eject(roots)]);
@@ -6449,6 +6553,7 @@ impl App {
         add(tr!("View"), if self.list_thumbs { tr!("Hide small thumbnails in lists").into() } else { tr!("Show small thumbnails in lists").into() }, String::new(), vec![Action::ToggleListThumbs]);
         add(tr!("View"), if self.show_preview { tr!("Hide preview pane").into() } else { tr!("Show preview pane").into() }, k(C::TogglePreview), vec![Action::TogglePreview]);
         add(tr!("View"), if self.split { tr!("Close split view").into() } else { tr!("Split view").into() }, k(C::ToggleSplit), vec![Action::ToggleSplit]);
+        add(tr!("View"), if self.compare.is_some() { tr!("Stop comparing").into() } else { tr!("Compare two folders").into() }, k(C::Compare), vec![Action::Compare]);
         add(tr!("View"), if self.show_hidden { tr!("Hide hidden files").into() } else { tr!("Show hidden files").into() }, k(C::ToggleHidden), vec![Action::ToggleHidden]);
         let fields = match self.view {
             ViewMode::Columns => self.miller_fields.clone(),
@@ -7425,6 +7530,7 @@ impl App {
                 SideTarget::Recent => self.apply(Action::ShowRecent),
                 SideTarget::Starred => self.apply(Action::ShowStarred),
                 SideTarget::Cleanup => self.apply(Action::Cleanup(None)),
+                SideTarget::DriveMap => self.apply(Action::DriveMap(None)),
                 SideTarget::Bin => self.apply(Action::OpenBin),
             }
         }
@@ -7489,6 +7595,10 @@ impl App {
                 let other = 1 - self.pane;
                 self.actions.push(Action::FocusPane(other));
                 self.actions.push(Action::Navigate(p.to_path_buf()));
+                ui.close();
+            }
+            if drive && news_ui::menu_new(ui, &self.pal, tr!("Show what fills it\u{2026}"), self.news.is_new(Spot::DriveMap)).clicked() {
+                self.actions.push(Action::DriveMap(Some(p.to_path_buf())));
                 ui.close();
             }
             if drive {
@@ -8107,14 +8217,14 @@ impl App {
     fn status_bar(&mut self, ui: &mut Ui) {
         self.moves_window(ui, ui.max_rect().expand2(vec2(12.0, 2.0)));
         let pal = self.pal;
-        let cleaning = self.cleanup.open;
+        let cleaning = self.page_open();
         ui.horizontal(|ui| {
             ui.set_height(22.0);
             ui.spacing_mut().item_spacing.x = 14.0;
             let small = |t: String, c: Color32| RichText::new(t).size(theme::TEXT_S).color(c);
             let a = self.active;
             if cleaning {
-                ui.label(small(tr!("Clean up").to_owned(), pal.text));
+                ui.label(small(if self.usage.open { tr!("Drive map") } else { tr!("Clean up") }.to_owned(), pal.text));
             } else if let Some(s) = &self.search {
                 ui.label(small(trf!("{} items", s.count()), pal.text));
                 let n = s.marked_count();
@@ -8272,6 +8382,7 @@ impl App {
         };
         let keys = [
             (key(C::Rename), tr!("Rename").to_owned(), Action::Rename),
+            (key(C::Compare), if self.compare.is_some() { tr!("Stop comparing").to_owned() } else { tr!("Compare").to_owned() }, Action::Compare),
             (key(C::CopyToOther), if right { trf!("Copy to right") } else { trf!("Copy to left") }, Action::CopyToOther { mv: false }),
             (key(C::MoveToOther), if right { trf!("Move to right") } else { trf!("Move to left") }, Action::CopyToOther { mv: true }),
             (key(C::NewFolder), tr!("New folder").to_owned(), Action::NewFolder(self.current_dir())),
@@ -8294,8 +8405,13 @@ impl App {
                 5.0,
                 if resp.hovered() { pal.hover_solid() } else { pal.chrome },
             );
+            if matches!(act, Action::Compare) {
+                self.news.place(ui, &pal, Spot::Compare, &resp, false);
+            }
             let g1 = ui.painter().layout_no_wrap(key, FontId::proportional(theme::TEXT_S), pal.accent);
-            let g2 = ui.painter().layout_no_wrap(label, FontId::proportional(theme::TEXT_S), pal.text);
+            let mut job = egui::text::LayoutJob::simple_singleline(label, FontId::proportional(theme::TEXT_S), pal.text);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((w - g1.size().x - 16.0).max(0.0));
+            let g2 = ui.painter().layout_job(job);
             let total = g1.size().x + 8.0 + g2.size().x;
             let x0 = r.center().x - total / 2.0;
             let y = r.center().y - g1.size().y / 2.0;
@@ -8349,6 +8465,8 @@ impl App {
         if step != 0 {
             if self.cleanup.open {
                 self.cleanup_step(step);
+            } else if self.usage.open {
+                self.usage_step(step);
             } else if let Some(s) = self.search.as_mut() {
                 s.step(step);
             } else {
@@ -8720,6 +8838,9 @@ impl App {
         if self.cleanup.open {
             return self.cleanup_entry();
         }
+        if self.usage.open {
+            return self.usage_entry();
+        }
         if let Some(s) = &self.search {
             return s.selected().cloned();
         }
@@ -8827,10 +8948,14 @@ impl App {
                         None => tr!("Drive").to_owned(),
                     }
                 } else if e.is_dir {
-                    match count {
+                    let mut t = match count {
                         Some(n) => trf!("Folder · {n} items"),
                         None => tr!("Folder").to_owned(),
+                    };
+                    if let Some(size) = self.folder_size_text(&e) {
+                        t.push_str(&format!(" · {size}"));
                     }
+                    t
                 } else {
                     format!("{} · {}", fs::kind_label(&e), fs::format_size(e.size))
                 };
@@ -9278,7 +9403,7 @@ impl App {
 
     fn split_view(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let full = ui.max_rect();
+        let full = ui.available_rect_before_wrap();
         if !pal.glass() {
             ui.painter().rect_filled(full, 0.0, pal.tabbar);
         }
@@ -9613,7 +9738,9 @@ impl App {
         if view.len() == 0 {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
-                RichText::new(if self.columns[i].filter.is_empty() {
+                RichText::new(if let Some(t) = self.compare_empty(i) {
+                    t
+                } else if self.columns[i].filter.is_empty() {
                     tr!("    Empty folder")
                 } else {
                     tr!("    No matches here.\n    Enter searches subfolders.")
@@ -9858,10 +9985,13 @@ impl App {
         };
         let look = custom.then(|| self.folder_look(&e.path));
         let drop_target = self.drop_hover.as_ref() == Some(&e.path);
-        // What a folder shows in the Size slot: item count, or drive free space.
+        // What a folder shows in the Size slot: its size once its drive was
+        // scanned, before that the item count; or a drive's free space.
         let extra = if e.is_dir && fields.contains(&Field::Size) {
             if is_drive {
                 self.drives.get(&e.path).map(|d| trf!("{} free", fs::format_size(d.free)))
+            } else if let Some(t) = self.folder_size_text(e) {
+                Some(t)
             } else {
                 self.folder_count(&e.path).map(|n| {
                     if chevron { n.to_string() } else { trf!("{n} items") }
@@ -9957,7 +10087,11 @@ impl App {
             },
         } }
         let dir_of_row = self.columns[col].dir.clone();
-        if let Some(m) = self.git.mark(&self.ctx, &dir_of_row, &e.path) {
+        if self.compare.is_some() {
+            if let Some(c) = self.compare_badge(painter, icon_rect, &e.path, &resp).filter(|_| !strong_sel) {
+                color = if e.hidden || cut { c.gamma_multiply(0.5) } else { c };
+            }
+        } else if let Some(m) = self.git.mark(&self.ctx, &dir_of_row, &e.path) {
             use crate::git::Mark;
             let c = match m {
                 Mark::Modified | Mark::Dirty => Color32::from_rgb(230, 160, 60),
@@ -10122,6 +10256,12 @@ impl App {
             self.actions.push(Action::Cleanup(Some(path.to_path_buf())));
             ui.close();
         }
+        // A drive, or a folder whose size is known from a scan.
+        let known = is_dir && !at_root && self.folder_size(&Entry { path: path.to_path_buf(), ..Entry::default() }).is_some();
+        if (at_root || known) && news_ui::menu_new(ui, &self.pal, tr!("Show what fills it\u{2026}"), self.news.is_new(Spot::DriveMap)).clicked() {
+            self.actions.push(Action::DriveMap(Some(path.to_path_buf())));
+            ui.close();
+        }
         if at_root {
             self.eject_item(ui, path);
         }
@@ -10134,6 +10274,7 @@ impl App {
             self.actions.push(Action::Navigate(path.to_path_buf()));
             ui.close();
         }
+        self.compare_menu(ui);
         if is_dir && !at_root && !self.pins.iter().any(|p| p == path) {
             if ui.button(tr!("Add to Favorites")).clicked() {
                 self.actions.push(Action::Pin(path.to_path_buf()));
@@ -10604,7 +10745,9 @@ impl App {
         if view.len() == 0 {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
-                RichText::new(if self.columns[a].filter.is_empty() {
+                RichText::new(if let Some(t) = self.compare_empty(a) {
+                    t
+                } else if self.columns[a].filter.is_empty() {
                     tr!("      Empty folder")
                 } else {
                     tr!("      No matches here. Press Enter to search subfolders.")
@@ -10709,7 +10852,9 @@ impl App {
         if view.len() == 0 {
             body_ui.add_space(theme::SP_M);
             body_ui.label(
-                RichText::new(if self.columns[a].filter.is_empty() {
+                RichText::new(if let Some(t) = self.compare_empty(a) {
+                    t
+                } else if self.columns[a].filter.is_empty() {
                     tr!("      Empty folder")
                 } else {
                     tr!("      No matches here. Press Enter to search subfolders.")
@@ -10840,6 +10985,10 @@ impl App {
             paint_glyph(&painter, sr, Glyph::StarFilled, Color32::from_rgb(240, 190, 60));
         }
         let mut color = if strong_sel { pal.sel_text } else { pal.text };
+        let corner = Rect::from_min_max(pic.min + vec2(8.0, 0.0), pic.max - vec2(0.0, 6.0));
+        if let Some(c) = self.compare_badge(&painter, corner, &e.path, &resp).filter(|_| !strong_sel) {
+            color = c;
+        }
         if dim {
             color = color.gamma_multiply(0.5);
         }
@@ -11241,7 +11390,8 @@ pub(crate) fn day_of() -> impl Fn(Option<std::time::SystemTime>) -> Option<i64> 
     move |t| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| (d.as_secs() as i64 + offset).div_euclid(86_400))
 }
 
-fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
+/// `sizes`: of all entries, with those of folders; may be empty.
+fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort, sizes: &[u64]) {
     use std::cmp::Ordering;
     let levels = sort.levels();
     let n = levels.len();
@@ -11262,7 +11412,7 @@ fn sort_indices(entries: &[Entry], idx: &mut [usize], sort: Sort) {
                 SortKey::Modified => day(x.modified).cmp(&day(y.modified)),
                 SortKey::Created if last => x.created.cmp(&y.created),
                 SortKey::Created => day(x.created).cmp(&day(y.created)),
-                SortKey::Size => x.size.cmp(&y.size),
+                SortKey::Size => sizes.get(a).unwrap_or(&x.size).cmp(sizes.get(b).unwrap_or(&y.size)),
                 SortKey::Kind => fs::kind_label(x).cmp(&fs::kind_label(y)),
             };
             let o = if asc { o } else { o.reverse() };
@@ -12563,6 +12713,10 @@ impl eframe::App for App {
             self.eject_done(id);
             self.refresh_results(r.undo.as_ref());
             self.cleanup_ops_done(id, &r.no_trash);
+            if let Some(c) = self.compare.as_mut() {
+                c.touch();
+            }
+            self.usage_ops_done();
             if let Some(u) = r.undo {
                 self.undo_stack.push(u);
                 if self.undo_stack.len() > 100 {
@@ -12585,6 +12739,8 @@ impl eframe::App for App {
         self.updater.poll(&ctx);
         self.nearby_poll();
         self.cleanup_poll();
+        self.compare_poll();
+        self.usage_poll();
         self.health.poll();
         self.bin_poll();
         if let Some(t) = self.search_restart {
@@ -12714,7 +12870,9 @@ impl eframe::App for App {
         } else {
             self.term_rect = None;
         }
-        let work = self.cleanup_work();
+        let mut work = self.cleanup_work();
+        work.extend(self.compare_work());
+        work.extend(self.usage_work());
         if !self.ops.jobs.is_empty() || !work.is_empty() {
             egui::Panel::bottom("ops")
                 .frame(bar(pal.chrome, 12, 6))
@@ -12727,15 +12885,15 @@ impl eframe::App for App {
                 .show_separator_line(seps)
                 .show(ui, |ui| self.nearby_panel(ui));
         }
-        // The Clean up page takes the place of everything about the files.
-        let cleaning = self.cleanup.open;
+        // A page takes the place of everything about the files.
+        let cleaning = self.page_open();
         if self.split && !cleaning {
             egui::Panel::bottom("fkeys")
                 .frame(bar(on_glass(if tiled { pal.chrome } else { pal.tabbar }), 6, 3))
                 .show_separator_line(false)
                 .show(ui, |ui| self.fkey_bar(ui));
         }
-        if self.show_preview && (!cleaning || self.cleanup.reviewing()) {
+        if self.show_preview && (!cleaning || self.cleanup.open && self.cleanup.reviewing()) {
             let under = ui.painter().add(egui::Shape::Noop);
             let pane = if glass { egui::Frame::new().outer_margin(egui::Margin::same(half)) } else { bar(pal.chrome, 0, 0) };
             let lo = if self.info_mode { 380.0 } else { 200.0 };
@@ -12835,9 +12993,18 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(center)
             .show(ui, |ui| {
-                if cleaning {
+                if self.usage.open {
+                    self.usage_view(ui);
+                } else if cleaning {
                     self.cleanup_view(ui);
                 } else if self.split {
+                    if self.compare.is_some() {
+                        let m = egui::Margin::symmetric(theme::SP_M as i8, 6);
+                        egui::Panel::top("compare")
+                            .frame(egui::Frame::new().inner_margin(m))
+                            .show_separator_line(false)
+                            .show(ui, |ui| self.compare_bar(ui));
+                    }
                     self.split_view(ui);
                 } else {
                     self.drawing_focused = true;
@@ -13106,6 +13273,7 @@ impl eframe::App for App {
             action_bar: self.action_bar,
             custom_titlebar: self.custom_titlebar,
             buttons_left: self.buttons_left,
+            fast_scan: self.usage.fast,
             run_without_asking: self.run_without_asking,
             bin_off: !crate::drivebin::ON.load(std::sync::atomic::Ordering::Relaxed),
             moves_unchecked: !crate::copy::CHECK_MOVES.load(std::sync::atomic::Ordering::Relaxed),
@@ -13189,7 +13357,7 @@ mod tests {
         let all = [e("a", true, 10), e("b", true, 30), e("c", true, 20), e("d.txt", false, 5), e("e.txt", false, 9)];
         let order = |s: Sort| {
             let mut idx: Vec<usize> = (0..all.len()).collect();
-            sort_indices(&all, &mut idx, s);
+            sort_indices(&all, &mut idx, s, &[]);
             idx.iter().map(|&k| all[k].name.as_str()).collect::<Vec<_>>().join(" ")
         };
         let by_date = Sort::default().with_primary(SortKey::Modified);

@@ -31,6 +31,12 @@ pub enum Op {
         sources: Vec<PathBuf>,
         dest_dir: PathBuf,
     },
+    /// Copy what another folder lacks or has in an older version: items from
+    /// several folders, each with the folder it goes to, all inside `to`.
+    CopyAcross {
+        items: Vec<(PathBuf, PathBuf)>,
+        to: PathBuf,
+    },
     Trash {
         paths: Vec<PathBuf>,
     },
@@ -109,6 +115,7 @@ impl Op {
             Op::Move { sources, dest_dir } => {
                 trf!("Moving {} to {}", n(sources.len()), fs::display_name(dest_dir))
             }
+            Op::CopyAcross { items, to } => trf!("Copying {} to {}", n(items.len()), fs::display_name(to)),
             Op::Trash { paths } => trf!("Moving {} to the {TRASH_NAME}", n(paths.len())),
             Op::DeletePermanently { paths } => trf!("Deleting {}", n(paths.len())),
             Op::Rename { .. } => tr!("Renaming").to_owned(),
@@ -129,7 +136,7 @@ impl Op {
 
     /// Moves a lot of data, so that many at once would only slow each other.
     fn heavy(&self) -> bool {
-        matches!(self, Op::Copy { .. } | Op::Move { .. } | Op::Compress { .. } | Op::Extract { .. })
+        matches!(self, Op::Copy { .. } | Op::CopyAcross { .. } | Op::Move { .. } | Op::Compress { .. } | Op::Extract { .. })
     }
 
     /// Everything this touches. Looks at the disk.
@@ -144,6 +151,14 @@ impl Op {
                     c.reads(s);
                     if let Some(n) = s.file_name() {
                         c.makes(&dest_dir.join(n));
+                    }
+                }
+            }
+            Op::CopyAcross { items, .. } => {
+                for (s, dir) in items {
+                    c.reads(s);
+                    if let Some(n) = s.file_name() {
+                        c.makes(&dir.join(n));
                     }
                 }
             }
@@ -1049,6 +1064,10 @@ impl<'a> Worker<'a> {
                 there = self.transfer(&sources, &dest_dir, true, &mut steps, &mut select, &mut errors);
                 stays = true;
             }
+            Op::CopyAcross { items, to } => {
+                undo_label = trf!("copy of {}", count(items.len()));
+                self.copy_across(&items, &to, &mut steps, &mut errors);
+            }
             Op::Trash { paths } => {
                 undo_label = trf!("delete of {}", count(paths.len()));
                 let total = paths.len();
@@ -1728,6 +1747,51 @@ impl<'a> Worker<'a> {
             }
         }
         self.copy_batch(batch, dest_dir, mv, steps, select, errors);
+    }
+
+    /// Copy each item to a folder of its own. What is there already is asked
+    /// about, and an answer for all counts for the whole job.
+    fn copy_across(&mut self, items: &[(PathBuf, PathBuf)], to: &Path, steps: &mut Vec<UndoStep>, errors: &mut Vec<String>) {
+        self.update(|p| p.total_items = items.len() as u64);
+        let mut batch = Batch::default();
+        let mut remembered = Remembered::default();
+        for (src, dir) in items {
+            if self.checkpoint().is_err() {
+                errors.push(CANCELLED.into());
+                return;
+            }
+            let Some(name) = src.file_name() else { continue };
+            let mut dst = dir.join(name);
+            let mut replace = false;
+            if src.is_dir() && dst.is_dir() {
+                // Made since the folders were compared. What is in it may
+                // not be lost, and only comparing again tells what it lacks.
+                errors.push(trf!("{}: this folder exists on the other side now. Compare again", fs::display_name(src)));
+                continue;
+            }
+            if std::fs::symlink_metadata(&dst).is_ok() {
+                match self.ask(src, &dst, &mut remembered) {
+                    None => {
+                        errors.push(CANCELLED.into());
+                        return;
+                    }
+                    Some(Choice::Skip | Choice::Merge) => {
+                        self.update(|p| p.done_items += 1);
+                        continue;
+                    }
+                    Some(Choice::KeepBoth) => dst = fs::unique_dest(dir, &name.to_string_lossy()),
+                    Some(Choice::Replace) => replace = true,
+                }
+            }
+            // A free name may be that of an item which is still to come.
+            if batch.has(&dst) {
+                errors.push(trf!("{}: another item of that name is copied too", fs::display_name(src)));
+                continue;
+            }
+            let target = if replace { work_name(dir) } else { dst.clone() };
+            batch.add(Pending { src: src.clone(), dst, target, replace });
+        }
+        self.copy_batch(batch, to, false, steps, &mut None, errors);
     }
 
     /// Nothing is ever written over, and what is replaced has to be in a bin
@@ -2688,6 +2752,36 @@ impl Worker<'_> {
 mod tests {
     use super::*;
 
+    /// Run a job that asks, and answer its first question for all.
+    fn answered(choice: Choice, op: Op) -> OpResult {
+        let ctrl = Arc::new(Ctrl {
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            answer: Mutex::new(None),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            last_repaint: AtomicU64::new(0),
+        });
+        let c = ctrl.clone();
+        let t = std::thread::spawn(move || {
+            for _ in 0..1000 {
+                if c.progress.lock().unwrap().conflict.is_some() {
+                    *c.answer.lock().unwrap() = Some((choice, true));
+                    c.cv.notify_all();
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            false
+        });
+        let ctx = egui::Context::default();
+        let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op);
+        assert!(t.join().unwrap(), "asked");
+        let p = ctrl.progress.lock().unwrap().clone();
+        assert_eq!(p.done_bytes, p.total_bytes);
+        r
+    }
+
     pub(super) fn run(op: Op) -> OpResult {
         let ctrl = Ctrl {
             paused: AtomicBool::new(false),
@@ -2756,34 +2850,6 @@ mod tests {
         std::fs::write(dir.join("x/a.txt"), "x").unwrap();
         std::fs::write(dir.join("y/a.txt"), "y").unwrap();
         std::fs::write(dir.join("out/n/keep"), "old").unwrap();
-        let answered = |choice: Choice, op: Op| {
-            let ctrl = Arc::new(Ctrl {
-                paused: AtomicBool::new(false),
-                cancel: AtomicBool::new(false),
-                answer: Mutex::new(None),
-                cv: Condvar::new(),
-                progress: Mutex::new(Progress::default()),
-                last_repaint: AtomicU64::new(0),
-            });
-            let c = ctrl.clone();
-            let t = std::thread::spawn(move || {
-                for _ in 0..1000 {
-                    if c.progress.lock().unwrap().conflict.is_some() {
-                        *c.answer.lock().unwrap() = Some((choice, true));
-                        c.cv.notify_all();
-                        return true;
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                false
-            });
-            let ctx = egui::Context::default();
-            let r = Worker { ctrl: &ctrl, ctx: &ctx, admin: Admin::NotAsked, replaced_running: false, tally: None }.run(op);
-            assert!(t.join().unwrap(), "asked");
-            let p = ctrl.progress.lock().unwrap().clone();
-            assert_eq!(p.done_bytes, p.total_bytes);
-            r
-        };
         let r = answered(
             Choice::KeepBoth,
             Op::Copy { sources: vec![dir.join("x/a.txt"), dir.join("y/a.txt")], dest_dir: dir.join("out") },
@@ -3390,6 +3456,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("b/p.txt")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(dir.join("b/q.txt")).unwrap(), "old");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copies_across_into_several_folders() {
+        let dir = std::env::temp_dir().join(format!("cb-across-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (p, text) in [("l/a", "1"), ("l/sub/a", "2"), ("l/sub/new/x", "3"), ("l/old", "newer"), ("r/old", "older"), ("r/sub/kept", "4")] {
+            let p = dir.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let item = |p: &str, d: &str| (dir.join("l").join(p), dir.join("r").join(d));
+        let op = || Op::CopyAcross { items: vec![item("a", ""), item("old", ""), item("sub/a", "sub"), item("sub/new", "sub")], to: dir.join("r") };
+        let read = |p: &str| std::fs::read_to_string(dir.join("r").join(p)).unwrap_or_default();
+        let r = answered(Choice::Skip, op());
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!([read("a"), read("old"), read("sub/a"), read("sub/new/x"), read("sub/kept")], ["1", "older", "2", "3", "4"]);
+        let r = run(Op::Undo(r.undo.unwrap()));
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!([read("a"), read("old"), read("sub/a"), read("sub/new/x"), read("sub/kept")], ["", "older", "", "", "4"]);
+        let r = answered(Choice::Replace, op());
+        assert!(!r.is_error, "{}", r.message);
+        assert_eq!(read("old"), "newer");
+        // A folder that came in the meantime stays as it is.
+        std::fs::write(dir.join("r/sub/new/x"), "theirs").unwrap();
+        let r = run(Op::CopyAcross { items: vec![item("sub/new", "sub")], to: dir.join("r") });
+        assert!(r.is_error && read("sub/new/x") == "theirs");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
